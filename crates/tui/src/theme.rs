@@ -20,7 +20,10 @@ pub mod palette {
     pub const MUTED: Color = Color::Rgb(0x9a, 0xa5, 0xce);
     pub const INK: Color = Color::Rgb(0x1a, 0x1b, 0x26);
     pub const SELECTION: Color = Color::Rgb(0x28, 0x34, 0x57);
-    pub const BORDER: Color = Color::Rgb(0x3b, 0x42, 0x61);
+    /// Bordures légères, proches du fond.
+    pub const BORDER: Color = Color::Rgb(0x29, 0x2e, 0x42);
+    /// Bordure du cadre principal : bleu atténué.
+    pub const FOCUS: Color = Color::Rgb(0x3d, 0x59, 0xa1);
     pub const SURFACE: Color = Color::Rgb(0x1f, 0x23, 0x35);
 }
 
@@ -102,7 +105,7 @@ impl Theme {
                 title: Style::new().fg(palette::BLUE).add_modifier(Modifier::BOLD),
                 selected: Style::new().bg(palette::SELECTION).add_modifier(Modifier::BOLD),
                 border: Style::new().fg(palette::BORDER),
-                focus: Style::new().fg(palette::BLUE),
+                focus: Style::new().fg(palette::FOCUS),
                 toast: Style::new().bg(palette::SURFACE),
                 colors,
             },

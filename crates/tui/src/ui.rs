@@ -35,8 +35,8 @@ fn body_height(app: &App) -> u16 {
     let n = |len: usize| len as u16;
     match app.tab {
         Tab::Dashboard => MAX_HEIGHT,
-        Tab::Shortcuts => n(app.config.shortcuts.len()).max(7) + 3,
-        Tab::Apps => n(app.config.apps.len()).max(8) + 3 + 5,
+        Tab::Shortcuts => (2 * n(app.config.shortcuts.len()) + 1).max(10) + 3,
+        Tab::Apps => (2 * n(app.config.apps.len()) + 1).max(10) + 3 + 5,
         Tab::Settings => n(crate::app::SETTINGS_COUNT) + 2 + 6,
     }
 }
@@ -190,7 +190,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         name_row,
     );
     let mut badges = service_badge(app);
-    badges.push(Span::raw(" "));
+    badges.push(Span::raw("  "));
     badges.extend(config_badge(app));
     let badges = Line::from(badges);
     let [left, right] = Layout::horizontal([Constraint::Min(10), Constraint::Length(badges.width() as u16 + 1)]).areas(tabs_row);
@@ -247,7 +247,8 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
-    let [_, toast, keys_area] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(2)]).areas(area);
+    let [_, toast, _, keys_area] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     draw_toast(f, app, toast);
     let t = th();
     let mut keys: Vec<Span> = Vec::new();
@@ -258,7 +259,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         keys.push(Span::styled(k, t.accent));
         keys.push(muted(format!(" {label}")));
     }
-    f.render_widget(Paragraph::new(Line::from(keys)).block(Block::default().borders(Borders::TOP).border_style(t.border)), keys_area);
+    f.render_widget(Paragraph::new(Line::from(keys)), keys_area);
 }
 
 /// Ligne du journal : horodatage en gris, étiquette colorée, reste en couleur normale.
@@ -310,7 +311,7 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
     let pads = app.controllers.len().max(1) as u16;
     let shortcuts = app.config.shortcuts.len().max(1) as u16;
-    let top_h = 3.max(shortcuts).min(8) + 2;
+    let top_h = 3.max(2 * shortcuts - 1).min(11) + 2;
     let [top, controllers, bottom] =
         Layout::vertical([Constraint::Length(top_h), Constraint::Length(pads + 2), Constraint::Min(5)]).areas(area);
 
@@ -329,17 +330,19 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     let lines: Vec<Line> = if app.config.shortcuts.is_empty() {
         vec![Line::from(Span::styled("No shortcut yet: add one in the Shortcuts tab.", t.warn))]
     } else {
-        app.config
-            .shortcuts
-            .iter()
-            .map(|s| {
-                let mut spans = caps(s.gesture);
-                spans.push(muted(format!(" {}", gesture_word(s.gesture))));
-                spans.push(Span::raw("  →  "));
-                spans.push(Span::styled(app.config.describe_action(&s.action), t.ok));
-                Line::from(spans)
-            })
-            .collect()
+        let mut lines = Vec::new();
+        for (i, s) in app.config.shortcuts.iter().enumerate() {
+            // Une ligne vide entre deux raccourcis : les pastilles ne se touchent pas.
+            if i > 0 {
+                lines.push(Line::from(""));
+            }
+            let mut spans = caps(s.gesture);
+            spans.push(muted(format!("  {}", gesture_word(s.gesture))));
+            spans.push(Span::raw("  →  "));
+            spans.push(Span::styled(app.config.describe_action(&s.action), t.ok));
+            lines.push(Line::from(spans));
+        }
+        lines
     };
     f.render_widget(Paragraph::new(lines).block(block("Your shortcuts")), yours);
 
@@ -378,8 +381,21 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(block("Last buttons")), presses);
 }
 
+/// Une ligne vide entre deux lignes du tableau (les pastilles ne se touchent pas) ;
+/// la bande de sélection reste sur une seule ligne. Indice affiché = 2 × indice.
+fn spaced(rows: Vec<Row<'static>>) -> Vec<Row<'static>> {
+    let mut out = Vec::with_capacity(rows.len() * 2);
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 {
+            out.push(Row::new(vec![Cell::from("")]));
+        }
+        out.push(r);
+    }
+    out
+}
+
 fn header_row(cols: &[&'static str]) -> Row<'static> {
-    Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted))).collect::<Vec<_>>())
+    Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted))).collect::<Vec<_>>()).bottom_margin(1)
 }
 
 fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
@@ -406,11 +422,11 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
                 .style(if i == app.shortcut_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(rows, [Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
+        let table = Table::new(spaced(rows), [Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
             .header(header_row(&["BUTTON", "GESTURE", "ACTION"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(focus_block("Shortcuts"));
-        let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
+        let mut state = TableState::default().with_selected(Some(2 * app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
     }
 
@@ -431,7 +447,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             game.push(Span::styled("also receives ", t.warn));
             for (i, x) in shared.iter().enumerate() {
                 if i > 0 {
-                    game.push(Span::raw(" "));
+                    game.push(Span::raw("  "));
                 }
                 game.extend(cap(*x));
             }
@@ -501,11 +517,11 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                 .style(if i == app.app_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(rows, [Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
+        let table = Table::new(spaced(rows), [Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
             .header(header_row(&["", "APP", "SHORTCUT"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(focus_block("Your apps"));
-        let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
+        let mut state = TableState::default().with_selected(Some(2 * app.app_sel.min(app.config.apps.len() - 1)));
         f.render_stateful_widget(table, list, &mut state);
         app_detail(f, app, detail);
     }
@@ -534,7 +550,7 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     let i = app.app_sel.min(app.config.apps.len() - 1);
     let a = &app.config.apps[i];
     let window = app.windows.iter().find(|w| a.matches(&w.class));
-    let label = |s: &str| muted(format!("{s:<9}"));
+    let label = |s: &str| muted(format!("{s:<10}"));
     let mut lines = vec![match window {
         Some(w) => Line::from(vec![label("Status"), Span::styled("● open", t.ok), muted(format!("  (workspace {})", w.workspace))]),
         None => Line::from(vec![label("Status"), Span::styled("○ not open", t.warn)]),
