@@ -10,7 +10,7 @@ use config::{GestureSpec, Target};
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Clear, List, ListItem, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, TableState, Tabs, Wrap};
 use ratatui::Frame;
 
 use crate::app::{
@@ -92,8 +92,18 @@ fn gesture_word(g: GestureSpec) -> &'static str {
     }
 }
 
+/// Cadre arrondi, bordure discrète.
 fn block(title: &str) -> Block<'static> {
-    Block::bordered().border_style(th().border).title(Span::styled(format!(" {title} "), th().title))
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(th().border)
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(format!(" {title} "), th().title))
+}
+
+/// Cadre principal de l'onglet (celui où l'on agit) : bordure bleue.
+fn focus_block(title: &str) -> Block<'static> {
+    block(title).border_style(th().focus)
 }
 
 fn muted(text: impl Into<String>) -> Span<'static> {
@@ -127,11 +137,20 @@ fn config_badge(app: &App) -> Span<'static> {
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let outer = Block::bordered().border_style(t.border).title(Span::styled(" Controller Desktop Switcher ", t.title));
-    let inner = outer.inner(area);
-    f.render_widget(outer, area);
+    // Nom de l'application, puis onglets et badges, puis un trait fin.
+    let rule = Block::default().borders(Borders::BOTTOM).border_style(t.border);
+    let inner = rule.inner(area);
+    f.render_widget(rule, area);
+    let [name_row, tabs_row] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(inner);
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(" ◆ Controller Desktop Switcher", t.title),
+            muted(format!("  v{}", env!("CARGO_PKG_VERSION"))),
+        ])),
+        name_row,
+    );
     let badges = Line::from(vec![service_badge(app), Span::raw(" "), config_badge(app)]);
-    let [left, right] = Layout::horizontal([Constraint::Min(10), Constraint::Length(badges.width() as u16)]).areas(inner);
+    let [left, right] = Layout::horizontal([Constraint::Min(10), Constraint::Length(badges.width() as u16 + 1)]).areas(tabs_row);
     let titles: Vec<Line> = Tab::ALL.iter().enumerate().map(|(i, tab)| Line::from(format!(" {} {} ", i + 1, tab.title()))).collect();
     let selected = Tab::ALL.iter().position(|x| *x == app.tab).unwrap_or(0);
     f.render_widget(Tabs::new(titles).select(selected).style(t.muted).highlight_style(t.badge(Badge::Accent)).divider(" "), left);
@@ -140,33 +159,38 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-fn notice_line(app: &App, now: Instant) -> Line<'static> {
+/// Notification : bande sombre avec une barre de couleur à gauche (comme la maquette).
+fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    match app.notice.as_ref().filter(|n| n.visible(now)) {
-        None => Line::from(muted("Press ? for help on this tab.")),
-        Some(n) => {
-            let (style, symbol) = match n.level {
-                Level::Pending => {
-                    let i = (now.saturating_duration_since(n.at).as_millis() / 100) as usize % SPINNER.len();
-                    (t.warn, SPINNER[i].to_string())
-                }
-                Level::Success => (t.ok, n.level.symbol().into()),
-                Level::Info => (Style::new(), n.level.symbol().into()),
-                Level::Warning => (t.warn, n.level.symbol().into()),
-                Level::Error => (t.bad, n.level.symbol().into()),
-            };
-            let mut spans = vec![Span::styled(format!("{symbol} {}", n.text), style)];
-            match n.level {
-                Level::Success | Level::Info => spans.push(muted(format!("  · {}", n.age_text(now)))),
-                Level::Warning | Level::Error => spans.push(muted("  · any key to dismiss")),
-                Level::Pending => {}
-            }
-            Line::from(spans)
+    let now = Instant::now();
+    let Some(n) = app.notice.as_ref().filter(|n| n.visible(now)) else {
+        f.render_widget(Paragraph::new(Line::from(muted(" Press ? for help on this tab."))), area);
+        return;
+    };
+    let (style, symbol) = match n.level {
+        Level::Pending => {
+            let i = (now.saturating_duration_since(n.at).as_millis() / 100) as usize % SPINNER.len();
+            (t.warn, SPINNER[i].to_string())
         }
+        Level::Success => (t.ok, n.level.symbol().into()),
+        Level::Info => (t.accent, n.level.symbol().into()),
+        Level::Warning => (t.warn, n.level.symbol().into()),
+        Level::Error => (t.bad, n.level.symbol().into()),
+    };
+    let mut spans = vec![Span::styled("▌", style), Span::styled(format!(" {symbol} {}", n.text), style)];
+    match n.level {
+        Level::Success | Level::Info => spans.push(muted(format!("  · {}", n.age_text(now)))),
+        Level::Warning | Level::Error => spans.push(muted("  · any key to dismiss")),
+        Level::Pending => {}
     }
+    let line = Line::from(spans);
+    let width = (line.width() as u16 + 2).min(area.width);
+    f.render_widget(Paragraph::new(line).style(t.toast), Rect { width, ..area });
 }
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
+    let [_, toast, keys_area] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(2)]).areas(area);
+    draw_toast(f, app, toast);
     let t = th();
     let mut keys: Vec<Span> = Vec::new();
     for (i, (k, label)) in app.footer_keys().into_iter().enumerate() {
@@ -176,7 +200,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         keys.push(Span::styled(k, t.accent));
         keys.push(muted(format!(" {label}")));
     }
-    f.render_widget(Paragraph::new(vec![notice_line(app, Instant::now()), Line::from(keys)]).block(Block::bordered().border_style(t.border)), area);
+    f.render_widget(Paragraph::new(Line::from(keys)).block(Block::default().borders(Borders::TOP).border_style(t.border)), keys_area);
 }
 
 /// Ligne du journal : horodatage en gris, étiquette colorée, reste en couleur normale.
@@ -306,7 +330,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
     if app.config.shortcuts.is_empty() {
         f.render_widget(
             Paragraph::new(Line::from(vec![Span::raw("No shortcut yet. Press "), Span::styled("a", t.accent), Span::raw(" to add one.")]))
-                .block(block("Shortcuts")),
+                .block(focus_block("Shortcuts")),
             list,
         );
     } else {
@@ -327,7 +351,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
         let table = Table::new(rows, [Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
             .header(header_row(&["BUTTON", "GESTURE", "ACTION"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
-            .block(block("Shortcuts"));
+            .block(focus_block("Shortcuts"));
         let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
     }
@@ -380,7 +404,7 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                 Line::from(vec![Span::raw("Open Discord, your browser... then press "), Span::styled("a", t.accent), Span::raw(" and pick its window.")]),
             ])
             .wrap(Wrap { trim: true })
-            .block(block("Your apps")),
+            .block(focus_block("Your apps")),
             list,
         );
         f.render_widget(Paragraph::new(Line::from(muted("Select an app to see what its shortcut does."))).block(block("Details")), detail);
@@ -417,7 +441,7 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
         let table = Table::new(rows, [Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
             .header(header_row(&["", "APP", "SHORTCUT"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
-            .block(block("Your apps"));
+            .block(focus_block("Your apps"));
         let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
         f.render_stateful_widget(table, list, &mut state);
         app_detail(f, app, detail);
@@ -499,7 +523,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
             ListItem::new(Line::from(vec![marker, label, value]))
         })
         .collect();
-    f.render_widget(List::new(rows).block(block("Settings")), list);
+    f.render_widget(List::new(rows).block(focus_block("Settings")), list);
     let hint = if app.setting_edit {
         Line::from(vec![Span::styled("←/→", t.accent), muted(" change the value   "), Span::styled("Enter", t.accent), muted(" done")])
     } else {
@@ -520,10 +544,16 @@ fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 fn popup(f: &mut Frame, over: Rect, title: &str, border: Style, lines: Vec<Line<'static>>, width: u16) {
-    let area = popup_area(over, width, lines.len() as u16 + 2);
+    let area = popup_area(over, width + 2, lines.len() as u16 + 2);
     f.render_widget(Clear, area);
     f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title(Span::styled(format!(" {title} "), border)).border_style(border)),
+        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .padding(Padding::horizontal(1))
+                .title(Span::styled(format!(" {title} "), border.add_modifier(ratatui::style::Modifier::BOLD)))
+                .border_style(border),
+        ),
         area,
     );
 }
@@ -674,7 +704,7 @@ mod tests {
     use ratatui::Terminal;
 
     fn render(app: &App) -> ratatui::buffer::Buffer {
-        let mut term = Terminal::new(TestBackend::new(110, 32)).unwrap();
+        let mut term = Terminal::new(TestBackend::new(140, 40)).unwrap();
         term.draw(|f| draw(f, app)).unwrap();
         term.backend().buffer().clone()
     }
@@ -709,7 +739,7 @@ mod tests {
     #[test]
     fn dashboard_shows_badges_shortcuts_and_activity() {
         let s = screen(&app());
-        for needle in ["SERVICE ON", "SAVED", "Your shortcuts", " R3 ", "next workspace", "v0.56.2", "built-in defaults", "Xbox Series", "Activity", "Last buttons"] {
+        for needle in ["╭", "╰", "SERVICE ON", "SAVED", "Your shortcuts", " R3 ", "next workspace", "v0.56.2", "built-in defaults", "Xbox Series", "Activity", "Last buttons"] {
             assert!(s.contains(needle), "missing {needle:?}\n{s}");
         }
     }

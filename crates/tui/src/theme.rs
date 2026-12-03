@@ -21,6 +21,7 @@ pub mod palette {
     pub const INK: Color = Color::Rgb(0x1a, 0x1b, 0x26);
     pub const SELECTION: Color = Color::Rgb(0x28, 0x34, 0x57);
     pub const BORDER: Color = Color::Rgb(0x3b, 0x42, 0x61);
+    pub const SURFACE: Color = Color::Rgb(0x1f, 0x23, 0x35);
 }
 
 /// Couleurs disponibles.
@@ -51,6 +52,10 @@ pub struct Theme {
     pub selected: Style,
     /// Bordures des cadres.
     pub border: Style,
+    /// Bordure du cadre principal de l'onglet.
+    pub focus: Style,
+    /// Fond de la notification.
+    pub toast: Style,
     pub colors: Colors,
 }
 
@@ -69,6 +74,8 @@ impl Theme {
                 title: bold,
                 selected: Style::new().add_modifier(Modifier::REVERSED),
                 border: Style::new(),
+                focus: Style::new(),
+                toast: Style::new(),
                 colors,
             },
             Colors::Ansi => Theme {
@@ -81,6 +88,8 @@ impl Theme {
                 title: Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
                 selected: Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED),
                 border: Style::new(),
+                focus: Style::new().fg(Color::Blue),
+                toast: Style::new(),
                 colors,
             },
             Colors::TrueColor => Theme {
@@ -93,6 +102,8 @@ impl Theme {
                 title: Style::new().fg(palette::BLUE).add_modifier(Modifier::BOLD),
                 selected: Style::new().bg(palette::SELECTION).add_modifier(Modifier::BOLD),
                 border: Style::new().fg(palette::BORDER),
+                focus: Style::new().fg(palette::BLUE),
+                toast: Style::new().bg(palette::SURFACE),
                 colors,
             },
         }
@@ -148,7 +159,7 @@ mod tests {
     use super::*;
 
     fn all(t: &Theme) -> Vec<Style> {
-        let mut v = vec![t.accent, t.keycap, t.ok, t.bad, t.warn, t.muted, t.title, t.selected, t.border];
+        let mut v = vec![t.accent, t.keycap, t.ok, t.bad, t.warn, t.muted, t.title, t.selected, t.border, t.focus, t.toast];
         v.extend([Badge::Ok, Badge::Warn, Badge::Bad, Badge::Accent].map(|b| t.badge(b)));
         v
     }
