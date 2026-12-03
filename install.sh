@@ -13,6 +13,9 @@ if [[ ${EUID} -eq 0 ]]; then
 fi
 
 say "Getting the latest version"
+# makepkg réécrit la ligne pkgver= du PKGBUILD à chaque construction : ce n'est
+# pas une vraie modification, on la remet en place pour que git pull ne bloque pas.
+git checkout -- packaging/arch/PKGBUILD
 git pull --ff-only
 
 say "Checking build tools"
@@ -30,6 +33,7 @@ fi
 
 say "Building and installing the package"
 (cd packaging/arch && makepkg -si --noconfirm)
+git checkout -- packaging/arch/PKGBUILD
 
 say "Starting the service"
 systemctl --user daemon-reload
