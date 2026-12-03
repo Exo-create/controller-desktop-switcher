@@ -79,6 +79,8 @@ pub enum ServiceState {
     Running,
     Stopped,
     Failed,
+    /// systemd seulement (« activating ») ; sous Windows, le service est lancé ou non.
+    #[cfg_attr(windows, allow(dead_code))]
     Starting,
     NotInstalled,
     Unknown(String),
