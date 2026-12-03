@@ -85,7 +85,8 @@ pub fn run(loaded: Loaded) -> Result<(), String> {
     }
     log(&format!("next / previous workspace: {}", cfg.cycle.describe()));
     for (i, s) in cfg.shortcuts.iter().enumerate() {
-        log(&format!("shortcut #{}: {} → {}", i + 1, s.gesture.describe(), cfg.describe_action(&s.action)));
+        let off = if cfg.is_active(s) { "" } else { "  (disabled)" };
+        log(&format!("shortcut #{}: {} → {}{off}", i + 1, s.gesture.describe(), cfg.describe_action(&s.action)));
     }
     log(&format!(
         "emergency: hold {} + {} for {} s to turn shortcuts off / on",

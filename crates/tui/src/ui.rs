@@ -78,7 +78,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     let full = f.area();
     let margin = if full.width >= 80 { 1 } else { 0 };
     let frame = Rect { x: full.x + margin, width: full.width - 2 * margin, ..full };
-    let [header, body, footer] = Layout::vertical([Constraint::Length(4), Constraint::Min(8), Constraint::Length(4)]).areas(frame);
+    let [header, body, footer] = Layout::vertical([Constraint::Length(4), Constraint::Min(8), Constraint::Length(6)]).areas(frame);
     draw_header(f, app, header);
     match app.tab {
         Tab::Dashboard => dashboard(f, app, body),
@@ -126,6 +126,14 @@ fn caps_outline(g: GestureSpec) -> Vec<Span<'static>> {
             v.extend(cap_outline(button));
             v
         }
+    }
+}
+
+/// Boutons d'un geste en texte simple : « View + R3 ».
+fn describe_buttons(g: GestureSpec) -> String {
+    match g {
+        GestureSpec::Single(t) | GestureSpec::Double(t) => short_name(t),
+        GestureSpec::Combo { hold, button } => format!("{} + {}", short_name(hold), short_name(button)),
     }
 }
 
@@ -198,22 +206,15 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let rule = Block::default().borders(Borders::BOTTOM).border_style(t.border);
     let inner = rule.inner(area);
     f.render_widget(rule, area);
-    // Identité : manette (Nerd Font) ou losange, nom court « cds », nom complet, version.
+    // Nom et version, puis une ligne d'espace avant les onglets.
     let [name_row, _, tabs_row] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
-    let logo = if rounded() { "\u{f11b}" } else { "◆" };
-    let mut identity = vec![
-        Span::styled(format!(" {logo} "), t.warn.add_modifier(ratatui::style::Modifier::BOLD)),
-        Span::raw(""),
-    ];
-    identity.extend(pill("cds", t.badge(Badge::Accent)));
-    identity.extend([
-        Span::styled("  Controller Desktop Switcher", Style::new().add_modifier(ratatui::style::Modifier::BOLD)),
-        muted(format!("  v{}", env!("CARGO_PKG_VERSION"))),
-    ]);
-    if name_row.width >= 100 {
-        identity.push(muted("   ·   switch workspaces and apps from your controller, the game never notices"));
-    }
-    f.render_widget(Paragraph::new(Line::from(identity)), name_row);
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(" Controller Desktop Switcher", t.title),
+            muted(format!("  v{}", env!("CARGO_PKG_VERSION"))),
+        ])),
+        name_row,
+    );
     let mut badges = service_badge(app);
     badges.push(Span::raw("  "));
     badges.extend(config_badge(app));
@@ -240,8 +241,9 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
     let now = Instant::now();
+    let [_, middle, _] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     let Some(n) = app.notice.as_ref().filter(|n| n.visible(now)) else {
-        f.render_widget(Paragraph::new(Line::from(muted(" Press ? for help on this tab."))), area);
+        f.render_widget(Paragraph::new(Line::from(muted(" Press ? for help on this tab."))), middle);
         return;
     };
     let (style, symbol) = match n.level {
@@ -259,18 +261,20 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
         Some(c) => s.bg(c),
         None => s,
     };
-    let mut spans = vec![Span::styled("▌", on(style)), Span::styled(format!(" {symbol} {}", n.text), on(style))];
+    // Bande pleine largeur sur trois lignes, barre de couleur à gauche, texte au milieu.
+    f.render_widget(Paragraph::new(vec![Line::from(Span::styled("▌", on(style))); 3]).style(on(Style::new())), area);
+    let mut spans = vec![Span::styled("▌", on(style)), Span::styled(format!("  {symbol}  {}", n.text), on(style.add_modifier(ratatui::style::Modifier::BOLD)))];
     match n.level {
-        Level::Success | Level::Info => spans.push(Span::styled(format!("  · {} ", n.age_text(now)), on(t.muted))),
-        Level::Warning | Level::Error => spans.push(Span::styled("  · any key to dismiss ", on(t.muted))),
-        Level::Pending => spans.push(Span::styled(" ", on(Style::new()))),
+        Level::Success | Level::Info => spans.push(Span::styled(format!("   · {}", n.age_text(now)), on(t.muted))),
+        Level::Warning | Level::Error => spans.push(Span::styled("   · any key to dismiss", on(t.muted))),
+        Level::Pending => {}
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    f.render_widget(Paragraph::new(Line::from(spans)).style(on(Style::new())), middle);
 }
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     let [_, toast, _, keys_area] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(area);
+        Layout::vertical([Constraint::Length(1), Constraint::Length(3), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     draw_toast(f, app, toast);
     let t = th();
     let mut keys: Vec<Span> = Vec::new();
@@ -354,10 +358,16 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     } else {
         let mut lines = Vec::new();
         for s in &app.config.shortcuts {
-            let mut spans = caps_outline(s.gesture);
+            let active = app.config.is_active(s);
+            let mut spans = if active { caps_outline(s.gesture) } else { vec![Span::styled(describe_buttons(s.gesture), off_style())] };
             spans.push(muted(format!("  {}", gesture_word(s.gesture))));
             spans.push(Span::raw("  →  "));
-            spans.push(Span::styled(app.config.describe_action(&s.action), t.ok));
+            if active {
+                spans.push(Span::styled(app.config.describe_action(&s.action), t.ok));
+            } else {
+                spans.push(Span::styled(app.config.describe_action(&s.action), off_style()));
+                spans.push(muted("  (off)"));
+            }
             lines.push(Line::from(spans));
         }
         lines
@@ -399,6 +409,20 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(block("Last buttons")), presses);
 }
 
+/// État d'un élément : « on » en vert, « off » en gris.
+fn state_cell(on: bool) -> Span<'static> {
+    if on {
+        Span::styled("on", th().ok)
+    } else {
+        muted("off")
+    }
+}
+
+/// Texte d'un élément désactivé : gris et barré.
+fn off_style() -> Style {
+    th().muted.add_modifier(ratatui::style::Modifier::CROSSED_OUT)
+}
+
 fn header_row(cols: &[&'static str]) -> Row<'static> {
     Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted))).collect::<Vec<_>>()).bottom_margin(1)
 }
@@ -419,16 +443,18 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                Row::new(vec![
-                    Cell::from(Line::from(caps_outline(s.gesture))),
-                    Cell::from(muted(gesture_word(s.gesture))),
-                    Cell::from(Span::styled(app.config.describe_action(&s.action), t.ok)),
-                ])
+                let active = app.config.is_active(s);
+                let (buttons, action) = if active {
+                    (Line::from(caps_outline(s.gesture)), Span::styled(app.config.describe_action(&s.action), t.ok))
+                } else {
+                    (Line::from(Span::styled(describe_buttons(s.gesture), off_style())), Span::styled(app.config.describe_action(&s.action), off_style()))
+                };
+                Row::new(vec![Cell::from(state_cell(s.enabled)), Cell::from(buttons), Cell::from(muted(gesture_word(s.gesture))), Cell::from(action)])
                 .style(if i == app.shortcut_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(rows, [Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
-            .header(header_row(&["BUTTON", "GESTURE", "ACTION"]))
+        let table = Table::new(rows, [Constraint::Length(5), Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
+            .header(header_row(&["", "BUTTON", "GESTURE", "ACTION"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(focus_block("Shortcuts"));
         let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
@@ -439,6 +465,11 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
     let label = |s: &str| muted(format!("{s:<11}"));
     let mut lines: Vec<Line> = Vec::new();
     if let Some(s) = app.config.shortcuts.get(app.shortcut_sel) {
+        lines.push(Line::from(vec![
+            label("State"),
+            if s.enabled { Span::styled("on", t.ok) } else { Span::styled("off", t.warn) },
+            muted(if s.enabled { "  · e to disable" } else { "  · e to enable" }),
+        ]));
         let mut press = vec![label("Press")];
         press.extend(caps(s.gesture));
         press.push(Span::raw(format!(" {}", gesture_word(s.gesture))));
@@ -514,16 +545,18 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                     }
                     None => Line::from(Span::styled("no shortcut yet", t.bad)),
                 };
+                let name = if a.enabled { Span::styled(a.name.clone(), t.title) } else { Span::styled(a.name.clone(), off_style()) };
                 Row::new(vec![
+                    Cell::from(state_cell(a.enabled)),
                     Cell::from(if open { Span::styled("●", t.ok) } else { muted("○") }),
-                    Cell::from(Span::styled(a.name.clone(), t.title)),
+                    Cell::from(name),
                     Cell::from(shortcut),
                 ])
                 .style(if i == app.app_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(rows, [Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
-            .header(header_row(&["", "APP", "SHORTCUT"]))
+        let table = Table::new(rows, [Constraint::Length(5), Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
+            .header(header_row(&["", "", "APP", "SHORTCUT"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(focus_block("Your apps"));
         let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
@@ -556,10 +589,15 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     let a = &app.config.apps[i];
     let window = app.windows.iter().find(|w| a.matches(&w.class));
     let label = |s: &str| muted(format!("{s:<10}"));
-    let mut lines = vec![match window {
+    let mut lines = vec![Line::from(vec![
+        label("State"),
+        if a.enabled { Span::styled("on", t.ok) } else { Span::styled("off: its shortcuts do nothing", t.warn) },
+        muted(if a.enabled { "  · e to disable" } else { "  · e to enable" }),
+    ])];
+    lines.push(match window {
         Some(w) => Line::from(vec![label("Status"), Span::styled("● open", t.ok), muted(format!("  (workspace {})", w.workspace))]),
         None => Line::from(vec![label("Status"), Span::styled("○ not open", t.warn)]),
-    }];
+    });
     let gestures = app.shortcuts_of_app(i);
     if gestures.is_empty() {
         lines.push(Line::from(vec![
@@ -936,7 +974,7 @@ mod tests {
         let mut a = app();
         a.notify(Level::Error, "Not saved: disk full");
         let s = screen(&a);
-        assert!(s.contains("✗ Not saved: disk full") && s.contains("any key to dismiss"), "{s}");
+        assert!(s.contains("✗  Not saved: disk full") && s.contains("any key to dismiss"), "{s}");
     }
 }
 
@@ -1021,6 +1059,7 @@ mod preview {
         show(&a);
         a.on_key(Key::Enter);
         show(&a);
+        a.toggle_shortcut(1);
         a.on_key(Key::Char('3'));
         show(&a);
         a.on_key(Key::Char('d'));

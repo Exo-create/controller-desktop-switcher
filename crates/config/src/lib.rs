@@ -154,6 +154,8 @@ pub struct AppSpec {
     pub class: String,
     pub launch: Option<String>,
     pub if_focused: IfFocused,
+    /// Désactivée : ses raccourcis ne font rien (rien n'est supprimé).
+    pub enabled: bool,
 }
 
 impl AppSpec {
@@ -286,6 +288,8 @@ impl GestureSpec {
 pub struct Shortcut {
     pub gesture: GestureSpec,
     pub action: Action,
+    /// Désactivé : gardé dans la configuration, ignoré par le service.
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -381,6 +385,7 @@ struct RawShortcut {
     action: String,
     number: Option<u32>,
     app: Option<String>,
+    enabled: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -390,6 +395,7 @@ struct RawApp {
     class: String,
     launch: Option<String>,
     if_focused: Option<String>,
+    enabled: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -493,7 +499,7 @@ impl Config {
                 Some(other) => return err(format!("{ctx}: unknown if_focused \"{other}\" (use \"back\" or \"stay\").")),
             };
             let launch = a.launch.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
-            apps.push(AppSpec { name, class, launch, if_focused });
+            apps.push(AppSpec { name, class, launch, if_focused, enabled: a.enabled.unwrap_or(true) });
         }
 
         let mut shortcuts = Vec::new();
@@ -536,7 +542,7 @@ impl Config {
                 }
                 Action::parse(&r.action, r.number).map_err(|e| ConfigError(format!("{ctx}: {e}.")))?
             };
-            shortcuts.push(Shortcut { gesture, action });
+            shortcuts.push(Shortcut { gesture, action, enabled: r.enabled.unwrap_or(true) });
         }
 
         Ok(Config {
@@ -581,11 +587,21 @@ impl Config {
         before - self.shortcuts.len()
     }
 
-    /// Raccourcis pour le moteur ; l'identifiant est l'indice dans `shortcuts`.
+    /// Raccourci réellement utilisé : activé, et son application (s'il en a une) aussi.
+    pub fn is_active(&self, s: &Shortcut) -> bool {
+        s.enabled
+            && match s.action {
+                Action::FocusApp(i) => self.apps.get(i).is_some_and(|a| a.enabled),
+                _ => true,
+            }
+    }
+
+    /// Raccourcis actifs pour le moteur ; l'identifiant est l'indice dans `shortcuts`.
     pub fn bindings(&self) -> Vec<Binding> {
         self.shortcuts
             .iter()
             .enumerate()
+            .filter(|(_, s)| self.is_active(s))
             .map(|(i, s)| Binding { id: BindingId(i as u32), gesture: s.gesture.gesture() })
             .collect()
     }
@@ -599,6 +615,7 @@ impl Config {
         let mut axes: Vec<u16> = self
             .shortcuts
             .iter()
+            .filter(|s| self.is_active(s))
             .flat_map(|s| s.gesture.targets())
             .chain([self.emergency.0, self.emergency.1])
             .filter_map(|t| match t {
@@ -683,6 +700,9 @@ impl Config {
                 IfFocused::Stay => "stay",
             };
             s.push_str(&format!("if_focused = \"{if_focused}\"\n"));
+            if !app.enabled {
+                s.push_str("enabled = false\n");
+            }
         }
         for sc in &self.shortcuts {
             s.push_str("\n[[shortcuts]]\n");
@@ -704,6 +724,9 @@ impl Config {
                 if let Some(app) = self.apps.get(i) {
                     s.push_str(&format!("app = {}\n", toml_string(&app.name)));
                 }
+            }
+            if !sc.enabled {
+                s.push_str("enabled = false\n");
             }
         }
         s
@@ -780,9 +803,9 @@ mod tests {
         assert_eq!(
             c.shortcuts,
             vec![
-                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13e)), action: Action::NextWorkspace },
-                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13d)), action: Action::PreviousWorkspace },
-                Shortcut { gesture: GestureSpec::Single(Target::Key(167)), action: Action::LastWorkspace },
+                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13e)), action: Action::NextWorkspace, enabled: true },
+                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13d)), action: Action::PreviousWorkspace, enabled: true },
+                Shortcut { gesture: GestureSpec::Single(Target::Key(167)), action: Action::LastWorkspace, enabled: true },
             ]
         );
         let issues = gestures::find_issues(&c.bindings(), Some(c.emergency_ids()));
@@ -888,6 +911,7 @@ mod tests {
         c.shortcuts.push(Shortcut {
             gesture: GestureSpec::Combo { hold: Target::Key(0x13a), button: Target::Axis(5) },
             action: Action::Workspace(7),
+            enabled: true,
         });
         let text = c.to_toml();
         assert_eq!(Config::from_toml(&text).unwrap(), c, "{text}");
@@ -916,6 +940,22 @@ mod tests {
         std::fs::write(&path, "[workspaces]\ncycle = \"x\"").unwrap();
         assert!(load(&path).unwrap_err().contains("not applied"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disabled_shortcuts_and_apps_are_kept_but_inactive() {
+        let mut c = with_apps();
+        c.shortcuts.push(Shortcut { gesture: GestureSpec::Single(Target::Key(0x130)), action: Action::FocusApp(0), enabled: true });
+        let n = c.shortcuts.len();
+        c.shortcuts[0].enabled = false;
+        assert!(c.bindings().iter().all(|b| b.id.0 != 0), "disabled shortcut not given to the engine");
+        c.apps[0].enabled = false;
+        assert!(c.bindings().iter().all(|b| b.id.0 as usize != n - 1), "shortcut of a disabled app not given to the engine");
+        let text = c.to_toml();
+        assert_eq!(text.matches("enabled = false").count(), 2);
+        let back = Config::from_toml(&text).unwrap();
+        assert_eq!(back, c, "round trip keeps the disabled state");
+        assert!(!back.shortcuts[0].enabled && !back.apps[0].enabled);
     }
 
     fn with_apps() -> Config {
@@ -995,7 +1035,7 @@ mod tests {
     #[test]
     fn special_characters_survive_saving() {
         let mut c = Config::defaults();
-        c.apps.push(AppSpec { name: "My \"App\"".into(), class: "my\\app".into(), launch: Some("sh -c 'echo \"hi\"'".into()), if_focused: IfFocused::Back });
+        c.apps.push(AppSpec { name: "My \"App\"".into(), class: "my\\app".into(), launch: Some("sh -c 'echo \"hi\"'".into()), if_focused: IfFocused::Back, enabled: true });
         assert_eq!(Config::from_toml(&c.to_toml()).unwrap(), c);
     }
 

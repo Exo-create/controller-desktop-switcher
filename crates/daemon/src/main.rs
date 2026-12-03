@@ -186,7 +186,7 @@ mod tests {
         assert!(parse_action(&s(&["workspace"]), &cfg).is_err());
         assert!(parse_action(&s(&["fly"]), &cfg).is_err());
         assert!(parse_action(&s(&["focus_app", "Discord"]), &cfg).unwrap_err().contains("no app is configured"));
-        cfg.apps.push(config::AppSpec { name: "Discord".into(), class: "discord".into(), launch: None, if_focused: Default::default() });
+        cfg.apps.push(config::AppSpec { name: "Discord".into(), class: "discord".into(), launch: None, if_focused: Default::default(), enabled: true });
         assert_eq!(parse_action(&s(&["focus_app", "discord"]), &cfg), Ok(Action::FocusApp(0)));
         assert!(parse_action(&s(&["focus_app", "Steam"]), &cfg).unwrap_err().contains("configured: Discord"));
     }

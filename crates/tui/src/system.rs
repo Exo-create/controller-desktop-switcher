@@ -175,6 +175,7 @@ pub fn controller_rows(cfg: &Config) -> Vec<ControllerRow> {
                 let missing: Vec<String> = cfg
                     .shortcuts
                     .iter()
+                    .filter(|s| cfg.is_active(s))
                     .filter(|s| !s.gesture.targets().iter().all(|t| t.available(&d.sysfs.keys, &d.sysfs.abs)))
                     .map(|s| crate::app::describe_gesture(s.gesture))
                     .collect();

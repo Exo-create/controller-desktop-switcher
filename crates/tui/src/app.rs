@@ -336,13 +336,40 @@ impl App {
         if self.setting_edit {
             return vec![("←/→", "change value"), ("Enter", "done")];
         }
-        let mut keys = match self.tab {
-            Tab::Dashboard => vec![("t", "start/stop service"), ("r", "restart")],
-            Tab::Shortcuts => vec![("a", "add"), ("d", "delete")],
-            Tab::Apps => vec![("Enter", "add shortcut"), ("a", "add app"), ("n", "rename"), ("l", "launch"), ("f", "again"), ("d", "delete")],
-            Tab::Settings => vec![("↑/↓", "choose"), ("Enter", "change")],
-        };
-        keys.extend([("s", "save"), ("←/→", "tabs"), ("?", "help"), ("q", "quit")]);
+        // Seulement les touches qui font quelque chose maintenant.
+        let mut keys: Vec<(&'static str, &'static str)> = Vec::new();
+        match self.tab {
+            Tab::Dashboard => match self.service {
+                _ if self.service_check.is_some() => {}
+                ServiceState::Running => keys.extend([("t", "stop service"), ("r", "restart service")]),
+                ServiceState::NotInstalled => {}
+                _ => keys.push(("t", "start service")),
+            },
+            Tab::Shortcuts => {
+                keys.push(("a", "add"));
+                if let Some(sc) = self.config.shortcuts.get(self.shortcut_sel) {
+                    keys.push(("e", if sc.enabled { "disable" } else { "enable" }));
+                    keys.push(("d", "delete"));
+                }
+            }
+            Tab::Apps => {
+                if let Some(app) = self.config.apps.get(self.app_sel) {
+                    if app.enabled {
+                        keys.push(("Enter", "add shortcut"));
+                    }
+                    keys.push(("a", "add app"));
+                    keys.push(("e", if app.enabled { "disable" } else { "enable" }));
+                    keys.extend([("n", "rename"), ("l", "launch command"), ("f", "second press"), ("d", "delete")]);
+                } else if !self.pickable_windows().is_empty() {
+                    keys.push(("a", "add app"));
+                }
+            }
+            Tab::Settings => keys.extend([("↑/↓", "choose"), ("Enter", "change")]),
+        }
+        if self.dirty() {
+            keys.push(("s", "save"));
+        }
+        keys.extend([("←/→", "tabs"), ("?", "help"), ("q", "quit")]);
         keys
     }
 
@@ -420,9 +447,47 @@ impl App {
 
     // ---- raccourcis -----------------------------------------------------
 
+    /// Active ou désactive un raccourci. Réactiver est refusé si le même geste est
+    /// déjà pris par un autre raccourci actif (sinon un appui ferait deux choses).
+    pub fn toggle_shortcut(&mut self, i: usize) {
+        let Some(sc) = self.config.shortcuts.get(i).copied() else { return };
+        let name = describe_gesture(sc.gesture);
+        if sc.enabled {
+            self.config.shortcuts[i].enabled = false;
+            self.notify(Level::Success, format!("\"{name}\" disabled: kept, but it does nothing."));
+            return;
+        }
+        if let Some(j) = self.config.shortcuts.iter().enumerate().position(|(j, o)| j != i && o.enabled && o.gesture == sc.gesture) {
+            self.notify(Level::Warning, format!("Can't enable \"{name}\": shortcut #{} already uses it. Disable that one first.", j + 1));
+            return;
+        }
+        self.config.shortcuts[i].enabled = true;
+        match sc.action {
+            Action::FocusApp(a) if self.config.apps.get(a).is_some_and(|x| !x.enabled) => {
+                let app = self.config.apps[a].name.clone();
+                self.notify(Level::Warning, format!("\"{name}\" enabled, but {app} is disabled: enable it in Apps."));
+            }
+            _ => self.notify(Level::Success, format!("\"{name}\" enabled.")),
+        }
+    }
+
+    /// Active ou désactive une application (et donc ses raccourcis).
+    pub fn toggle_app(&mut self, i: usize) {
+        let Some(app) = self.config.apps.get_mut(i) else { return };
+        app.enabled = !app.enabled;
+        let (name, on) = (app.name.clone(), app.enabled);
+        let count = self.shortcuts_of_app(i).len();
+        let text = match (on, count) {
+            (true, _) => format!("{name} enabled."),
+            (false, 0) => format!("{name} disabled."),
+            (false, n) => format!("{name} disabled: its {n} shortcut{} do nothing until you enable it.", if n == 1 { "" } else { "s" }),
+        };
+        self.notify(Level::Success, text);
+    }
+
     /// Ajoute un raccourci s'il ne fait pas doublon et n'utilise pas la combinaison d'urgence.
     pub fn add_shortcut(&mut self, gesture: GestureSpec, action: Action) -> Result<(), String> {
-        if let Some(i) = self.config.shortcuts.iter().position(|s| s.gesture == gesture) {
+        if let Some(i) = self.config.shortcuts.iter().position(|s| s.enabled && s.gesture == gesture) {
             return Err(format!("\"{}\" is already used by shortcut #{}.", describe_gesture(gesture), i + 1));
         }
         let (e1, e2) = self.config.emergency;
@@ -431,7 +496,7 @@ impl App {
                 return Err("This combo is the emergency combo: pick other buttons.".into());
             }
         }
-        self.config.shortcuts.push(Shortcut { gesture, action });
+        self.config.shortcuts.push(Shortcut { gesture, action, enabled: true });
         self.shortcut_sel = self.config.shortcuts.len() - 1;
         let shared: Vec<String> = gesture.targets().iter().filter(|t| t.game_exposure().contains("ALSO")).map(|t| short_name(*t)).collect();
         if shared.is_empty() {
@@ -565,7 +630,7 @@ impl App {
     pub fn add_app_from_window(&mut self, window: usize) {
         let Some(w) = self.windows.get(window).cloned() else { return };
         let name = self.unique_name(&suggest_name(&w.class), None);
-        self.config.apps.push(AppSpec { name: name.clone(), class: w.class.clone(), launch: w.launch.clone(), if_focused: IfFocused::Back });
+        self.config.apps.push(AppSpec { name: name.clone(), class: w.class.clone(), launch: w.launch.clone(), if_focused: IfFocused::Back, enabled: true });
         self.app_sel = self.config.apps.len() - 1;
         let text = match &w.launch {
             Some(_) => format!("Added {name}. Press Enter to give it a controller shortcut."),
@@ -654,9 +719,14 @@ impl App {
                     self.app_form = Some(AppForm::Edit { index: i, field: Field::Launch, text });
                 }
             }
-            Key::Enter | Key::Char('k') => {
+            Key::Enter | Key::Char('k') => match selected {
+                Some(i) if self.config.apps[i].enabled => self.start_app_shortcut(i),
+                Some(_) => self.notify(Level::Warning, "This app is disabled: press e to enable it first."),
+                None => {}
+            },
+            Key::Char('e') | Key::Char(' ') => {
                 if let Some(i) = selected {
-                    self.start_app_shortcut(i);
+                    self.toggle_app(i);
                 }
             }
             Key::Char('f') => {
@@ -801,14 +871,15 @@ impl App {
             Key::Char('2') => self.tab = Tab::Shortcuts,
             Key::Char('3') => self.tab = Tab::Apps,
             Key::Char('4') => self.tab = Tab::Settings,
-            Key::Char('s') => return Effect::Save,
+            Key::Char('s') if self.dirty() => return Effect::Save,
+            Key::Char('s') => self.notify(Level::Info, "Nothing to save."),
             Key::Char('?') => self.help = true,
             _ => {}
         }
         match self.tab {
             Tab::Dashboard => match key {
-                Key::Char('t') => return Effect::StartStop,
-                Key::Char('r') => return Effect::Restart,
+                Key::Char('t') if self.service != ServiceState::NotInstalled && self.service_check.is_none() => return Effect::StartStop,
+                Key::Char('r') if self.service == ServiceState::Running && self.service_check.is_none() => return Effect::Restart,
                 _ => {}
             },
             Tab::Shortcuts => match key {
@@ -821,6 +892,9 @@ impl App {
                 Key::Char('a') => {
                     self.wizard_preset = None;
                     self.wizard = Some(Wizard::Button);
+                }
+                Key::Char('e') | Key::Char(' ') if self.shortcut_sel < self.config.shortcuts.len() => {
+                    self.toggle_shortcut(self.shortcut_sel);
                 }
                 Key::Char('d') | Key::Delete if self.shortcut_sel < self.config.shortcuts.len() => {
                     self.confirm = Some(Confirm::DeleteShortcut(self.shortcut_sel));
@@ -916,6 +990,7 @@ impl App {
             ],
             Tab::Shortcuts => vec![
                 ("a", "add a shortcut: press the controller button, pick the gesture, then the action"),
+                ("e / space", "disable or enable the selected shortcut (kept, but does nothing while disabled)"),
                 ("d", "delete the selected shortcut (asks first)"),
                 ("", "The game also receives every press: prefer buttons your game does not use"),
             ],
@@ -925,6 +1000,7 @@ impl App {
                 ("n", "rename the selected app"),
                 ("l", "command that starts the app when it is closed (empty = never)"),
                 ("f", "what pressing the shortcut again does: back to the game, or stay"),
+                ("e / space", "disable or enable the app: while disabled its shortcuts do nothing"),
                 ("d", "delete the app and its shortcuts (asks first)"),
             ],
             Tab::Settings => vec![
@@ -1019,7 +1095,7 @@ mod tests {
         a.on_key(Key::Down); // last workspace
         a.on_key(Key::Enter);
         assert_eq!(a.wizard, None);
-        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::LastWorkspace });
+        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::LastWorkspace, enabled: true });
         assert!(a.dirty());
         assert!(a.status().contains("game also receives A"), "{}", a.status());
     }
@@ -1045,7 +1121,7 @@ mod tests {
         a.on_key(Key::Enter);
         assert_eq!(
             a.config.shortcuts.last().unwrap(),
-            &Shortcut { gesture: GestureSpec::Combo { hold: VIEW, button: R3 }, action: Action::Workspace(4) }
+            &Shortcut { gesture: GestureSpec::Combo { hold: VIEW, button: R3 }, action: Action::Workspace(4), enabled: true }
         );
     }
 
@@ -1386,7 +1462,7 @@ mod tests {
             a.on_key(Key::Down);
         }
         a.on_key(Key::Enter);
-        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Single(R3), action: Action::BackToGame });
+        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Single(R3), action: Action::BackToGame, enabled: true });
     }
 
     #[test]
@@ -1399,7 +1475,7 @@ mod tests {
         a.on_press(A, "Xbox");
         a.on_key(Key::Enter); // double click : pas d'étape « action »
         assert!(a.wizard.is_none());
-        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::FocusApp(0) });
+        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::FocusApp(0), enabled: true });
         assert_eq!(a.shortcuts_of_app(0), vec![GestureSpec::Double(A)]);
         assert_eq!(a.tab, Tab::Apps);
         // Combo depuis Apps, puis annulation : la prochaine fois depuis Shortcuts, l'action est redemandée.
@@ -1415,6 +1491,62 @@ mod tests {
         a.on_press(A, "Xbox");
         a.on_key(Key::Enter);
         assert!(matches!(a.wizard, Some(Wizard::Action { .. })));
+    }
+
+    #[test]
+    fn disable_instead_of_delete() {
+        let mut a = app("toggle-sc");
+        a.tab = Tab::Shortcuts;
+        let n = a.config.shortcuts.len();
+        a.on_key(Key::Char('e'));
+        assert!(!a.config.shortcuts[0].enabled);
+        assert_eq!(a.config.shortcuts.len(), n, "kept");
+        assert!(a.footer_keys().contains(&("e", "enable")));
+        // Même geste ajouté pendant qu'il est désactivé : réactiver l'ancien est refusé.
+        let g = a.config.shortcuts[0].gesture;
+        a.add_shortcut(g, Action::Workspace(7)).unwrap();
+        a.shortcut_sel = 0;
+        a.on_key(Key::Char(' '));
+        assert!(!a.config.shortcuts[0].enabled);
+        assert!(a.status().contains("Can't enable") && a.status().contains("#4"), "{}", a.status());
+        // Après désactivation de l'autre, ça marche.
+        a.toggle_shortcut(n);
+        a.toggle_shortcut(0);
+        assert!(a.config.shortcuts[0].enabled);
+        assert!(a.dirty());
+    }
+
+    #[test]
+    fn disabled_app_blocks_its_shortcut_flow() {
+        let mut a = with_windows("toggle-app");
+        a.add_app_from_window(1);
+        a.on_key(Key::Char('e'));
+        assert!(!a.config.apps[0].enabled);
+        assert!(!a.footer_keys().iter().any(|(k, _)| *k == "Enter"), "Enter is hidden while disabled");
+        a.on_key(Key::Enter);
+        assert!(a.wizard.is_none() && a.status().contains("disabled"), "{}", a.status());
+        a.on_key(Key::Char('e'));
+        assert!(a.config.apps[0].enabled);
+    }
+
+    #[test]
+    fn footer_only_lists_what_works_now() {
+        let mut a = app("footer");
+        a.service = ServiceState::Running;
+        let keys = a.footer_keys();
+        assert!(keys.contains(&("t", "stop service")) && keys.contains(&("r", "restart service")));
+        assert!(!keys.iter().any(|(k, _)| *k == "s"), "nothing to save");
+        a.service = ServiceState::Stopped;
+        let keys = a.footer_keys();
+        assert!(keys.contains(&("t", "start service")) && !keys.iter().any(|(k, _)| *k == "r"));
+        assert_eq!(a.on_key(Key::Char('r')), Effect::None);
+        a.service = ServiceState::NotInstalled;
+        assert!(!a.footer_keys().iter().any(|(k, _)| *k == "t"));
+        assert_eq!(a.on_key(Key::Char('t')), Effect::None);
+        a.config.cycle = Cycle::All;
+        assert!(a.footer_keys().contains(&("s", "save")));
+        a.tab = Tab::Apps;
+        assert!(!a.footer_keys().iter().any(|(k, _)| *k == "d"), "no app selected: no delete");
     }
 
     #[test]

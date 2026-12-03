@@ -32,7 +32,8 @@ pub fn report(cfg: &Config, source: &str) -> String {
         line("  (none)".into());
     }
     for (i, sc) in cfg.shortcuts.iter().enumerate() {
-        line(format!("  {}. {} → {}", i + 1, sc.gesture.describe(), cfg.describe_action(&sc.action)));
+        let off = if cfg.is_active(sc) { "" } else { "  (disabled)" };
+        line(format!("  {}. {} → {}{off}", i + 1, sc.gesture.describe(), cfg.describe_action(&sc.action)));
         for t in sc.gesture.targets() {
             line(format!("       {}: {}", t.name(), t.game_exposure()));
         }

@@ -78,7 +78,7 @@ impl Slot {
         let mut notes = Vec::new();
         let keys = &info.sysfs.keys;
         let abs = &info.sysfs.abs;
-        for s in &cfg.shortcuts {
+        for s in cfg.shortcuts.iter().filter(|s| cfg.is_active(s)) {
             if !s.gesture.targets().iter().all(|t| t.available(keys, abs)) {
                 notes.push(format!("shortcut not available on this controller: {} (button not reported)", s.gesture.describe()));
             }

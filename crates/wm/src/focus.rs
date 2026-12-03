@@ -278,7 +278,7 @@ mod tests {
     use super::*;
 
     fn app(name: &str, class: &str, launch: Option<&str>, if_focused: IfFocused) -> AppSpec {
-        AppSpec { name: name.into(), class: class.into(), launch: launch.map(Into::into), if_focused }
+        AppSpec { name: name.into(), class: class.into(), launch: launch.map(Into::into), if_focused, enabled: true }
     }
 
     fn win(address: &str, class: &str, history: i64) -> Client {
