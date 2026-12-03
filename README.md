@@ -4,17 +4,26 @@ Switch workspaces with your game controller while playing, without ever getting 
 
 Linux / Hyprland (Omarchy) today. Application focus and a settings window are next; Windows comes after.
 
-## Install (one command)
+## Install (Arch Linux / Omarchy package)
 
 ```bash
-sudo pacman -S --needed rust git github-cli
+sudo pacman -S --needed base-devel rust git github-cli
 gh auth login                                   # once: the repository is private
 gh repo clone Exo-create/controller-desktop-switcher
-cd controller-desktop-switcher
-./install.sh
+cd controller-desktop-switcher/packaging/arch
+makepkg -si                                     # builds, tests and installs the package
+systemctl --user start cds-daemon               # only this first time (afterwards it starts with your session)
 ```
 
-That's it: the service is running and starts automatically with your session. No configuration needed.
+No configuration needed: the default shortcuts work right away.
+
+| | |
+| --- | --- |
+| Update | `git pull && cd packaging/arch && makepkg -si`, then `systemctl --user restart cds-daemon` |
+| Uninstall | `sudo pacman -R controller-desktop-switcher` |
+| Installed files | `pacman -Ql controller-desktop-switcher` |
+
+The package installs `cds`, `cds-daemon`, `cds-probe` in `/usr/bin` and a systemd user service enabled for every user's graphical session. Your settings live in `~/.config/controller-desktop-switcher/` and are kept on uninstall.
 
 ## The interface: `cds`
 
@@ -25,7 +34,6 @@ Run `cds` in a terminal:
 - **Settings**: double-click delay, pause between actions, current screen or all screens, emergency hold time... `←` / `→` to change.
 - `s` saves and applies (the service restarts by itself). `q` quits.
 
-**Update:** `git pull && ./install.sh`  ·  **Uninstall:** `./uninstall.sh`
 
 ## Default shortcuts
 
@@ -97,7 +105,7 @@ crates/wm/         Hyprland control (official socket)
 crates/daemon/     cds-daemon service
 crates/probe/      cds-probe diagnostics
 crates/tui/        cds terminal interface (ratatui)
-packaging/         systemd user unit
+packaging/         systemd user unit, Arch PKGBUILD
 docs/              testing checklist, real-hardware results
 ```
 

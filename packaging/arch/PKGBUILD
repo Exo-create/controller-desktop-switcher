@@ -1,0 +1,50 @@
+# Paquet Arch Linux / Omarchy, construit depuis ce dépôt.
+#   Installer ou mettre à jour : cd packaging/arch && makepkg -si
+#   Désinstaller             : sudo pacman -R controller-desktop-switcher
+
+pkgname=controller-desktop-switcher
+pkgver=0.4.0
+pkgrel=1
+pkgdesc="Switch workspaces with a game controller on Hyprland, without getting in the way of the game"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Exo-create/controller-desktop-switcher"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'systemd')
+makedepends=('cargo' 'git')
+install=controller-desktop-switcher.install
+options=('!debug')
+
+# Le dépôt lui-même est la source (pas de téléchargement : il est privé).
+_root="$(realpath "${startdir}/../..")"
+
+pkgver() {
+    cd "${_root}"
+    local base
+    base="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+    printf '%s.r%s.g%s' "${base}" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+    cd "${_root}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
+    cargo build --release --locked
+}
+
+check() {
+    cd "${_root}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
+    cargo test --release --locked --workspace
+}
+
+package() {
+    local bin
+    for bin in cds cds-daemon cds-probe; do
+        install -Dm755 "${srcdir}/target/release/${bin}" "${pkgdir}/usr/bin/${bin}"
+    done
+    install -Dm644 "${_root}/packaging/cds-daemon.service" "${pkgdir}/usr/lib/systemd/user/cds-daemon.service"
+    # Service activé pour chaque utilisateur à l'ouverture de la session graphique (comme pipewire).
+    install -d "${pkgdir}/usr/lib/systemd/user/graphical-session.target.wants"
+    ln -s ../cds-daemon.service "${pkgdir}/usr/lib/systemd/user/graphical-session.target.wants/cds-daemon.service"
+    install -Dm644 "${_root}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+    install -Dm644 "${_root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

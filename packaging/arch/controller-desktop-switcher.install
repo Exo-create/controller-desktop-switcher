@@ -1,0 +1,25 @@
+# Messages affichés par pacman (ces fonctions tournent en root : elles ne touchent pas aux sessions des utilisateurs).
+
+post_install() {
+    cat <<'EOF'
+==> Controller Desktop Switcher installed.
+    It starts automatically with your graphical session.
+    Start it right now without logging out:  systemctl --user start cds-daemon
+    Open the interface:                       cds
+EOF
+}
+
+post_upgrade() {
+    cat <<'EOF'
+==> Controller Desktop Switcher updated.
+    Apply the update now:  systemctl --user restart cds-daemon   (or press r in cds)
+EOF
+}
+
+post_remove() {
+    cat <<'EOF'
+==> Controller Desktop Switcher removed.
+    The service stops at your next logout, or now with:  systemctl --user stop cds-daemon
+    Your settings were kept in ~/.config/controller-desktop-switcher (delete them by hand if you want).
+EOF
+}

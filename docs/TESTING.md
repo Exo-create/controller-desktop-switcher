@@ -5,12 +5,14 @@ Tick a box only after running the test. An empty box means "not run", never "pas
 ## 1. Install
 
 ```bash
-git pull && ./install.sh
+cd packaging/arch && makepkg -si
+systemctl --user start cds-daemon
 ```
 
-- [ ] 1.1 The script ends with "Done: the service is running" and prints the `cds-daemon check` report.
-- [ ] 1.2 The report lists Hyprland, its version, your workspaces and both controllers as `[used]`.
-- [ ] 1.3 If an old French configuration existed, the log says it was moved to `config.toml.old-french`.
+- [ ] 1.1 `makepkg -si` builds, runs the tests and installs the package without error.
+- [ ] 1.2 `cds-daemon check` lists Hyprland, its version, your workspaces and both controllers as `[used]`.
+- [ ] 1.3 After logging out and back in, `systemctl --user status cds-daemon` shows `active (running)` without starting it by hand.
+- [ ] 1.4 `sudo pacman -R controller-desktop-switcher` removes everything; `pacman -Qs controller-desktop` finds nothing.
 
 ## 2. Interface
 
@@ -45,7 +47,3 @@ Game full screen on one workspace, Discord or a browser on another, same screen.
 - [ ] 4.4 No visible stutter when switching or while playing.
 - [ ] 4.5 `pkill -9 cds-daemon` during play: the game keeps running (systemd restarts the service after 2 s).
 
-## 5. Session
-
-- [ ] 5.1 After a reboot and login, `systemctl --user status cds-daemon` shows `active (running)`.
-- [ ] 5.2 `./uninstall.sh` stops and removes everything except the configuration.

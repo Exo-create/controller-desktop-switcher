@@ -44,7 +44,7 @@ impl ServiceState {
             ServiceState::Stopped => "stopped".into(),
             ServiceState::Failed => "failed (see the log below)".into(),
             ServiceState::Starting => "starting...".into(),
-            ServiceState::NotInstalled => "not installed (run ./install.sh)".into(),
+            ServiceState::NotInstalled => "not installed (install the package, see README)".into(),
             ServiceState::Unknown(s) => format!("unknown ({s})"),
         }
     }
@@ -419,7 +419,7 @@ impl App {
                 self.saved = self.config.clone();
                 self.confirm_quit = false;
                 self.status = match self.service.clone() {
-                    ServiceState::NotInstalled => format!("Saved to {}. Install the service with ./install.sh.", self.config_path.display()),
+                    ServiceState::NotInstalled => format!("Saved to {}. Install the package to run the service (see README).", self.config_path.display()),
                     ServiceState::Stopped => format!("Saved to {}. The service is stopped: press t on the dashboard to start it.", self.config_path.display()),
                     _ => match service.restart() {
                         Ok(()) => "Saved and applied: the service was restarted.".into(),

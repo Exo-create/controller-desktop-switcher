@@ -17,7 +17,7 @@ const USAGE: &str = "\
 cds-daemon — switch workspaces with your controller (Hyprland)
 
 USAGE
-  cds-daemon                         Run the service (installed and started by install.sh)
+  cds-daemon                         Run the service (normally started by systemd)
   cds-daemon --dry-run               Run without executing anything: gestures are only logged
   cds-daemon check                   Check configuration, Hyprland and controllers (executes nothing)
   cds-daemon action <action> [N]     Run ONE action now, to test Hyprland
