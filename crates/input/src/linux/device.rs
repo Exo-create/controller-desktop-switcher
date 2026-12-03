@@ -87,11 +87,11 @@ impl PassiveDevice {
         let mut buf = [0u8; EVENT_SIZE * 64];
         loop {
             match self.file.read(&mut buf) {
-                Ok(0) => {
-                    if self.pending.len() < EVENT_SIZE {
-                        break;
-                    }
-                }
+                // Fin de flux : un nœud evdev ne la renvoie jamais en temps normal.
+                // On la traite comme un débranchement plutôt que de reboucler à vide.
+                // Les événements déjà reçus sont rendus d'abord ; l'appel suivant signale la fin.
+                Ok(0) if self.pending.len() >= EVENT_SIZE => break,
+                Ok(0) => return Err(io::Error::from_raw_os_error(libc::ENODEV)),
                 Ok(n) => self.pending.extend_from_slice(&buf[..n]),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -228,6 +228,20 @@ mod tests {
         let second = dev.read_events().unwrap();
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].type_, EV_SYN);
+    }
+
+    #[test]
+    fn end_of_stream_is_reported_as_unplugged() {
+        let (r, w) = pipe();
+        let mut dev = PassiveDevice::from_file(r, "/test".into());
+        let mut w = w;
+        w.write_all(&encode_event(0, 0, EV_KEY, BTN_THUMBR, 1)).unwrap();
+        drop(w);
+        // L'événement envoyé avant la fermeture n'est pas perdu…
+        assert_eq!(dev.read_events().unwrap().len(), 1);
+        // … puis la fin de flux est signalée comme un débranchement.
+        let err = dev.read_events().unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::ENODEV));
     }
 
     #[test]
