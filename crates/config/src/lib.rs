@@ -681,8 +681,9 @@ impl Config {
     /// Écrit la configuration au format du fichier (utilisé par l'interface `cds`).
     pub fn to_toml(&self) -> String {
         let e = &self.engine;
-        let mut s = String::from(
-            "# Controller Desktop Switcher configuration.\n# Written by the cds interface; you can still edit it by hand.\n# After editing by hand: systemctl --user restart cds-daemon\n\n",
+        let restart = if cfg!(windows) { "in cds, press r on the dashboard" } else { "systemctl --user restart cds-daemon" };
+        let mut s = format!(
+            "# Controller Desktop Switcher configuration.\n# Written by the cds interface; you can still edit it by hand.\n# After editing by hand: {restart}\n\n"
         );
         s.push_str(&format!(
             "[gestures]\ndouble_click_ms = {}\nmax_press_ms = {}\ncooldown_ms = {}\ndebounce_ms = {}\nmax_actions_per_minute = {}\n\n",

@@ -16,4 +16,6 @@ cds-gestures = { path = "../gestures" }
 cds-input = { path = "../input" }
 cds-wm = { path = "../wm" }
 cds-platform = { path = "../platform" }
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"

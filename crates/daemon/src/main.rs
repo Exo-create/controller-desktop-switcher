@@ -266,7 +266,8 @@ mod tests {
         std::fs::write(&path, "[workspaces]\ncycle = \"all\"").unwrap();
         write_default(&path, true).unwrap();
         assert_eq!(std::fs::read_to_string(path.with_extension("toml.bak")).unwrap(), "[workspaces]\ncycle = \"all\"");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_TOML);
+        let expected = if cfg!(windows) { Config::platform_defaults().to_toml() } else { DEFAULT_TOML.to_string() };
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
