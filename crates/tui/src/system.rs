@@ -24,11 +24,7 @@ pub fn summary() -> String {
 }
 
 fn systemctl(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .output()
-        .map_err(|e| format!("cannot run systemctl: {e}"))?;
+    let out = Command::new("systemctl").arg("--user").args(args).output().map_err(|e| format!("cannot run systemctl: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -88,7 +84,9 @@ impl Journal {
             .spawn();
         match child {
             Ok(mut child) => {
-                let stdout = child.stdout.take().expect("piped stdout");
+                let Some(stdout) = child.stdout.take() else {
+                    return Journal { rx, child: Some(child) };
+                };
                 thread::spawn(move || {
                     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                         if tx.send(line).is_err() {
@@ -137,8 +135,7 @@ pub fn hyprland_summary() -> String {
 /// Commande shell qui relance un processus, d'après `/proc/PID/cmdline` (arguments séparés par NUL).
 /// `None` si illisible, trop longue ou interne à un bac à sable Flatpak (`/app/...`).
 pub fn launch_from_cmdline(raw: &[u8]) -> Option<String> {
-    let args: Vec<String> =
-        raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    let args: Vec<String> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
     let first = args.first()?;
     if first.starts_with("/app/") {
         return None;
@@ -163,7 +160,10 @@ pub fn open_windows() -> Vec<OpenWindow> {
     list.sort_by_key(|c| c.focus_history);
     list.into_iter()
         .map(|c| OpenWindow {
-            launch: (c.pid > 0).then(|| std::fs::read(format!("/proc/{}/cmdline", c.pid)).ok()).flatten().and_then(|b| launch_from_cmdline(&b)),
+            launch: (c.pid > 0)
+                .then(|| std::fs::read(format!("/proc/{}/cmdline", c.pid)).ok())
+                .flatten()
+                .and_then(|b| launch_from_cmdline(&b)),
             class: c.class,
             title: c.title,
             workspace: c.workspace.name,
@@ -179,14 +179,13 @@ pub fn controller_rows(cfg: &Config) -> Vec<ControllerRow> {
         .map(|d| {
             let used = cfg.allows_device(d.sysfs.vendor, d.sysfs.product, d.is_virtual) && d.readable;
             let note = if used {
-                let missing: Vec<String> = cfg
-                    .shortcuts
-                    .iter()
-                    .filter(|s| cfg.is_active(s))
-                    .filter(|s| !s.gesture.targets().iter().all(|t| t.available(&d.sysfs.keys, &d.sysfs.abs)))
-                    .map(|s| crate::app::describe_gesture(s.gesture))
-                    .collect();
-                if missing.is_empty() { "used".into() } else { format!("used · not available here: {}", missing.join(", ")) }
+                let missing: Vec<String> =
+                    cfg.unavailable_on(&d.sysfs.keys, &d.sysfs.abs).iter().map(|s| crate::app::describe_gesture(s.gesture)).collect();
+                if missing.is_empty() {
+                    "used".into()
+                } else {
+                    format!("used · not available here: {}", missing.join(", "))
+                }
             } else if d.is_virtual && cfg.ignore_virtual {
                 "ignored: virtual controller (Steam Input...)".into()
             } else if !d.readable {

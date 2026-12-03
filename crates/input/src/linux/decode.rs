@@ -29,13 +29,7 @@ pub fn decode_events(buf: &[u8]) -> Vec<RawEvent> {
             // SAFETY: chunk fait exactement EVENT_SIZE octets ; read_unaligned
             // n'exige pas d'alignement et input_event est un type C simple.
             let ev: libc::input_event = unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast()) };
-            RawEvent {
-                sec: ev.time.tv_sec as i64,
-                usec: ev.time.tv_usec as i64,
-                type_: ev.type_,
-                code: ev.code,
-                value: ev.value,
-            }
+            RawEvent { sec: ev.time.tv_sec as i64, usec: ev.time.tv_usec as i64, type_: ev.type_, code: ev.code, value: ev.value }
         })
         .collect()
 }

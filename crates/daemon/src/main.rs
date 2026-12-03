@@ -4,7 +4,7 @@
 mod check;
 #[cfg(target_os = "linux")]
 mod devices;
-mod outputs;
+mod pipeline;
 mod queue;
 #[cfg(target_os = "linux")]
 mod service;
@@ -14,8 +14,8 @@ mod xslots;
 
 use std::path::{Path, PathBuf};
 
-use config::{load, Action, Config, Mode, DEFAULT_TOML};
 pub use config::Loaded;
+use config::{load, Action, Config, Mode, DEFAULT_TOML};
 
 #[cfg(windows)]
 const USAGE: &str = "\
@@ -92,7 +92,10 @@ pub fn parse_action(args: &[String], cfg: &Config) -> Result<Action, String> {
             Ok(n) => Action::parse(name, Some(n)),
             Err(_) => Err(format!("invalid workspace number \"{n}\" (1 to 99)")),
         },
-        _ => Err("expected an action: next_workspace, previous_workspace, last_workspace, \"workspace N\", \"focus_app NAME\" or back_to_game.".into()),
+        _ => Err(
+            "expected an action: next_workspace, previous_workspace, last_workspace, \"workspace N\", \"focus_app NAME\" or back_to_game."
+                .into(),
+        ),
     }
 }
 
@@ -123,7 +126,9 @@ fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
     if !matches!(action, Action::FocusApp(_) | Action::BackToGame) {
         return Err("virtual desktops are not supported on Windows: use focus_app NAME or back_to_game.".into());
     }
-    let report = wm::Focuser::new(wm::WinDesktop, cfg.apps.clone()).run(&action).map_err(|e| e.to_string())?;
+    let report = wm::Focuser::new(wm::WinDesktop { focus_assist: cfg.windows_focus_assist }, cfg.apps.clone())
+        .run(&action)
+        .map_err(|e| e.to_string())?;
     println!("Action \"{}\": {report}", cfg.describe_action(&action));
     Ok(())
 }
@@ -252,7 +257,13 @@ mod tests {
         assert!(parse_action(&s(&["workspace"]), &cfg).is_err());
         assert!(parse_action(&s(&["fly"]), &cfg).is_err());
         assert!(parse_action(&s(&["focus_app", "Discord"]), &cfg).unwrap_err().contains("no app is configured"));
-        cfg.apps.push(config::AppSpec { name: "Discord".into(), class: "discord".into(), launch: None, if_focused: Default::default(), enabled: true });
+        cfg.apps.push(config::AppSpec {
+            name: "Discord".into(),
+            class: "discord".into(),
+            launch: None,
+            if_focused: Default::default(),
+            enabled: true,
+        });
         assert_eq!(parse_action(&s(&["focus_app", "discord"]), &cfg), Ok(Action::FocusApp(0)));
         assert!(parse_action(&s(&["focus_app", "Steam"]), &cfg).unwrap_err().contains("configured: Discord"));
     }

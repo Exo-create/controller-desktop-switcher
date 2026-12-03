@@ -8,6 +8,8 @@
 use config::Config;
 use gestures::evdev::{EvdevAdapter, EvdevEvent};
 use gestures::{Engine, Input, Output};
+
+use crate::pipeline::prepare;
 use input::xinput::{self, PadState};
 
 /// Un emplacement XInput occupé.
@@ -21,25 +23,9 @@ pub struct XSlot {
 impl XSlot {
     /// Prépare l'emplacement ; renvoie aussi les remarques à journaliser.
     pub fn new(index: u32, first: PadState, cfg: &Config) -> (XSlot, Vec<String>) {
-        let keys = xinput::keys();
-        let abs = xinput::axes();
-        let mut notes = Vec::new();
-        for s in cfg.shortcuts.iter().filter(|s| cfg.is_active(s)) {
-            if !s.gesture.targets().iter().all(|t| t.available(&keys, &abs)) {
-                notes.push(format!("shortcut not available with XInput: {} (Windows does not report this button)", s.gesture.describe()));
-            }
-        }
-        let (e1, e2) = cfg.emergency;
-        let emergency = if e1.available(&keys, &abs) && e2.available(&keys, &abs) {
-            Some(cfg.emergency_ids())
-        } else {
-            notes.push(format!("emergency combo not available with XInput ({} + {})", e1.name(), e2.name()));
-            None
-        };
-        let axes: Vec<(u16, Option<(i32, i32)>)> = cfg.trigger_axes().into_iter().map(|c| (c, Some((0, 255)))).collect();
-        let engine = Engine::new(cfg.engine.clone(), &cfg.bindings(), emergency);
+        let (adapter, engine, notes) = prepare(cfg, &xinput::keys(), &xinput::axes(), |_| Some((0, 255)));
         // L'état au branchement sert de référence : un bouton déjà enfoncé ne compte pas comme un appui.
-        (XSlot { index, last: first, adapter: EvdevAdapter::new(&axes), engine }, notes)
+        (XSlot { index, last: first, adapter, engine }, notes)
     }
 
     /// Nouvel état lu à l'instant `now` (ms, horloge monotone).

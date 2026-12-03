@@ -3,7 +3,6 @@
 mod app;
 mod fonts;
 mod notify;
-mod theme;
 #[cfg(target_os = "linux")]
 mod pads;
 #[cfg(windows)]
@@ -12,14 +11,28 @@ mod pads_win;
 mod system;
 #[cfg(windows)]
 mod system_win;
+mod theme;
 mod ui;
 
 #[cfg(windows)]
 use {pads_win as pads, system_win as system};
 
+/// Attente maximale d'une touche : réactivité du clavier.
+#[cfg(any(target_os = "linux", windows))]
+const KEY_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// Sans événement, l'écran n'est redessiné que pour les compteurs (« 2 s ago ») et l'indicateur d'attente.
+#[cfg(any(target_os = "linux", windows))]
+const IDLE_REDRAW: std::time::Duration = std::time::Duration::from_millis(250);
+/// Relecture de l'état du service, des manettes et des fenêtres.
+#[cfg(any(target_os = "linux", windows))]
+const REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
+/// Relecture rapide pendant une vérification (enregistrer, démarrer…).
+#[cfg(any(target_os = "linux", windows))]
+const CHECK_REFRESH: std::time::Duration = std::time::Duration::from_millis(250);
+
 #[cfg(any(target_os = "linux", windows))]
 fn run() -> Result<(), String> {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use app::{App, Key, Service};
     use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -38,17 +51,18 @@ fn run() -> Result<(), String> {
     let mut pads = pads::Pads::new();
     let mut last_refresh: Option<Instant> = None;
     let mut last_service = Instant::now();
+    let mut last_draw: Option<Instant> = None;
+    let mut changed = true;
 
     let mut terminal = ratatui::init();
     let result = (|| -> Result<(), String> {
         while !app.quit {
-            // Pendant une vérification (enregistrer, démarrer…), l'état du service est relu toutes les 250 ms.
-            let every = if app.service_check.is_some() { Duration::from_millis(250) } else { Duration::from_secs(2) };
-            if app.service_check.is_some() && last_service.elapsed() >= every {
+            if app.service_check.is_some() && last_service.elapsed() >= CHECK_REFRESH {
                 app.on_service_state(service.state(), Instant::now());
                 last_service = Instant::now();
+                changed = true;
             }
-            if last_refresh.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+            if last_refresh.is_none_or(|t| t.elapsed() >= REFRESH) {
                 app.on_service_state(service.state(), Instant::now());
                 last_service = Instant::now();
                 app.hyprland = system::summary();
@@ -57,16 +71,24 @@ fn run() -> Result<(), String> {
                     app.windows = system::open_windows();
                 }
                 last_refresh = Some(Instant::now());
+                changed = true;
             }
             for line in journal.drain() {
                 app.push_journal(line);
+                changed = true;
             }
             for (target, device) in pads.poll() {
                 app.on_press(target, &device);
+                changed = true;
             }
-            terminal.draw(|f| ui::draw(f, &app)).map_err(|e| e.to_string())?;
+            if changed || last_draw.is_none_or(|t| t.elapsed() >= IDLE_REDRAW) {
+                terminal.draw(|f| ui::draw(f, &app)).map_err(|e| e.to_string())?;
+                last_draw = Some(Instant::now());
+                changed = false;
+            }
 
-            if event::poll(Duration::from_millis(50)).map_err(|e| e.to_string())? {
+            if event::poll(KEY_POLL).map_err(|e| e.to_string())? {
+                changed = true;
                 if let Event::Key(k) = event::read().map_err(|e| e.to_string())? {
                     if k.kind != KeyEventKind::Press {
                         continue;

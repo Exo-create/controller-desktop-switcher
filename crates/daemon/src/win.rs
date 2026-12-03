@@ -4,8 +4,6 @@
 //! Pas de bureaux virtuels sous Windows : seulement « afficher une application »
 //! et « retour au jeu ».
 
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
@@ -16,7 +14,7 @@ use gestures::Output;
 use input::xinput::{self, PadState};
 use wm::Desktop;
 
-use crate::outputs::render;
+use crate::pipeline::{log_shortcuts, render};
 use crate::queue::{ActionQueue, LogFn, WinExecutor};
 use crate::xslots::{Dedup, XSlot};
 use crate::Loaded;
@@ -30,18 +28,9 @@ pub fn log_file() -> Option<PathBuf> {
     platform::log_path(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref())
 }
 
-fn open_log() -> Option<File> {
-    let path = log_file()?;
-    fs::create_dir_all(path.parent()?).ok()?;
-    if fs::metadata(&path).is_ok_and(|m| platform::needs_rotation(m.len())) {
-        let _ = fs::rename(&path, path.with_extension("log.old"));
-    }
-    OpenOptions::new().create(true).append(true).open(&path).ok() // no_grab: allowed (log file, not a device)
-}
-
 /// Journal : fichier (lu par `cds`) et, au premier plan, la console.
 pub fn make_log(console: bool) -> LogFn {
-    let file = Mutex::new(open_log());
+    let file = Mutex::new(log_file().map(|p| platform::FileLog::open(&p)));
     let t0 = Instant::now();
     Arc::new(move |line: &str| {
         let text = format!("[{:>8.1} s] {line}", t0.elapsed().as_secs_f64());
@@ -50,7 +39,7 @@ pub fn make_log(console: bool) -> LogFn {
         }
         if let Ok(mut guard) = file.lock() {
             if let Some(f) = guard.as_mut() {
-                let _ = writeln!(f, "{text}");
+                f.line(&text);
             }
         }
     })
@@ -77,24 +66,10 @@ pub fn run(loaded: Loaded, background: bool) -> Result<(), String> {
         Mode::Active => log("Shortcuts are active (Windows: show an app, back to the game)."),
         Mode::DryRun => log("DRY RUN: gestures are recognised and logged, nothing is executed."),
     }
-    for (i, s) in cfg.shortcuts.iter().enumerate() {
-        let off = if !cfg.is_active(s) {
-            "  (disabled)"
-        } else if is_workspace(&s.action) {
-            "  (not available on Windows: no virtual desktops)"
-        } else {
-            ""
-        };
-        log(&format!("shortcut #{}: {} → {}{off}", i + 1, s.gesture.describe(), cfg.describe_action(&s.action)));
-    }
-    log(&format!(
-        "emergency: hold {} + {} for {} s to turn shortcuts off / on",
-        cfg.emergency.0.name(),
-        cfg.emergency.1.name(),
-        cfg.engine.emergency_hold_ms / 1000
-    ));
+    log_shortcuts(&cfg, &log, false);
 
-    let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(WinExecutor::new(cfg.apps.clone())), Arc::clone(&log));
+    let (queue, _worker) =
+        ActionQueue::start(cfg.mode, Box::new(WinExecutor::new(cfg.apps.clone(), cfg.windows_focus_assist)), Arc::clone(&log))?;
     let t0 = Instant::now();
     let now_ms = || t0.elapsed().as_millis() as u64;
     let mut slots: Vec<Option<XSlot>> = (0..xinput::SLOTS).map(|_| None).collect();
@@ -206,7 +181,7 @@ pub fn check_report(cfg: &Config, source: &str) -> String {
             "  (disabled)"
         } else if is_workspace(&sc.action) {
             "  (NOT AVAILABLE on Windows: no virtual desktops)"
-        } else if !sc.gesture.targets().iter().all(|t| t.available(&keys, &abs)) {
+        } else if !sc.gesture.available(&keys, &abs) {
             "  (NOT AVAILABLE: Windows does not report this button through XInput)"
         } else {
             ""
@@ -215,7 +190,7 @@ pub fn check_report(cfg: &Config, source: &str) -> String {
     }
     if !cfg.apps.is_empty() {
         line("Apps:".into());
-        let windows = wm::WinDesktop.clients().unwrap_or_default();
+        let windows = wm::WinDesktop::default().clients().unwrap_or_default();
         for app in &cfg.apps {
             let n = windows.iter().filter(|c| c.is_app(app)).count();
             let state = match (n, &app.launch) {
@@ -230,26 +205,15 @@ pub fn check_report(cfg: &Config, source: &str) -> String {
     out
 }
 
-fn wait_until(want_running: bool) -> bool {
-    for _ in 0..30 {
-        if platform::is_running() == want_running {
-            return true;
-        }
-        sleep(Duration::from_millis(100));
-    }
-    false
-}
-
 /// `cds-daemon start` : lance le service sans fenêtre et active le démarrage avec Windows.
 pub fn start() -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    platform::set_autostart(Some(&platform::sibling_exe(&me, "cds-service")))?;
-    if platform::is_running() {
+    let already = platform::is_running();
+    platform::start_service(&me)?;
+    if already {
         println!("cds-daemon is already running. It also starts with Windows.");
-        return Ok(());
-    }
-    platform::spawn_background(&me)?;
-    if wait_until(true) {
+        Ok(())
+    } else if platform::wait_running(true) {
         println!("cds-daemon started. It will also start with Windows.");
         Ok(())
     } else {
@@ -259,13 +223,12 @@ pub fn start() -> Result<(), String> {
 
 /// `cds-daemon stop` : arrêt propre et plus de démarrage avec Windows.
 pub fn stop() -> Result<(), String> {
-    platform::set_autostart(None)?;
-    if !platform::is_running() {
+    let was_running = platform::is_running();
+    platform::stop_service()?;
+    if !was_running {
         println!("cds-daemon is not running. It will not start with Windows.");
-        return Ok(());
-    }
-    platform::request_stop()?;
-    if wait_until(false) {
+        Ok(())
+    } else if platform::wait_running(false) {
         println!("cds-daemon stopped. It will not start with Windows any more.");
         Ok(())
     } else {

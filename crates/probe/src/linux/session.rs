@@ -148,11 +148,9 @@ impl Session {
         outputs
             .into_iter()
             .map(|o| match o {
-                Output::Gesture { binding, t_ms } => format!(
-                    "{} RECOGNISED  {} — test mode: nothing executed",
-                    self.stamp(t_ms),
-                    describe(self.specs[binding.0 as usize])
-                ),
+                Output::Gesture { binding, t_ms } => {
+                    format!("{} RECOGNISED  {} — test mode: nothing executed", self.stamp(t_ms), describe(self.specs[binding.0 as usize]))
+                }
                 Output::Suppressed { binding, t_ms, reason } => format!(
                     "{} IGNORED     {} ({})",
                     self.stamp(t_ms),
@@ -225,15 +223,20 @@ mod tests {
     #[test]
     fn parse_cli_options() {
         let o = parse_options(&s(&[
-            "5", "--double", "BTN_THUMBR", "--combo", "BTN_SELECT+BTN_THUMBL", "--emergency", "BTN_SELECT+BTN_START", "--delay", "350",
+            "5",
+            "--double",
+            "BTN_THUMBR",
+            "--combo",
+            "BTN_SELECT+BTN_THUMBL",
+            "--emergency",
+            "BTN_SELECT+BTN_START",
+            "--delay",
+            "350",
         ]))
         .unwrap();
         assert_eq!(
             o.specs,
-            vec![
-                GestureSpec::Double(Target::Key(0x13e)),
-                GestureSpec::Combo { hold: Target::Key(0x13a), button: Target::Key(0x13d) }
-            ]
+            vec![GestureSpec::Double(Target::Key(0x13e)), GestureSpec::Combo { hold: Target::Key(0x13a), button: Target::Key(0x13d) }]
         );
         assert_eq!(o.emergency, Some((Target::Key(0x13a), Target::Key(0x13b))));
         assert_eq!(o.window_ms, Some(350));

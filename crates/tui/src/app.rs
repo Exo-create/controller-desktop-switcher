@@ -59,8 +59,15 @@ pub enum Field {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppForm {
     /// Choix parmi les fenêtres ouvertes (`choices` : indices dans `windows`).
-    Pick { choices: Vec<usize>, sel: usize },
-    Edit { index: usize, field: Field, text: String },
+    Pick {
+        choices: Vec<usize>,
+        sel: usize,
+    },
+    Edit {
+        index: usize,
+        field: Field,
+        text: String,
+    },
 }
 
 /// Nom proposé à partir de la classe : « discord » → « Discord », « com.spotify.Client » → « Client ».
@@ -122,13 +129,27 @@ pub struct ControllerRow {
 pub enum Wizard {
     /// Attente du bouton sur la manette.
     Button,
-    Gesture { button: Target, sel: usize },
+    Gesture {
+        button: Target,
+        sel: usize,
+    },
     /// Combinaison : attente du bouton à maintenir.
-    Hold { button: Target },
-    Action { gesture: GestureSpec, sel: usize },
-    Number { gesture: GestureSpec, digits: String },
+    Hold {
+        button: Target,
+    },
+    Action {
+        gesture: GestureSpec,
+        sel: usize,
+    },
+    Number {
+        gesture: GestureSpec,
+        digits: String,
+    },
     /// Choix de l'application à afficher.
-    App { gesture: GestureSpec, sel: usize },
+    App {
+        gesture: GestureSpec,
+        sel: usize,
+    },
 }
 
 pub const GESTURE_CHOICES: [&str; 3] = ["double click", "single click", "combo (hold another button, then this one)"];
@@ -210,7 +231,7 @@ pub fn describe_gesture(g: GestureSpec) -> String {
 }
 
 /// Réglages modifiables : (libellé, valeur affichée).
-pub const SETTINGS_COUNT: usize = 7;
+pub const SETTINGS_COUNT: usize = 8;
 
 pub struct App {
     pub tab: Tab,
@@ -440,6 +461,14 @@ impl App {
                     other => other.name().to_string(),
                 }
             }),
+            ("Windows focus assist".into(), {
+                let on = if self.config.windows_focus_assist { "on" } else { "off" };
+                if self.windows_mode {
+                    on.to_string()
+                } else {
+                    format!("{on} (Windows only)")
+                }
+            }),
         ]
     }
 
@@ -462,7 +491,8 @@ impl App {
             3 => e.emergency_hold_ms = Self::step(e.emergency_hold_ms, delta, 500, 1000, 10_000),
             4 => self.config.ignore_virtual = !self.config.ignore_virtual,
             5 => e.max_actions_per_minute = Self::step(u64::from(e.max_actions_per_minute), delta, 5, 5, 60) as u32,
-            _ => self.config.look = if delta > 0 { self.config.look.next() } else { self.config.look.previous() },
+            6 => self.config.look = if delta > 0 { self.config.look.next() } else { self.config.look.previous() },
+            _ => self.config.windows_focus_assist = !self.config.windows_focus_assist,
         }
     }
 
@@ -653,7 +683,13 @@ impl App {
     pub fn add_app_from_window(&mut self, window: usize) {
         let Some(w) = self.windows.get(window).cloned() else { return };
         let name = self.unique_name(&suggest_name(&w.class), None);
-        self.config.apps.push(AppSpec { name: name.clone(), class: w.class.clone(), launch: w.launch.clone(), if_focused: IfFocused::Back, enabled: true });
+        self.config.apps.push(AppSpec {
+            name: name.clone(),
+            class: w.class.clone(),
+            launch: w.launch.clone(),
+            if_focused: IfFocused::Back,
+            enabled: true,
+        });
         self.app_sel = self.config.apps.len() - 1;
         let text = match &w.launch {
             Some(_) => format!("Added {name}. Press Enter to give it a controller shortcut."),
@@ -960,11 +996,13 @@ impl App {
             ServiceState::NotInstalled => {
                 self.notify(Level::Warning, "Saved, but the service is not installed, so the settings are not in use yet (see README).")
             }
-            ServiceState::Stopped => {
-                self.notify(Level::Warning, "Saved. The service is stopped: press t on the dashboard to start it.")
-            }
+            ServiceState::Stopped => self.notify(Level::Warning, "Saved. The service is stopped: press t on the dashboard to start it."),
             _ => match service.restart() {
-                Ok(()) => self.expect(Expect::Running, "Saved. Restarting the service…", "Saved and applied: the service runs with your settings."),
+                Ok(()) => self.expect(
+                    Expect::Running,
+                    "Saved. Restarting the service…",
+                    "Saved and applied: the service runs with your settings.",
+                ),
                 Err(e) => self.notify(Level::Error, format!("Saved, but the service could not be restarted: {e}")),
             },
         }
@@ -1050,7 +1088,8 @@ pub fn setting_help(i: usize) -> &'static str {
         3 => "How long to hold the emergency combo to turn all shortcuts off or back on.",
         4 => "Steam Input creates virtual controllers that copy your real one; ignoring them avoids double actions.",
         5 => "Safety limit: beyond this many actions in one minute, shortcuts pause (protection against loops).",
-        _ => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
+        6 => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
+        _ => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
     }
 }
 
@@ -1076,7 +1115,11 @@ mod tests {
 
     impl Service for FakeService {
         fn state(&self) -> ServiceState {
-            if *self.running.borrow() { ServiceState::Running } else { ServiceState::Stopped }
+            if *self.running.borrow() {
+                ServiceState::Running
+            } else {
+                ServiceState::Stopped
+            }
         }
         fn start(&self) -> Result<(), String> {
             self.calls.borrow_mut().push("start");
@@ -1118,7 +1161,10 @@ mod tests {
         a.on_key(Key::Down); // last workspace
         a.on_key(Key::Enter);
         assert_eq!(a.wizard, None);
-        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::LastWorkspace, enabled: true });
+        assert_eq!(
+            a.config.shortcuts.last().unwrap(),
+            &Shortcut { gesture: GestureSpec::Double(A), action: Action::LastWorkspace, enabled: true }
+        );
         assert!(a.dirty());
         assert!(a.status().contains("game also receives A"), "{}", a.status());
     }
@@ -1485,7 +1531,10 @@ mod tests {
             a.on_key(Key::Down);
         }
         a.on_key(Key::Enter);
-        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Single(R3), action: Action::BackToGame, enabled: true });
+        assert_eq!(
+            a.config.shortcuts.last().unwrap(),
+            &Shortcut { gesture: GestureSpec::Single(R3), action: Action::BackToGame, enabled: true }
+        );
     }
 
     #[test]
@@ -1498,7 +1547,10 @@ mod tests {
         a.on_press(A, "Xbox");
         a.on_key(Key::Enter); // double click : pas d'étape « action »
         assert!(a.wizard.is_none());
-        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::FocusApp(0), enabled: true });
+        assert_eq!(
+            a.config.shortcuts.last().unwrap(),
+            &Shortcut { gesture: GestureSpec::Double(A), action: Action::FocusApp(0), enabled: true }
+        );
         assert_eq!(a.shortcuts_of_app(0), vec![GestureSpec::Double(A)]);
         assert_eq!(a.tab, Tab::Apps);
         // Combo depuis Apps, puis annulation : la prochaine fois depuis Shortcuts, l'action est redemandée.

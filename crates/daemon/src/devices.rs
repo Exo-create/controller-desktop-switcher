@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use config::Config;
 use gestures::evdev::{EvdevAdapter, EvdevEvent};
+
+use crate::pipeline::prepare;
 use gestures::{Engine, Input, Output};
 use input::codes::bus_name;
 use input::linux::{DeviceInfo, PassiveDevice};
@@ -75,29 +77,10 @@ impl Slot {
             Ok(true) => {}
             _ => return Err("could not confirm read-only access: controller skipped for safety".into()),
         }
-        let mut notes = Vec::new();
-        let keys = &info.sysfs.keys;
-        let abs = &info.sysfs.abs;
-        for s in cfg.shortcuts.iter().filter(|s| cfg.is_active(s)) {
-            if !s.gesture.targets().iter().all(|t| t.available(keys, abs)) {
-                notes.push(format!("shortcut not available on this controller: {} (button not reported)", s.gesture.describe()));
-            }
-        }
-        let (e1, e2) = cfg.emergency;
-        let emergency = if e1.available(keys, abs) && e2.available(keys, abs) {
-            Some(cfg.emergency_ids())
-        } else {
-            notes.push(format!("emergency combo not available on this controller ({} + {})", e1.name(), e2.name()));
-            None
-        };
-        let axes: Vec<(u16, Option<(i32, i32)>)> = cfg
-            .trigger_axes()
-            .into_iter()
-            .map(|c| (c, info.abs_info.iter().find(|a| a.code == c).map(|a| (a.min, a.max))))
-            .collect();
-        let engine = Engine::new(cfg.engine.clone(), &cfg.bindings(), emergency);
+        let (adapter, engine, mut notes) =
+            prepare(cfg, &info.sysfs.keys, &info.sysfs.abs, |c| info.abs_info.iter().find(|a| a.code == c).map(|a| (a.min, a.max)));
         notes.insert(0, format!("{} connection, {} driver", bus_name(info.sysfs.bustype), info.sysfs.driver.as_deref().unwrap_or("?")));
-        Ok((Slot { info: info.clone(), dev, adapter: EvdevAdapter::new(&axes), engine }, notes))
+        Ok((Slot { info: info.clone(), dev, adapter, engine }, notes))
     }
 
     /// Lit les événements disponibles. Erreur `ENODEV` : manette débranchée.
@@ -188,7 +171,8 @@ mod tests {
         ev.type_ = type_;
         ev.code = code;
         ev.value = value;
-        unsafe { std::slice::from_raw_parts((&ev as *const libc::input_event).cast::<u8>(), std::mem::size_of::<libc::input_event>()) }.to_vec()
+        unsafe { std::slice::from_raw_parts((&ev as *const libc::input_event).cast::<u8>(), std::mem::size_of::<libc::input_event>()) }
+            .to_vec()
     }
 
     #[test]
@@ -220,7 +204,9 @@ mod tests {
         }
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let sink = Arc::clone(&lines);
-        let (q, handle) = ActionQueue::start(config::Mode::DryRun, Box::new(Never), Arc::new(move |l: &str| sink.lock().unwrap().push(l.into())));
+        let (q, handle) =
+            ActionQueue::start(config::Mode::DryRun, Box::new(Never), Arc::new(move |l: &str| sink.lock().unwrap().push(l.into())))
+                .unwrap();
         let s = cfg.shortcuts[0];
         q.submit(Request { action: s.action, label: cfg.describe_action(&s.action), origin: format!("{} (Xbox)", s.gesture.describe()) });
         drop(q);

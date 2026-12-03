@@ -7,7 +7,9 @@
 //! Lecture seule : XInput est seulement interrogé (`XInputGetState`) ; aucune
 //! vibration, aucune écriture (`XInputSetState` est interdit par `tests/no_grab.rs`).
 
-use crate::codes::{ABS_RZ, ABS_Z, BTN_EAST, BTN_NORTH, BTN_SELECT, BTN_SOUTH, BTN_START, BTN_THUMBL, BTN_THUMBR, BTN_TL, BTN_TR, BTN_WEST};
+use crate::codes::{
+    ABS_RZ, ABS_Z, BTN_EAST, BTN_NORTH, BTN_SELECT, BTN_SOUTH, BTN_START, BTN_THUMBL, BTN_THUMBR, BTN_TL, BTN_TR, BTN_WEST,
+};
 
 pub const EV_KEY: u16 = 0x01;
 pub const EV_ABS: u16 = 0x03;
@@ -149,7 +151,10 @@ mod tests {
             diff(idle, pressed),
             vec![RawEvent { type_: EV_KEY, code: BTN_THUMBR, value: 1 }, RawEvent { type_: EV_ABS, code: ABS_Z, value: 200 }]
         );
-        assert_eq!(diff(pressed, idle), vec![RawEvent { type_: EV_KEY, code: BTN_THUMBR, value: 0 }, RawEvent { type_: EV_ABS, code: ABS_Z, value: 0 }]);
+        assert_eq!(
+            diff(pressed, idle),
+            vec![RawEvent { type_: EV_KEY, code: BTN_THUMBR, value: 0 }, RawEvent { type_: EV_ABS, code: ABS_Z, value: 0 }]
+        );
         assert!(diff(pressed, pressed).is_empty(), "no change, no event");
     }
 

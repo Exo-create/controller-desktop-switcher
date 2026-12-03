@@ -34,9 +34,15 @@ pub enum Edge {
 /// Événement d'entrée du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
-    Button { t_ms: u64, button: ButtonId, edge: Edge },
+    Button {
+        t_ms: u64,
+        button: ButtonId,
+        edge: Edge,
+    },
     /// La manette a disparu : tous les boutons sont considérés relâchés.
-    Disconnect { t_ms: u64 },
+    Disconnect {
+        t_ms: u64,
+    },
 }
 
 /// Geste configurable.
@@ -45,7 +51,10 @@ pub enum Gesture {
     SingleClick(ButtonId),
     DoubleClick(ButtonId),
     /// `modifier` maintenu, puis `button` enfoncé.
-    HoldCombo { modifier: ButtonId, button: ButtonId },
+    HoldCombo {
+        modifier: ButtonId,
+        button: ButtonId,
+    },
 }
 
 impl Gesture {

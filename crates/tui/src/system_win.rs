@@ -19,16 +19,6 @@ fn exe(name: &str) -> Result<PathBuf, String> {
     Ok(platform::sibling_exe(&me, name))
 }
 
-fn wait_until(running: bool) -> bool {
-    for _ in 0..30 {
-        if platform::is_running() == running {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    false
-}
-
 /// Le service : démarrer active aussi le démarrage avec Windows, arrêter le désactive.
 #[derive(Default)]
 pub struct WinService;
@@ -47,25 +37,17 @@ impl Service for WinService {
     }
 
     fn start(&self) -> Result<(), String> {
-        platform::set_autostart(Some(&exe("cds-service")?))?;
-        if !platform::is_running() {
-            platform::spawn_background(&exe("cds-daemon")?)?;
-        }
-        Ok(())
+        platform::start_service(&std::env::current_exe().map_err(|e| e.to_string())?)
     }
 
     fn stop(&self) -> Result<(), String> {
-        platform::set_autostart(None)?;
-        if platform::is_running() {
-            platform::request_stop()?;
-        }
-        Ok(())
+        platform::stop_service()
     }
 
     fn restart(&self) -> Result<(), String> {
         if platform::is_running() {
             platform::request_stop()?;
-            if !wait_until(false) {
+            if !platform::wait_running(false) {
                 return Err("the service did not stop within 3 s".into());
             }
         }
@@ -130,7 +112,7 @@ pub fn summary() -> String {
 
 /// Fenêtres ouvertes, les plus récentes d'abord ; la commande de lancement est le chemin de l'exécutable.
 pub fn open_windows() -> Vec<OpenWindow> {
-    wm::WinDesktop
+    wm::WinDesktop::default()
         .clients()
         .unwrap_or_default()
         .into_iter()
@@ -146,13 +128,7 @@ pub fn open_windows() -> Vec<OpenWindow> {
 
 pub fn controller_rows(cfg: &Config) -> Vec<ControllerRow> {
     let (keys, abs) = (xinput::keys(), xinput::axes());
-    let missing: Vec<String> = cfg
-        .shortcuts
-        .iter()
-        .filter(|s| cfg.is_active(s))
-        .filter(|s| !s.gesture.targets().iter().all(|t| t.available(&keys, &abs)))
-        .map(|s| crate::app::describe_gesture(s.gesture))
-        .collect();
+    let missing: Vec<String> = cfg.unavailable_on(&keys, &abs).iter().map(|s| crate::app::describe_gesture(s.gesture)).collect();
     (0..xinput::SLOTS)
         .filter(|&i| xinput::read(i).is_some())
         .map(|i| ControllerRow {

@@ -12,12 +12,9 @@ impl Issue {
     /// Message destiné à l'utilisateur (numéros de raccourcis à partir de 1).
     pub fn message(&self) -> String {
         match *self {
-            Issue::Duplicate { first, second } => format!(
-                "shortcuts #{} and #{} use the same gesture: only #{} is used",
-                first.0 + 1,
-                second.0 + 1,
-                first.0 + 1
-            ),
+            Issue::Duplicate { first, second } => {
+                format!("shortcuts #{} and #{} use the same gesture: only #{} is used", first.0 + 1, second.0 + 1, first.0 + 1)
+            }
             Issue::OverlapsEmergency { binding } => {
                 format!("shortcut #{} uses the emergency buttons: pick other buttons", binding.0 + 1)
             }
@@ -84,10 +81,7 @@ mod tests {
 
     #[test]
     fn overlaps_emergency_in_either_order() {
-        let set = [
-            b(1, Gesture::HoldCombo { modifier: VIEW, button: MENU }),
-            b(2, Gesture::HoldCombo { modifier: MENU, button: VIEW }),
-        ];
+        let set = [b(1, Gesture::HoldCombo { modifier: VIEW, button: MENU }), b(2, Gesture::HoldCombo { modifier: MENU, button: VIEW })];
         assert_eq!(
             find_issues(&set, Some((VIEW, MENU))),
             vec![Issue::OverlapsEmergency { binding: BindingId(1) }, Issue::OverlapsEmergency { binding: BindingId(2) }]
@@ -97,9 +91,6 @@ mod tests {
     #[test]
     fn single_delayed_by_double_reported() {
         let set = [b(1, Gesture::SingleClick(R3)), b(2, Gesture::DoubleClick(R3))];
-        assert_eq!(
-            find_issues(&set, None),
-            vec![Issue::SingleDelayedByDouble { single: BindingId(1), double: BindingId(2), button: R3 }]
-        );
+        assert_eq!(find_issues(&set, None), vec![Issue::SingleDelayedByDouble { single: BindingId(1), double: BindingId(2), button: R3 }]);
     }
 }

@@ -36,7 +36,9 @@ fn list() -> i32 {
         }
     }
     if !any {
-        println!("No XInput controller found. Plug in an Xbox or XInput-compatible controller (a 2.4 GHz dongle in XInput mode works too).");
+        println!(
+            "No XInput controller found. Plug in an Xbox or XInput-compatible controller (a 2.4 GHz dongle in XInput mode works too)."
+        );
         return 1;
     }
     println!();

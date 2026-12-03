@@ -38,9 +38,7 @@ pub fn command_name(pid: u32) -> String {
 /// Vrai si un processus nommé `name` tourne (pour signaler Steam).
 pub fn process_running(name: &str) -> bool {
     let Ok(procs) = fs::read_dir("/proc") else { return false };
-    procs.flatten().any(|e| {
-        e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|pid| command_name(pid) == name)
-    })
+    procs.flatten().any(|e| e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|pid| command_name(pid) == name))
 }
 
 #[cfg(test)]

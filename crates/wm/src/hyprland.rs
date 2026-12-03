@@ -183,9 +183,7 @@ impl HyprlandClient {
         let start = Instant::now();
         let mut stream = UnixStream::connect(&self.socket).map_err(|e| match e.kind() {
             ErrorKind::NotFound => WmError::NotFound(format!("socket {} is missing", self.socket.display())),
-            ErrorKind::ConnectionRefused => {
-                WmError::NotFound(format!("nothing listens on {} (session closed?)", self.socket.display()))
-            }
+            ErrorKind::ConnectionRefused => WmError::NotFound(format!("nothing listens on {} (session closed?)", self.socket.display())),
             _ => WmError::Io(e.to_string()),
         })?;
         let io = |e: std::io::Error| match e.kind() {
@@ -278,7 +276,7 @@ impl HyprlandClient {
             }
             last_refusal = Some(WmError::Refused { request: req, response });
         }
-        Err(last_refusal.expect("two attempts were made"))
+        Err(last_refusal.unwrap_or_else(|| WmError::Parse("no syntax was tried".into())))
     }
 }
 
@@ -385,9 +383,18 @@ pub(crate) mod tests {
         assert_eq!(dispatch_command(&Action::PreviousWorkspace, Syntax::Legacy, All).as_deref(), Some("dispatch workspace e-1"));
         assert_eq!(dispatch_command(&Action::LastWorkspace, Syntax::Legacy, Monitor).as_deref(), Some("dispatch workspace previous"));
         assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Legacy, Monitor).as_deref(), Some("dispatch workspace 4"));
-        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, Monitor).as_deref(), Some("dispatch hl.dsp.focus({ workspace = \"m+1\" })"));
-        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, All).as_deref(), Some("dispatch hl.dsp.focus({ workspace = \"e+1\" })"));
-        assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Lua, All).as_deref(), Some("dispatch hl.dsp.focus({ workspace = \"4\" })"));
+        assert_eq!(
+            dispatch_command(&Action::NextWorkspace, Syntax::Lua, Monitor).as_deref(),
+            Some("dispatch hl.dsp.focus({ workspace = \"m+1\" })")
+        );
+        assert_eq!(
+            dispatch_command(&Action::NextWorkspace, Syntax::Lua, All).as_deref(),
+            Some("dispatch hl.dsp.focus({ workspace = \"e+1\" })")
+        );
+        assert_eq!(
+            dispatch_command(&Action::Workspace(4), Syntax::Lua, All).as_deref(),
+            Some("dispatch hl.dsp.focus({ workspace = \"4\" })")
+        );
     }
 
     #[test]
@@ -437,7 +444,13 @@ pub(crate) mod tests {
     #[test]
     fn legacy_version_uses_legacy_syntax() {
         let fake = FakeHyprland::start("legacy", |req| {
-            Some(if req == "j/version" { version_json("v0.54.1") } else if req.starts_with("dispatch workspace") { "ok".into() } else { "Invalid dispatcher".into() })
+            Some(if req == "j/version" {
+                version_json("v0.54.1")
+            } else if req.starts_with("dispatch workspace") {
+                "ok".into()
+            } else {
+                "Invalid dispatcher".into()
+            })
         });
         let c = fake.client();
         assert_eq!(c.execute(&Action::NextWorkspace).unwrap(), Syntax::Legacy);
@@ -447,7 +460,13 @@ pub(crate) mod tests {
     #[test]
     fn lua_version_uses_lua_syntax_and_remembers_it() {
         let fake = FakeHyprland::start("lua", |req| {
-            Some(if req == "j/version" { version_json("v0.55.2") } else if req.starts_with("dispatch hl.dsp.focus") { "ok".into() } else { "error: lua".into() })
+            Some(if req == "j/version" {
+                version_json("v0.55.2")
+            } else if req.starts_with("dispatch hl.dsp.focus") {
+                "ok".into()
+            } else {
+                "error: lua".into()
+            })
         });
         let c = fake.client();
         assert_eq!(c.execute(&Action::Workspace(2)).unwrap(), Syntax::Lua);

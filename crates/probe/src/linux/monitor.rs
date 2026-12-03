@@ -12,11 +12,9 @@ use super::describe::key_label;
 /// Ouvre en lecture seule et le vérifie auprès du noyau.
 pub fn open_checked(d: &DeviceInfo) -> Result<PassiveDevice, String> {
     let dev = PassiveDevice::open(&d.path).map_err(|e| match e.kind() {
-        io::ErrorKind::PermissionDenied => format!(
-            "permission denied on {}. Run \"cds-probe info {}\" to diagnose permissions.",
-            d.path.display(),
-            d.path.display()
-        ),
+        io::ErrorKind::PermissionDenied => {
+            format!("permission denied on {}. Run \"cds-probe info {}\" to diagnose permissions.", d.path.display(), d.path.display())
+        }
         _ => format!("cannot open {}: {e}", d.path.display()),
     })?;
     match dev.is_read_only() {

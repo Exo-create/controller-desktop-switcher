@@ -16,7 +16,11 @@ pub struct Pads {
 impl Pads {
     pub fn new() -> Self {
         let n = xinput::SLOTS as usize;
-        Self { last: vec![None; n], triggers: (0..n).map(|_| [TriggerThreshold::default(), TriggerThreshold::default()]).collect(), last_empty_check: None }
+        Self {
+            last: vec![None; n],
+            triggers: (0..n).map(|_| [TriggerThreshold::default(), TriggerThreshold::default()]).collect(),
+            last_empty_check: None,
+        }
     }
 
     /// Lit sans bloquer ; renvoie (bouton, nom de la manette) pour chaque appui.

@@ -7,11 +7,17 @@ use crate::{Binding, BindingId, ButtonId, Edge, EngineConfig, Gesture, Input, Ou
 enum Phase {
     Idle,
     /// Premier appui en cours.
-    Down1 { t_down: u64 },
+    Down1 {
+        t_down: u64,
+    },
     /// Premier clic terminé, attente d'un second appui (seulement si un double clic est configuré).
-    Up1 { t_up: u64 },
+    Up1 {
+        t_up: u64,
+    },
     /// Second appui en cours.
-    Down2 { t_down: u64 },
+    Down2 {
+        t_down: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -205,9 +211,11 @@ impl Engine {
     }
 
     fn on_press(&mut self, t: u64, button: ButtonId, out: &mut Vec<Output>) {
-        let combo = self.combos.iter().copied().find(|&(modifier, b, _)| {
-            b == button && self.states.get(&modifier).is_some_and(|m| m.down && m.down_since < t)
-        });
+        let combo = self
+            .combos
+            .iter()
+            .copied()
+            .find(|&(modifier, b, _)| b == button && self.states.get(&modifier).is_some_and(|m| m.down && m.down_since < t));
         if let Some((modifier, _, id)) = combo {
             for b in [modifier, button] {
                 if let Some(s) = self.states.get_mut(&b) {
@@ -398,10 +406,14 @@ mod tests {
     fn triple_click_fires_once() {
         let mut e = engine(&[b(B_DOUBLE, Gesture::DoubleClick(R3))]);
         let seq = [
-            (0, R3, true), (50, R3, false),
-            (100, R3, true), (150, R3, false),
-            (200, R3, true), (250, R3, false),
-            (300, R3, true), (350, R3, false),
+            (0, R3, true),
+            (50, R3, false),
+            (100, R3, true),
+            (150, R3, false),
+            (200, R3, true),
+            (250, R3, false),
+            (300, R3, true),
+            (350, R3, false),
         ];
         let out = run(&mut e, &seq, 5_000);
         assert_eq!(fired(&out), vec![B_DOUBLE]);
@@ -413,10 +425,7 @@ mod tests {
     fn bounce_is_ignored() {
         let mut e = engine(&[b(B_DOUBLE, Gesture::DoubleClick(R3))]);
         // Rebonds de contact de 3 et 5 ms à l'appui et au relâchement.
-        let seq = [
-            (0, R3, true), (3, R3, false), (5, R3, true),
-            (60, R3, false), (63, R3, true), (66, R3, false),
-        ];
+        let seq = [(0, R3, true), (3, R3, false), (5, R3, true), (60, R3, false), (63, R3, true), (66, R3, false)];
         let out = run(&mut e, &seq, 66);
         assert!(out.is_empty(), "un seul clic, pas de double : {out:?}");
         let out = run(&mut e, &[(150, R3, true), (200, R3, false)], 200);
@@ -481,10 +490,7 @@ mod tests {
             outs.extend(run(&mut e, &[(i * 1_000, R3, true), (i * 1_000 + 50, R3, false)], i * 1_000 + 50));
         }
         assert_eq!(fired(&outs).len(), 3);
-        assert_eq!(
-            outs.iter().filter(|o| matches!(o, Output::Suppressed { reason: SuppressReason::RateLimit, .. })).count(),
-            2
-        );
+        assert_eq!(outs.iter().filter(|o| matches!(o, Output::Suppressed { reason: SuppressReason::RateLimit, .. })).count(), 2);
         // Une minute après la première action, une place se libère.
         let out = run(&mut e, &[(60_000, R3, true), (60_050, R3, false)], 60_050);
         assert_eq!(fired(&out), vec![B_SINGLE]);

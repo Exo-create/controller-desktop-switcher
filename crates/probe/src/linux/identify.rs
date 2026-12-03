@@ -71,10 +71,7 @@ pub struct Detector {
 
 impl Detector {
     pub fn new(ranges: &[AbsInfo]) -> Self {
-        Self {
-            rest: ranges.iter().map(|r| (r.code, r.value)).collect(),
-            ranges: ranges.iter().map(|r| (r.code, (r.min, r.max))).collect(),
-        }
+        Self { rest: ranges.iter().map(|r| (r.code, r.value)).collect(), ranges: ranges.iter().map(|r| (r.code, (r.min, r.max))).collect() }
     }
 
     fn deviation(&self, code: u16, value: i32) -> Option<(f64, i8)> {
@@ -106,9 +103,7 @@ impl Detector {
         match d {
             Detected::Key(c) => e.type_ == EV_KEY && e.code == c && e.value == 0,
             Detected::Axis(c, _) if is_hat(c) => e.type_ == EV_ABS && e.code == c && e.value == 0,
-            Detected::Axis(c, _) => {
-                e.type_ == EV_ABS && e.code == c && self.deviation(c, e.value).is_some_and(|(dev, _)| dev < 0.4)
-            }
+            Detected::Axis(c, _) => e.type_ == EV_ABS && e.code == c && self.deviation(c, e.value).is_some_and(|(dev, _)| dev < 0.4),
         }
     }
 }
@@ -144,11 +139,7 @@ impl Mapping {
 
     /// Codes annoncés par le pilote mais jamais pressés pendant l'assistant.
     pub fn unclaimed_keys(&self, announced: &[u16]) -> Vec<u16> {
-        announced
-            .iter()
-            .copied()
-            .filter(|&k| !self.entries.iter().any(|(_, d)| *d == Some(Detected::Key(k))))
-            .collect()
+        announced.iter().copied().filter(|&k| !self.entries.iter().any(|(_, d)| *d == Some(Detected::Key(k)))).collect()
     }
 }
 
@@ -303,9 +294,9 @@ mod tests {
 
     fn detector() -> Detector {
         Detector::new(&[
-            range(0, 0, -32768, 32767),  // joystick gauche, au centre
-            range(5, 0, 0, 1023),        // gâchette RT au repos
-            range(0x10, 0, -1, 1),       // croix
+            range(0, 0, -32768, 32767), // joystick gauche, au centre
+            range(5, 0, 0, 1023),       // gâchette RT au repos
+            range(0x10, 0, -1, 1),      // croix
         ])
     }
 

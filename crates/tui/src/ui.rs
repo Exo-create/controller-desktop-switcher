@@ -14,10 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 
-use crate::app::{
-    setting_help, short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard,
-    GESTURE_CHOICES,
-};
+use crate::app::{setting_help, short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard, GESTURE_CHOICES};
 use crate::fonts::Shape;
 use crate::notify::Level;
 use crate::theme::{self, Badge, Theme};
@@ -55,11 +52,9 @@ const CAP_RIGHT: &str = "\u{e0b4}";
 fn pill(text: impl Into<String>, style: Style) -> Vec<Span<'static>> {
     let text = text.into();
     match style.bg {
-        Some(bg) if rounded() => vec![
-            Span::styled(CAP_LEFT, Style::new().fg(bg)),
-            Span::styled(text, style),
-            Span::styled(CAP_RIGHT, Style::new().fg(bg)),
-        ],
+        Some(bg) if rounded() => {
+            vec![Span::styled(CAP_LEFT, Style::new().fg(bg)), Span::styled(text, style), Span::styled(CAP_RIGHT, Style::new().fg(bg))]
+        }
         _ => vec![Span::styled(format!(" {text} "), style)],
     }
 }
@@ -263,7 +258,10 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
     };
     // Bande pleine largeur sur trois lignes, barre de couleur à gauche, texte au milieu.
     f.render_widget(Paragraph::new(vec![Line::from(Span::styled("▌", on(style))); 3]).style(on(Style::new())), area);
-    let mut spans = vec![Span::styled("▌", on(style)), Span::styled(format!("  {symbol}  {}", n.text), on(style.add_modifier(ratatui::style::Modifier::BOLD)))];
+    let mut spans = vec![
+        Span::styled("▌", on(style)),
+        Span::styled(format!("  {symbol}  {}", n.text), on(style.add_modifier(ratatui::style::Modifier::BOLD))),
+    ];
     match n.level {
         Level::Success | Level::Info => spans.push(Span::styled(format!("   · {}", n.age_text(now)), on(t.muted))),
         Level::Warning | Level::Error => spans.push(Span::styled("   · any key to dismiss", on(t.muted))),
@@ -447,9 +445,17 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
                 let (buttons, action) = if active {
                     (Line::from(caps_outline(s.gesture)), Span::styled(app.config.describe_action(&s.action), t.ok))
                 } else {
-                    (Line::from(Span::styled(describe_buttons(s.gesture), off_style())), Span::styled(app.config.describe_action(&s.action), off_style()))
+                    (
+                        Line::from(Span::styled(describe_buttons(s.gesture), off_style())),
+                        Span::styled(app.config.describe_action(&s.action), off_style()),
+                    )
                 };
-                Row::new(vec![Cell::from(state_cell(s.enabled)), Cell::from(buttons), Cell::from(muted(gesture_word(s.gesture))), Cell::from(action)])
+                Row::new(vec![
+                    Cell::from(state_cell(s.enabled)),
+                    Cell::from(buttons),
+                    Cell::from(muted(gesture_word(s.gesture))),
+                    Cell::from(action),
+                ])
                 .style(if i == app.shortcut_sel { t.selected } else { Style::new() })
             })
             .collect();
@@ -516,7 +522,11 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(
             Paragraph::new(vec![
                 Line::from("No app yet."),
-                Line::from(vec![Span::raw("Open Discord, your browser... then press "), Span::styled("a", t.accent), Span::raw(" and pick its window.")]),
+                Line::from(vec![
+                    Span::raw("Open Discord, your browser... then press "),
+                    Span::styled("a", t.accent),
+                    Span::raw(" and pick its window."),
+                ]),
             ])
             .wrap(Wrap { trim: true })
             .block(focus_block("Your apps")),
@@ -566,7 +576,12 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
 
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(vec![Span::styled("1", t.accent), Span::raw(" Open the app, press "), Span::styled("a", t.accent), Span::raw(" here and pick its window.")]),
+            Line::from(vec![
+                Span::styled("1", t.accent),
+                Span::raw(" Open the app, press "),
+                Span::styled("a", t.accent),
+                Span::raw(" here and pick its window."),
+            ]),
             Line::from(vec![
                 Span::styled("2", t.accent),
                 Span::raw(" Select it, press "),
@@ -632,7 +647,8 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
 fn settings(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
     let [list, detail, _] =
-        Layout::vertical([Constraint::Length(crate::app::SETTINGS_COUNT as u16 + 2), Constraint::Length(6), Constraint::Min(0)]).areas(area);
+        Layout::vertical([Constraint::Length(crate::app::SETTINGS_COUNT as u16 + 2), Constraint::Length(6), Constraint::Min(0)])
+            .areas(area);
     let rows: Vec<ListItem> = app
         .setting_rows()
         .iter()
@@ -658,7 +674,9 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![Span::styled("Enter", t.accent), muted(" to change this setting")])
     };
     f.render_widget(
-        Paragraph::new(vec![Line::from(setting_help(app.setting_sel)), Line::from(""), hint]).wrap(Wrap { trim: true }).block(block("About this setting")),
+        Paragraph::new(vec![Line::from(setting_help(app.setting_sel)), Line::from(""), hint])
+            .wrap(Wrap { trim: true })
+            .block(block("About this setting")),
         detail,
     );
 }
@@ -793,7 +811,14 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
             vec![
                 Line::from(Span::styled(question, t.title)),
                 Line::from(""),
-                Line::from(vec![Span::styled("s", t.accent), Span::raw(" save and quit   "), Span::styled("q", t.accent), Span::raw(" quit without saving   "), Span::styled("Esc", t.accent), Span::raw(" stay")]),
+                Line::from(vec![
+                    Span::styled("s", t.accent),
+                    Span::raw(" save and quit   "),
+                    Span::styled("q", t.accent),
+                    Span::raw(" quit without saving   "),
+                    Span::styled("Esc", t.accent),
+                    Span::raw(" stay"),
+                ]),
             ],
         ),
         _ => (
@@ -825,10 +850,10 @@ fn help(f: &mut Frame, over: Rect, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::style::Color;
     use crate::app::{ControllerRow, Key, OpenWindow};
     use config::Config;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
     use ratatui::Terminal;
 
     fn render(app: &App) -> ratatui::buffer::Buffer {
@@ -861,13 +886,29 @@ mod tests {
     }
 
     fn discord() -> OpenWindow {
-        OpenWindow { class: "discord".into(), title: "Friends - Discord".into(), workspace: "2".into(), launch: Some("/opt/discord/Discord".into()) }
+        OpenWindow {
+            class: "discord".into(),
+            title: "Friends - Discord".into(),
+            workspace: "2".into(),
+            launch: Some("/opt/discord/Discord".into()),
+        }
     }
 
     #[test]
     fn dashboard_shows_badges_shortcuts_and_activity() {
         let s = screen(&app());
-        for needle in ["SERVICE ON", "SAVED", "Your shortcuts", "R3", "next workspace", "v0.56.2", "built-in defaults", "Xbox Series", "Activity", "Last buttons"] {
+        for needle in [
+            "SERVICE ON",
+            "SAVED",
+            "Your shortcuts",
+            "R3",
+            "next workspace",
+            "v0.56.2",
+            "built-in defaults",
+            "Xbox Series",
+            "Activity",
+            "Last buttons",
+        ] {
             assert!(s.contains(needle), "missing {needle:?}\n{s}");
         }
     }
@@ -947,7 +988,8 @@ mod tests {
         let mut a = app();
         let s = screen(&a);
         assert!(!s.contains(CAP_LEFT) && s.contains("┌"), "no Nerd Font known: square\n{s}");
-        a.probe = crate::fonts::Probe { terminal: Some("alacritty".into()), font: Some("JetBrainsMono Nerd Font".into()), ..Default::default() };
+        a.probe =
+            crate::fonts::Probe { terminal: Some("alacritty".into()), font: Some("JetBrainsMono Nerd Font".into()), ..Default::default() };
         let s = screen(&a);
         assert!(s.contains(CAP_LEFT) && s.contains(CAP_RIGHT) && s.contains("╭"), "Nerd Font: pills and rounded corners\n{s}");
         a.config.look = config::Look::Square;
@@ -962,7 +1004,8 @@ mod tests {
         term.draw(|f| draw(f, &a)).unwrap();
         let buf = term.backend().buffer().clone();
         let row_of = |needle: &str| {
-            (0..buf.area.height).find(|&y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().contains(needle))
+            (0..buf.area.height)
+                .find(|&y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().contains(needle))
         };
         let list = row_of("Shortcuts ─").expect("list title");
         let detail = row_of("Selected shortcut").expect("detail title");
@@ -982,10 +1025,10 @@ mod tests {
 mod preview {
     // Aperçu visuel : cargo test -p cds-tui preview -- --ignored --nocapture
     use super::*;
-    use ratatui::style::Color;
     use crate::app::{ControllerRow, Key, OpenWindow};
     use config::Config;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
     use ratatui::Terminal;
 
     fn show(app: &App) {
@@ -1003,13 +1046,19 @@ mod preview {
                 Color::Reset => default.to_string(),
                 other => format!("{other:?}").to_lowercase(),
             };
-            let mut html = String::from("<pre style='background:#121212;color:#d0d0d0;font:14px monospace;line-height:1.25;padding:8px;margin:0 0 12px'>");
+            let mut html = String::from(
+                "<pre style='background:#121212;color:#d0d0d0;font:14px monospace;line-height:1.25;padding:8px;margin:0 0 12px'>",
+            );
             for y in 0..buf.area.height {
                 for x in 0..buf.area.width {
                     let c = &buf[(x, y)];
                     let sym = c.symbol().replace('&', "&amp;").replace('<', "&lt;");
                     let bold = if c.modifier.contains(ratatui::style::Modifier::BOLD) { "font-weight:bold;" } else { "" };
-                    html.push_str(&format!("<span style='color:{};background:{};{bold}'>{sym}</span>", css(c.fg, "#d0d0d0"), css(c.bg, "transparent")));
+                    html.push_str(&format!(
+                        "<span style='color:{};background:{};{bold}'>{sym}</span>",
+                        css(c.fg, "#d0d0d0"),
+                        css(c.bg, "transparent")
+                    ));
                 }
                 html.push('\n');
             }
@@ -1025,7 +1074,8 @@ mod preview {
         let mut a = App::new(Config::defaults(), "/nonexistent/config.toml".into(), None);
         a.service = ServiceState::Running;
         a.hyprland = "v0.56.2 · active workspace 22 on DP-1".into();
-        a.probe = crate::fonts::Probe { terminal: Some("alacritty".into()), font: Some("JetBrainsMono Nerd Font".into()), ..Default::default() };
+        a.probe =
+            crate::fonts::Probe { terminal: Some("alacritty".into()), font: Some("JetBrainsMono Nerd Font".into()), ..Default::default() };
         for (n, name, vp, note) in [
             ("event20", "Microsoft Xbox Series S|X Controller", "045e:0b12", "used"),
             ("event19", "Microsoft X-Box 360 pad", "045e:028e", "used · not available here: single click Share (KEY_RECORD)"),
@@ -1038,8 +1088,18 @@ mod preview {
         show(&a);
         a.on_key(Key::Char('3'));
         a.windows = vec![
-            OpenWindow { class: "discord".into(), title: "Friends - Discord".into(), workspace: "2".into(), launch: Some("/opt/discord/Discord".into()) },
-            OpenWindow { class: "firefox".into(), title: "Mozilla Firefox".into(), workspace: "3".into(), launch: Some("/usr/lib/firefox/firefox".into()) },
+            OpenWindow {
+                class: "discord".into(),
+                title: "Friends - Discord".into(),
+                workspace: "2".into(),
+                launch: Some("/opt/discord/Discord".into()),
+            },
+            OpenWindow {
+                class: "firefox".into(),
+                title: "Mozilla Firefox".into(),
+                workspace: "3".into(),
+                launch: Some("/usr/lib/firefox/firefox".into()),
+            },
         ];
         a.on_key(Key::Char('a'));
         show(&a);

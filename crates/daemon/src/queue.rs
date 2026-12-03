@@ -3,13 +3,13 @@
 //! Les actions passent par une file bornée vers un fil dédié. Si la file est
 //! pleine, l'action est abandonnée et journalisée : la lecture continue.
 
+#[cfg(unix)]
+use config::Cycle;
+use config::{Action, AppSpec, Mode};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
-use config::{Action, AppSpec, Mode};
-#[cfg(unix)]
-use config::Cycle;
 #[cfg(unix)]
 use wm::{Focuser, HyprlandClient, SessionEnv, WmError};
 
@@ -42,21 +42,18 @@ impl HyprExecutor {
 #[cfg(unix)]
 impl Executor for HyprExecutor {
     fn run(&mut self, action: &Action) -> Result<String, String> {
-        if self.focuser.is_none() {
-            let client = HyprlandClient::discover(&self.env).map_err(|e| e.to_string())?.with_cycle(self.cycle);
-            self.focuser = Some(Focuser::new(client, self.apps.clone()));
-        }
-        let focuser = self.focuser.as_ref().expect("focuser was just set");
+        let focuser = match self.focuser.take() {
+            Some(f) => f,
+            None => Focuser::new(HyprlandClient::discover(&self.env).map_err(|e| e.to_string())?.with_cycle(self.cycle), self.apps.clone()),
+        };
         let start = Instant::now();
-        match focuser.run(action) {
-            Ok(report) => Ok(format!("{report} ({} ms)", start.elapsed().as_millis())),
-            Err(e) => {
-                if matches!(e, WmError::NotFound(_)) {
-                    self.focuser = None;
-                }
-                Err(e.to_string())
-            }
+        let result = focuser.run(action);
+        // Hyprland disparu, redémarré (ancien socket qui refuse la connexion) ou figé : on le
+        // recherchera à la prochaine action au lieu de rester accroché à l'ancien socket.
+        if !matches!(&result, Err(WmError::NotFound(_) | WmError::Io(_) | WmError::Timeout)) {
+            self.focuser = Some(focuser);
         }
+        result.map(|report| format!("{report} ({} ms)", start.elapsed().as_millis())).map_err(|e| e.to_string())
     }
 }
 
@@ -68,8 +65,8 @@ pub struct WinExecutor {
 
 #[cfg(windows)]
 impl WinExecutor {
-    pub fn new(apps: Vec<AppSpec>) -> Self {
-        Self { focuser: wm::Focuser::new(wm::WinDesktop, apps) }
+    pub fn new(apps: Vec<AppSpec>, focus_assist: bool) -> Self {
+        Self { focuser: wm::Focuser::new(wm::WinDesktop { focus_assist }, apps) }
     }
 }
 
@@ -109,14 +106,14 @@ fn worker(rx: Receiver<Request>, mode: Mode, mut executor: Box<dyn Executor + Se
 }
 
 impl ActionQueue {
-    pub fn start(mode: Mode, executor: Box<dyn Executor + Send>, log: LogFn) -> (Self, JoinHandle<()>) {
+    pub fn start(mode: Mode, executor: Box<dyn Executor + Send>, log: LogFn) -> Result<(Self, JoinHandle<()>), String> {
         let (tx, rx) = sync_channel(QUEUE_CAPACITY);
         let worker_log = Arc::clone(&log);
         let handle = thread::Builder::new()
             .name("cds-actions".into())
             .spawn(move || worker(rx, mode, executor, worker_log))
-            .expect("cannot start the action thread");
-        (Self { tx, log }, handle)
+            .map_err(|e| format!("cannot start the action thread: {e}"))?;
+        Ok((Self { tx, log }, handle))
     }
 
     /// Ne bloque jamais. Renvoie faux si l'action a été abandonnée.
@@ -168,7 +165,8 @@ mod tests {
     fn dry_run_never_calls_the_executor() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let (log, lines) = collector();
-        let (q, handle) = ActionQueue::start(Mode::DryRun, Box::new(Recorder { calls: Arc::clone(&calls), delay: Duration::ZERO }), log);
+        let (q, handle) =
+            ActionQueue::start(Mode::DryRun, Box::new(Recorder { calls: Arc::clone(&calls), delay: Duration::ZERO }), log).unwrap();
         assert!(q.submit(req(Action::NextWorkspace)));
         drop(q);
         handle.join().unwrap();
@@ -182,7 +180,8 @@ mod tests {
     fn active_mode_executes_in_order() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let (log, lines) = collector();
-        let (q, handle) = ActionQueue::start(Mode::Active, Box::new(Recorder { calls: Arc::clone(&calls), delay: Duration::ZERO }), log);
+        let (q, handle) =
+            ActionQueue::start(Mode::Active, Box::new(Recorder { calls: Arc::clone(&calls), delay: Duration::ZERO }), log).unwrap();
         q.submit(req(Action::NextWorkspace));
         q.submit(req(Action::Workspace(3)));
         drop(q);
@@ -196,7 +195,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let (log, lines) = collector();
         let slow = Recorder { calls: Arc::clone(&calls), delay: Duration::from_millis(100) };
-        let (q, handle) = ActionQueue::start(Mode::Active, Box::new(slow), log);
+        let (q, handle) = ActionQueue::start(Mode::Active, Box::new(slow), log).unwrap();
         let start = Instant::now();
         let accepted = (0..40).filter(|_| q.submit(req(Action::NextWorkspace))).count();
         assert!(start.elapsed() < Duration::from_millis(50), "submit must never wait: {:?}", start.elapsed());
@@ -217,7 +216,7 @@ mod tests {
             }
         }
         let (log, lines) = collector();
-        let (q, handle) = ActionQueue::start(Mode::Active, Box::new(Failing), log);
+        let (q, handle) = ActionQueue::start(Mode::Active, Box::new(Failing), log).unwrap();
         q.submit(req(Action::LastWorkspace));
         q.submit(req(Action::LastWorkspace));
         drop(q);

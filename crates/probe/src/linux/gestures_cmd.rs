@@ -41,7 +41,10 @@ pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
     println!("Reminder: the game also receives every button used here.\n");
 
     if available.is_empty() {
-        return Err("no usable shortcut: the controller reports none of the requested buttons. Run \"cds-probe identify\" to see its buttons.".into());
+        return Err(
+            "no usable shortcut: the controller reports none of the requested buttons. Run \"cds-probe identify\" to see its buttons."
+                .into(),
+        );
     }
     println!("Shortcuts under test:");
     for s in &available {
@@ -55,12 +58,9 @@ pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
         println!("  - {note}: {} (the controller does not report this button)", describe(*s));
     }
     match emergency {
-        Some((a, b)) => println!(
-            "\nEmergency: hold {} + {} for {} s to turn shortcuts off / on.",
-            label(a),
-            label(b),
-            cfg.emergency_hold_ms / 1000
-        ),
+        Some((a, b)) => {
+            println!("\nEmergency: hold {} + {} for {} s to turn shortcuts off / on.", label(a), label(b), cfg.emergency_hold_ms / 1000)
+        }
         None => println!("\nEmergency: none (View/Select and Menu/Start not reported). Use --emergency A+B."),
     }
 

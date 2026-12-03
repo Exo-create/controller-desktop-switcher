@@ -67,9 +67,7 @@ pub struct SysfsInfo {
 }
 
 fn driver_of(dir: &Path) -> Option<String> {
-    fs::canonicalize(dir.join("driver"))
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+    fs::canonicalize(dir.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
 /// Remonte l'arborescence jusqu'au périphérique USB (dossier contenant `idVendor`).

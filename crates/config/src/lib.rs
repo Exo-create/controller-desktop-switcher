@@ -40,6 +40,12 @@ only = []                      # restrict to some controllers ("vid:pid", see cd
 [interface]
 look = "auto"                  # cds look: "auto" (rounded with a Nerd Font), "rounded" or "square"
 
+[windows]
+# When Windows refuses to bring an app to the front (focus lock), allow a workaround
+# (AttachThreadInput) that briefly attaches to the foreground window's input queue.
+# Off by default because it works around a Windows protection. Ignored on Linux.
+focus_assist = false
+
 # Applications that a shortcut can show (easier to add from the cds interface, Apps tab).
 # class: the window class (see "hyprctl clients"); a trailing * matches any class starting with it.
 # launch: command used when the application is not running (optional).
@@ -144,6 +150,27 @@ pub enum IfFocused {
     Back,
     /// Ne rien faire.
     Stay,
+}
+
+/// Limites de la configuration : un fichier anormal ne doit pas pouvoir épuiser la mémoire.
+pub const MAX_CONFIG_BYTES: u64 = 256 * 1024;
+pub const MAX_APPS: usize = 32;
+pub const MAX_SHORTCUTS: usize = 64;
+pub const MAX_NAME: usize = 64;
+pub const MAX_CLASS: usize = 256;
+pub const MAX_LAUNCH: usize = 1024;
+
+/// Texte d'un champ : espaces retirés, longueur bornée, aucun caractère de contrôle
+/// (un retour à la ligne dans une commande pourrait en glisser une seconde vers Hyprland).
+fn clean_text(ctx: &str, field: &str, value: &str, max: usize) -> Result<String, ConfigError> {
+    let v = value.trim();
+    if v.chars().any(char::is_control) {
+        return Err(ConfigError(format!("{ctx}: \"{field}\" contains a control character (line break, tab...).")));
+    }
+    if v.chars().count() > max {
+        return Err(ConfigError(format!("{ctx}: \"{field}\" is too long (at most {max} characters).")));
+    }
+    Ok(v.to_string())
 }
 
 /// Application affichable par un raccourci.
@@ -260,6 +287,13 @@ pub enum GestureSpec {
 }
 
 impl GestureSpec {
+    /// La manette annonce-t-elle tous les boutons de ce geste ?
+    pub fn available(&self, keys: &[u16], abs: &[u16]) -> bool {
+        self.targets().iter().all(|t| t.available(keys, abs))
+    }
+}
+
+impl GestureSpec {
     pub fn targets(self) -> Vec<Target> {
         match self {
             GestureSpec::Single(t) | GestureSpec::Double(t) => vec![t],
@@ -297,6 +331,9 @@ pub struct Config {
     pub mode: Mode,
     /// Apparence de l'interface `cds`.
     pub look: Look,
+    /// Windows : autoriser le rattachement de fil (`AttachThreadInput`) quand Windows refuse
+    /// le premier plan. Désactivé par défaut : contourne une protection du système.
+    pub windows_focus_assist: bool,
     pub engine: EngineConfig,
     pub emergency: (Target, Target),
     pub cycle: Cycle,
@@ -343,6 +380,12 @@ impl Look {
 #[serde(deny_unknown_fields)]
 struct RawInterface {
     look: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawWindows {
+    focus_assist: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -411,6 +454,8 @@ struct RawConfig {
     controllers: RawControllers,
     #[serde(default)]
     interface: RawInterface,
+    #[serde(default)]
+    windows: RawWindows,
     #[serde(default)]
     apps: Vec<RawApp>,
     #[serde(default)]
@@ -494,11 +539,14 @@ impl Config {
             only.push(parse_vid_pid(s).ok_or_else(|| ConfigError(format!("[controllers]: \"{s}\" is not a vid:pid (e.g. 045e:0b12).")))?);
         }
 
+        if raw.apps.len() > MAX_APPS || raw.shortcuts.len() > MAX_SHORTCUTS {
+            return err(format!("too many entries (at most {MAX_APPS} apps and {MAX_SHORTCUTS} shortcuts)."));
+        }
         let mut apps: Vec<AppSpec> = Vec::new();
         for (i, a) in raw.apps.iter().enumerate() {
             let ctx = format!("app #{}", i + 1);
-            let name = a.name.trim().to_string();
-            let class = a.class.trim().to_string();
+            let name = clean_text(&ctx, "name", &a.name, MAX_NAME)?;
+            let class = clean_text(&ctx, "class", &a.class, MAX_CLASS)?;
             if name.is_empty() || class.is_empty() || class == "*" {
                 return err(format!("{ctx}: \"name\" and \"class\" must not be empty."));
             }
@@ -510,7 +558,10 @@ impl Config {
                 Some("stay") => IfFocused::Stay,
                 Some(other) => return err(format!("{ctx}: unknown if_focused \"{other}\" (use \"back\" or \"stay\").")),
             };
-            let launch = a.launch.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
+            let launch = match a.launch.as_deref() {
+                Some(l) => Some(clean_text(&ctx, "launch", l, MAX_LAUNCH)?).filter(|l| !l.is_empty()),
+                None => None,
+            };
             apps.push(AppSpec { name, class, launch, if_focused, enabled: a.enabled.unwrap_or(true) });
         }
 
@@ -560,6 +611,7 @@ impl Config {
         Ok(Config {
             mode: Mode::Active,
             look,
+            windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
             engine,
             emergency,
             cycle,
@@ -597,6 +649,16 @@ impl Config {
             }
         }
         before - self.shortcuts.len()
+    }
+
+    /// Raccourcis actifs qu'une manette ne peut pas produire (bouton non annoncé).
+    pub fn unavailable_on(&self, keys: &[u16], abs: &[u16]) -> Vec<&Shortcut> {
+        self.shortcuts.iter().filter(|s| self.is_active(s) && !s.gesture.available(keys, abs)).collect()
+    }
+
+    /// La combinaison d'urgence est-elle possible sur cette manette ?
+    pub fn emergency_available(&self, keys: &[u16], abs: &[u16]) -> bool {
+        self.emergency.0.available(keys, abs) && self.emergency.1.available(keys, abs)
     }
 
     /// Raccourci réellement utilisé : activé, et son application (s'il en a une) aussi.
@@ -703,6 +765,7 @@ impl Config {
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
         s.push_str(&format!("\n[interface]\nlook = \"{}\"\n", self.look.name()));
+        s.push_str(&format!("\n[windows]\nfocus_assist = {}\n", self.windows_focus_assist));
         for app in &self.apps {
             s.push_str(&format!("\n[[apps]]\nname = {}\nclass = {}\n", toml_string(&app.name), toml_string(&app.class)));
             if let Some(launch) = &app.launch {
@@ -722,11 +785,9 @@ impl Config {
             match sc.gesture {
                 GestureSpec::Single(t) => s.push_str(&format!("gesture = \"single_click\"\nbutton = \"{}\"\n", t.name())),
                 GestureSpec::Double(t) => s.push_str(&format!("gesture = \"double_click\"\nbutton = \"{}\"\n", t.name())),
-                GestureSpec::Combo { hold, button } => s.push_str(&format!(
-                    "gesture = \"combo\"\nhold = \"{}\"\nbutton = \"{}\"\n",
-                    hold.name(),
-                    button.name()
-                )),
+                GestureSpec::Combo { hold, button } => {
+                    s.push_str(&format!("gesture = \"combo\"\nhold = \"{}\"\nbutton = \"{}\"\n", hold.name(), button.name()))
+                }
             }
             let (name, number) = sc.action.config_name();
             s.push_str(&format!("action = \"{name}\"\n"));
@@ -759,6 +820,13 @@ pub struct Loaded {
 pub fn load(path: &Path) -> Result<Loaded, String> {
     if !path.exists() {
         return Ok(Loaded { config: Config::platform_defaults(), source: "built-in defaults".into(), note: None });
+    }
+    let size = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.len();
+    if size > MAX_CONFIG_BYTES {
+        return Err(format!(
+            "{}: the file is too large ({size} bytes, at most {MAX_CONFIG_BYTES}).\nThe configuration was not applied.",
+            path.display()
+        ));
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if is_legacy_french(&text) {
@@ -884,10 +952,15 @@ mod tests {
         assert!(error_of("[emergency]\nbuttons = [\"BTN_SELECT\", \"BTN_SELECT\"]").contains("different"));
         assert!(error_of("[controllers]\nonly = [\"xbox\"]").contains("vid:pid"));
         assert!(error_of("[workspaces]\ncycle = \"everywhere\"").contains("unknown cycle"));
-        assert!(error_of("[[shortcuts]]\ngesture = \"triple\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"").contains("unknown gesture"));
+        assert!(
+            error_of("[[shortcuts]]\ngesture = \"triple\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"").contains("unknown gesture")
+        );
         assert!(error_of("[[shortcuts]]\ngesture = \"combo\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"").contains("hold"));
-        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"workspace\"").contains("needs a number"));
-        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"workspace\"\nnumber = 0").contains("out of range"));
+        assert!(
+            error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"workspace\"").contains("needs a number")
+        );
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"workspace\"\nnumber = 0")
+            .contains("out of range"));
         assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"fly\"").contains("unknown action"));
         assert!(error_of("typo = 1").contains("unreadable"));
     }
@@ -930,6 +1003,7 @@ mod tests {
         let mut c = Config::defaults();
         c.cycle = Cycle::All;
         c.look = Look::Square;
+        c.windows_focus_assist = true;
         c.only = vec![(0x045e, 0x0b12)];
         c.ignore_virtual = false;
         c.engine.double_click_window_ms = 350;
@@ -964,6 +1038,28 @@ mod tests {
         assert!(dir.join("sub/config.toml.old-french").exists());
         std::fs::write(&path, "[workspaces]\ncycle = \"x\"").unwrap();
         assert!(load(&path).unwrap_err().contains("not applied"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_fields_are_validated() {
+        let app = |field: &str| format!("[[apps]]\nname = \"A\"\nclass = \"a\"\n{field}\n");
+        let e = Config::from_toml(&app("launch = \"discord\\ndispatch exit\"")).unwrap_err().to_string();
+        assert!(e.contains("control character"), "{e}");
+        let long = "x".repeat(MAX_LAUNCH + 1);
+        assert!(Config::from_toml(&app(&format!("launch = \"{long}\""))).unwrap_err().to_string().contains("too long"));
+        assert!(Config::from_toml(&app("launch = \"  \"")).unwrap().apps[0].launch.is_none(), "blank launch = none");
+        let many: String = (0..=MAX_APPS).map(|i| format!("[[apps]]\nname = \"A{i}\"\nclass = \"a\"\n")).collect();
+        assert!(Config::from_toml(&many).unwrap_err().to_string().contains("too many"));
+    }
+
+    #[test]
+    fn oversized_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("cds-config-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "#".repeat(MAX_CONFIG_BYTES as usize + 1)).unwrap();
+        assert!(load(&path).unwrap_err().contains("too large"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1051,11 +1147,13 @@ mod tests {
     #[test]
     fn app_errors() {
         assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"focus_app\"").contains("needs app"));
-        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"focus_app\"\napp = \"Steam\"").contains("unknown app"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"focus_app\"\napp = \"Steam\"")
+            .contains("unknown app"));
         assert!(error_of("[[apps]]\nname = \"A\"\nclass = \"a\"\n[[apps]]\nname = \"a\"\nclass = \"b\"").contains("two apps"));
         assert!(error_of("[[apps]]\nname = \"\"\nclass = \"a\"").contains("must not be empty"));
         assert!(error_of("[[apps]]\nname = \"A\"\nclass = \"a\"\nif_focused = \"maybe\"").contains("if_focused"));
-        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"\napp = \"X\"").contains("only used with"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"\napp = \"X\"")
+            .contains("only used with"));
     }
 
     #[test]
@@ -1072,7 +1170,13 @@ mod tests {
     #[test]
     fn special_characters_survive_saving() {
         let mut c = Config::defaults();
-        c.apps.push(AppSpec { name: "My \"App\"".into(), class: "my\\app".into(), launch: Some("sh -c 'echo \"hi\"'".into()), if_focused: IfFocused::Back, enabled: true });
+        c.apps.push(AppSpec {
+            name: "My \"App\"".into(),
+            class: "my\\app".into(),
+            launch: Some("sh -c 'echo \"hi\"'".into()),
+            if_focused: IfFocused::Back,
+            enabled: true,
+        });
         assert_eq!(Config::from_toml(&c.to_toml()).unwrap(), c);
     }
 

@@ -111,10 +111,8 @@ pub fn report(cfg: &Config, source: &str) -> String {
         match exclusion(d, cfg) {
             None => {
                 line(format!("  [used]    {}", short_name(d)));
-                for sc in &cfg.shortcuts {
-                    if !sc.gesture.targets().iter().all(|t| t.available(&d.sysfs.keys, &d.sysfs.abs)) {
-                        line(format!("            not available here: {}", sc.gesture.describe()));
-                    }
+                for sc in cfg.unavailable_on(&d.sysfs.keys, &d.sysfs.abs) {
+                    line(format!("            not available here: {}", sc.gesture.describe()));
                 }
             }
             Some(why) => line(format!("  [ignored] {} — {why}", short_name(d))),

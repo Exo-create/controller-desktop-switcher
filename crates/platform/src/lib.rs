@@ -7,6 +7,8 @@
 //!
 //! Les fonctions pures (chemins, ligne de commande, rotation) sont testées partout.
 
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Nom du dossier de l'application (configuration, journal).
@@ -40,6 +42,51 @@ pub fn sibling_exe(current: &Path, name: &str) -> PathBuf {
     current.parent().map(|d| d.join(&file)).unwrap_or_else(|| PathBuf::from(file))
 }
 
+/// Journal dans un fichier, borné : au-delà de `LOG_MAX_BYTES`, le fichier devient
+/// `.log.old` (l'ancien `.old` est remplacé) et un nouveau commence. Deux fichiers au plus.
+pub struct FileLog {
+    path: PathBuf,
+    file: Option<File>,
+    size: u64,
+}
+
+impl FileLog {
+    pub fn open(path: &Path) -> FileLog {
+        let mut log = FileLog { path: path.to_path_buf(), file: None, size: 0 };
+        log.reopen();
+        if needs_rotation(log.size) {
+            log.rotate();
+        }
+        log
+    }
+
+    fn reopen(&mut self) {
+        if let Some(dir) = self.path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        self.file = OpenOptions::new().create(true).append(true).open(&self.path).ok(); // no_grab: allowed (log file, not a device)
+        self.size = fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+    }
+
+    fn rotate(&mut self) {
+        self.file = None;
+        let _ = fs::rename(&self.path, self.path.with_extension("log.old"));
+        self.reopen();
+    }
+
+    /// Écrit une ligne ; les erreurs d'écriture sont ignorées (le journal ne doit jamais arrêter le service).
+    pub fn line(&mut self, text: &str) {
+        if needs_rotation(self.size + text.len() as u64 + 1) {
+            self.rotate();
+        }
+        if let Some(f) = self.file.as_mut() {
+            if writeln!(f, "{text}").is_ok() {
+                self.size += text.len() as u64 + 1;
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 pub use win::*;
 
@@ -57,7 +104,7 @@ mod win {
         CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, SYNCHRONIZATION_SYNCHRONIZE,
     };
 
-    use super::{run_command, MUTEX_NAME, RUN_VALUE, STOP_EVENT_NAME};
+    use super::{run_command, sibling_exe, MUTEX_NAME, RUN_VALUE, STOP_EVENT_NAME};
 
     const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -160,6 +207,36 @@ mod win {
             .map_err(|e| format!("cannot start {}: {e}", daemon.display()))
     }
 
+    /// Démarre le service (sans attendre) et l'inscrit au démarrage de Windows.
+    /// `current_exe` : un exécutable du même dossier (`cds.exe` ou `cds-daemon.exe`).
+    pub fn start_service(current_exe: &Path) -> Result<(), String> {
+        set_autostart(Some(&sibling_exe(current_exe, "cds-service")))?;
+        if !is_running() {
+            spawn_background(&sibling_exe(current_exe, "cds-daemon"))?;
+        }
+        Ok(())
+    }
+
+    /// Demande l'arrêt (sans attendre) et retire le démarrage avec Windows.
+    pub fn stop_service() -> Result<(), String> {
+        set_autostart(None)?;
+        if is_running() {
+            request_stop()?;
+        }
+        Ok(())
+    }
+
+    /// Attend jusqu'à 3 s que le service soit lancé (`true`) ou arrêté (`false`).
+    pub fn wait_running(want: bool) -> bool {
+        for _ in 0..30 {
+            if is_running() == want {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        false
+    }
+
     /// Démarrage avec Windows activé ?
     pub fn autostart_enabled() -> bool {
         let key = wide(RUN_KEY);
@@ -167,7 +244,15 @@ mod win {
         let mut size: u32 = 0;
         // SAFETY: requête de taille seulement (tampon nul).
         let r = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), &mut size)
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut size,
+            )
         };
         r == 0
     }
@@ -214,6 +299,23 @@ mod tests {
         assert_eq!(run_command(Path::new("C:/Apps/cds/cds-service.exe")), "\"C:/Apps/cds/cds-service.exe\"");
         let daemon = sibling_exe(Path::new("/opt/cds/cds"), "cds-daemon");
         assert_eq!(daemon.parent(), Some(Path::new("/opt/cds")));
+    }
+
+    #[test]
+    fn file_log_stays_bounded() {
+        let dir = std::env::temp_dir().join(format!("cds-filelog-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("sub/cds-daemon.log");
+        let mut log = FileLog::open(&path);
+        let line = "x".repeat(1000);
+        for _ in 0..(LOG_MAX_BYTES as usize / 1000) * 2 + 50 {
+            log.line(&line);
+        }
+        let size = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        assert!(size(&path) <= LOG_MAX_BYTES, "current file bounded");
+        assert!(size(&path.with_extension("log.old")) <= LOG_MAX_BYTES, "one old file, bounded");
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 2, "never more than two files");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

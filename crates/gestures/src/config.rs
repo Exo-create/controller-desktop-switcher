@@ -41,11 +41,7 @@ pub struct ConfigError {
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "setting \"{}\" = {} out of range (allowed: {} to {})",
-            self.field, self.value, self.min, self.max
-        )
+        write!(f, "setting \"{}\" = {} out of range (allowed: {} to {})", self.field, self.value, self.min, self.max)
     }
 }
 

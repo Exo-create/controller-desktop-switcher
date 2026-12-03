@@ -15,6 +15,7 @@ cds-config = { path = "../config" }
 serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]

@@ -77,14 +77,8 @@ const KEY_NAMES: &[(u16, &str)] = &[
 ];
 
 /// Alias acceptés en saisie (noms historiques).
-const KEY_ALIASES: &[(&str, u16)] = &[
-    ("BTN_A", 0x130),
-    ("BTN_B", 0x131),
-    ("BTN_X", 0x133),
-    ("BTN_Y", 0x134),
-    ("BTN_GAMEPAD", 0x130),
-    ("BTN_JOYSTICK", 0x120),
-];
+const KEY_ALIASES: &[(&str, u16)] =
+    &[("BTN_A", 0x130), ("BTN_B", 0x131), ("BTN_X", 0x133), ("BTN_Y", 0x134), ("BTN_GAMEPAD", 0x130), ("BTN_JOYSTICK", 0x120)];
 
 const ABS_NAMES: &[(u16, &str)] = &[
     (0x00, "ABS_X"),
@@ -134,11 +128,7 @@ pub fn key_name(code: u16) -> String {
 
 /// Nom d'un code de type EV_ABS.
 pub fn abs_name(code: u16) -> String {
-    ABS_NAMES
-        .iter()
-        .find(|(c, _)| *c == code)
-        .map(|(_, n)| (*n).to_string())
-        .unwrap_or_else(|| format!("ABS_0x{code:02x}"))
+    ABS_NAMES.iter().find(|(c, _)| *c == code).map(|(_, n)| (*n).to_string()).unwrap_or_else(|| format!("ABS_0x{code:02x}"))
 }
 
 fn parse_number(s: &str) -> Option<u16> {
@@ -198,9 +188,7 @@ pub fn bus_name(bustype: u16) -> &'static str {
 
 /// Codes qui identifient une manette ou un joystick.
 pub fn is_gamepad_key(code: u16) -> bool {
-    (0x120..=0x12f).contains(&code)
-        || (0x130..=0x13e).contains(&code)
-        || (TRIGGER_HAPPY_FIRST..=TRIGGER_HAPPY_LAST).contains(&code)
+    (0x120..=0x12f).contains(&code) || (0x130..=0x13e).contains(&code) || (TRIGGER_HAPPY_FIRST..=TRIGGER_HAPPY_LAST).contains(&code)
 }
 
 #[cfg(test)]

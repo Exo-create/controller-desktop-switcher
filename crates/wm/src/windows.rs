@@ -3,10 +3,14 @@
 //! Pas de bureaux virtuels (aucune API publique sur Windows 11 avant 24H2) :
 //! seulement le focus des applications.
 //!
-//! Passage au premier plan : Windows le limite pour un programme en arrière-plan.
-//! On essaie, dans l'ordre, des méthodes qui n'injectent rien et ne touchent à
-//! aucun réglage du système ; chacune est vérifiée (`GetForegroundWindow`) et la
-//! première qui marche est journalisée.
+//! Passage au premier plan : Windows le limite pour un programme en arrière-plan
+//! (« verrou du premier plan », documenté pour `SetForegroundWindow`). Par défaut
+//! on utilise seulement l'appel documenté et on vérifie le résultat ; si Windows
+//! refuse, on le dit (le bouton de l'application clignote dans la barre des
+//! tâches). Le contournement `AttachThreadInput` n'est utilisé que si
+//! l'utilisateur l'a activé (`[windows] focus_assist`), et il est journalisé.
+//! Aucune injection de touches, aucun réglage système modifié, aucune API non
+//! documentée.
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -30,6 +34,43 @@ pub fn exe_stem(path: &str) -> String {
 /// Rectangle (gauche, haut, droite, bas).
 pub type Rect = (i32, i32, i32, i32);
 
+/// Découpe une commande de lancement en programme + arguments, sans interpréteur
+/// de commandes (aucun `&`, `|`, `%VAR%` n'est interprété). Les guillemets doubles
+/// regroupent un argument qui contient des espaces.
+pub fn split_command(command: &str) -> Option<(String, Vec<String>)> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for c in command.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    parts.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            c => {
+                current.push(c);
+                started = true;
+            }
+        }
+    }
+    if quoted {
+        return None; // guillemet non fermé
+    }
+    if started {
+        parts.push(current);
+    }
+    let mut it = parts.into_iter();
+    let program = it.next().filter(|p| !p.is_empty())?;
+    Some((program, it.collect()))
+}
+
 /// La fenêtre couvre-t-elle tout l'écran (plein écran ou fenêtré sans bordure) ?
 pub fn covers(window: Rect, monitor: Rect) -> bool {
     window.0 <= monitor.0 && window.1 <= monitor.1 && window.2 >= monitor.2 && window.3 >= monitor.3
@@ -40,10 +81,7 @@ pub use ffi::{exe_path, WinDesktop};
 
 #[cfg(windows)]
 mod ffi {
-    use std::os::windows::process::CommandExt;
     use std::process::Command;
-    use std::thread::sleep;
-    use std::time::Duration;
 
     use config::Action;
     use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
@@ -54,20 +92,20 @@ mod ffi {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
-        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, PeekMessageW,
-        SetForegroundWindow, ShowWindow, SwitchToThisWindow, GWL_EXSTYLE, GW_OWNER, MSG, PM_NOREMOVE, SW_RESTORE, WS_EX_TOOLWINDOW,
+        BringWindowToTop, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+        GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, PeekMessageW, SetForegroundWindow,
+        ShowWindow, GWL_EXSTYLE, GW_OWNER, MSG, PM_NOREMOVE, SW_RESTORE, WS_EX_TOOLWINDOW,
     };
 
-    use super::{address_of, covers, exe_stem, parse_address};
+    use super::{address_of, covers, exe_stem, parse_address, split_command};
     use crate::focus::{Client, Desktop, WorkspaceRef};
     use crate::WmError;
 
-    /// Pas de création de fenêtre visible au lancement d'une commande.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    #[derive(Debug, Default)]
-    pub struct WinDesktop;
+    /// Fenêtres Windows. `focus_assist` : voir l'en-tête du module.
+    #[derive(Debug, Default, Clone, Copy)]
+    pub struct WinDesktop {
+        pub focus_assist: bool,
+    }
 
     fn text(hwnd: HWND) -> String {
         // SAFETY: lecture du titre dans un tampon de la taille annoncée.
@@ -198,21 +236,23 @@ mod ffi {
         }
 
         fn focus(&self, target: &Client) -> Result<String, WmError> {
-            let hwnd = parse_address(&target.address).ok_or_else(|| WmError::Parse(format!("bad window address {}", target.address)))? as HWND;
+            let hwnd =
+                parse_address(&target.address).ok_or_else(|| WmError::Parse(format!("bad window address {}", target.address)))? as HWND;
             let reached = || foreground() == hwnd;
             // SAFETY: appels de gestion de fenêtres sur une poignée qui peut avoir disparu (ils échouent alors sans effet).
             unsafe {
                 if IsIconic(hwnd) != 0 {
                     ShowWindow(hwnd, SW_RESTORE);
                 }
-                // 1. Autorisé si Windows le permet déjà (verrou expiré, aucune fenêtre au premier plan…).
+                // Appel documenté : accepté si Windows le permet (verrou expiré, rien au premier plan…).
                 SetForegroundWindow(hwnd);
                 if reached() {
                     return Ok(String::new());
                 }
-                // 2. Rattachement bref à la file d'entrée du premier plan, sauf si ce programme ne répond plus.
+                // Contournement choisi par l'utilisateur : rattachement bref à la file d'entrée
+                // du premier plan, sauf si ce programme ne répond plus.
                 let fg = foreground();
-                if !fg.is_null() && IsHungAppWindow(fg) == 0 {
+                if self.focus_assist && !fg.is_null() && IsHungAppWindow(fg) == 0 {
                     ensure_message_queue();
                     let me = GetCurrentThreadId();
                     let them = GetWindowThreadProcessId(fg, std::ptr::null_mut());
@@ -222,30 +262,22 @@ mod ffi {
                         AttachThreadInput(me, them, 0);
                     }
                     if reached() {
-                        return Ok(" (via thread attach)".into());
+                        return Ok(" (focus assist)".into());
                     }
                 }
-                // 3. Méthode du sélecteur de fenêtres.
-                SwitchToThisWindow(hwnd, 1);
-                sleep(Duration::from_millis(60));
-                if reached() {
-                    return Ok(" (via switch-to-window)".into());
-                }
             }
+            let hint = if self.focus_assist { "" } else { " To allow a workaround, turn on Settings > Windows focus assist in cds." };
             Err(WmError::Denied(format!(
-                "Windows refused to bring {} to the front (focus lock). It may blink in the taskbar instead.",
+                "Windows refused to bring {} to the front (focus lock); its taskbar button blinks instead.{hint}",
                 target.label()
             )))
         }
 
         fn launch(&self, command: &str) -> Result<(), WmError> {
-            // `start ""` détache le programme lancé ; la commande est passée telle quelle (guillemets compris).
-            Command::new("cmd")
-                .raw_arg(format!("/C start \"\" {command}"))
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map(|_| ())
-                .map_err(|e| WmError::Io(format!("cannot start \"{command}\": {e}")))
+            // Programme + arguments, sans `cmd` : rien n'est interprété par un shell.
+            let (program, args) =
+                split_command(command).ok_or_else(|| WmError::Io(format!("invalid launch command \"{command}\" (unclosed quote?)")))?;
+            Command::new(&program).args(&args).spawn().map(|_| ()).map_err(|e| WmError::Io(format!("cannot start \"{program}\": {e}")))
         }
 
         fn workspace(&self, _action: &Action) -> Result<String, WmError> {
@@ -274,6 +306,23 @@ mod tests {
         assert_eq!(exe_stem(r"C:\Users\me\AppData\Local\Discord\app-1.0.9\Discord.exe"), "Discord");
         assert_eq!(exe_stem(r"C:\Program Files\Mozilla Firefox\firefox.exe"), "firefox");
         assert_eq!(exe_stem(""), "");
+    }
+
+    #[test]
+    fn launch_commands_are_split_without_a_shell() {
+        let s = |c: &str| split_command(c);
+        assert_eq!(
+            s(r#""C:\Program Files\App\app.exe" --flag "two words""#),
+            Some((r"C:\Program Files\App\app.exe".into(), vec!["--flag".into(), "two words".into()]))
+        );
+        assert_eq!(s("discord"), Some(("discord".into(), vec![])));
+        assert_eq!(
+            s("calc & del C:\\x"),
+            Some(("calc".into(), vec!["&".into(), "del".into(), "C:\\x".into()])),
+            "& is a plain argument, not a second command"
+        );
+        assert_eq!(s(r#""unclosed"#), None);
+        assert_eq!(s("   "), None);
     }
 
     #[test]

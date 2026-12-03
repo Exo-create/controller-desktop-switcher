@@ -14,7 +14,7 @@ use input::linux::{enumerate, monotonic_ms, wait_readable, HotplugWatcher};
 use wm::{detect, Environment, SessionEnv};
 
 use crate::devices::{plan_rescan, short_name, Slot};
-use crate::outputs::render;
+use crate::pipeline::{log_shortcuts, render};
 use crate::queue::{ActionQueue, HyprExecutor, LogFn};
 use crate::Loaded;
 
@@ -27,19 +27,35 @@ pub fn stdout_log() -> LogFn {
 }
 
 /// Verrou : une seule instance du service à la fois, sinon chaque action serait exécutée deux fois.
+///
+/// Le verrou est pris (`flock`) sur un dossier privé, sans créer de fichier :
+/// `$XDG_RUNTIME_DIR/controller-desktop-switcher/` (ou `~/.cache/…` sans session).
+/// Jamais `/tmp`, partagé entre utilisateurs.
 pub fn single_instance_lock() -> Result<File, String> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let path = dir.join("cds-daemon.lock");
-    if !path.exists() {
-        fs::write(&path, b"").map_err(|e| format!("cannot create the lock file {}: {e}", path.display()))?;
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = var("XDG_RUNTIME_DIR")
+        .or_else(|| var("HOME").map(|h| h.join(".cache")))
+        .ok_or("cannot find a private folder for the lock (neither XDG_RUNTIME_DIR nor HOME is set)")?;
+    lock_in(&base)
+}
+
+fn lock_in(base: &std::path::Path) -> Result<File, String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let dir = base.join("controller-desktop-switcher");
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    // SAFETY: geteuid ne peut pas échouer.
+    let me = unsafe { libc::geteuid() };
+    let meta = fs::symlink_metadata(&dir).map_err(|e| format!("cannot check {}: {e}", dir.display()))?;
+    if !meta.is_dir() || meta.uid() != me {
+        return Err(format!("{} is not a private folder of this user: refusing to use it", dir.display()));
     }
-    let file = File::open(&path).map_err(|e| format!("cannot open the lock file {}: {e}", path.display()))?;
-    // SAFETY: flock sur un descripteur valide ; le verrou est libéré à la fermeture du fichier.
-    let r = unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX | libc::LOCK_NB) };
+    let handle = File::open(&dir).map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
+    // SAFETY: flock sur un descripteur valide ; le verrou est libéré à la fermeture.
+    let r = unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&handle), libc::LOCK_EX | libc::LOCK_NB) };
     if r != 0 {
         return Err("cds-daemon is already running (one instance at a time). Stop it with: systemctl --user stop cds-daemon".into());
     }
-    Ok(file)
+    Ok(handle)
 }
 
 const RESCAN_DELAYS_MS: [u64; 2] = [300, 1500];
@@ -62,18 +78,9 @@ pub fn run(loaded: Loaded) -> Result<(), String> {
         Environment::Unsupported { reason } => log(&format!("[!] {reason} Actions will fail until Hyprland is reachable.")),
     }
     log(&format!("next / previous workspace: {}", cfg.cycle.describe()));
-    for (i, s) in cfg.shortcuts.iter().enumerate() {
-        let off = if cfg.is_active(s) { "" } else { "  (disabled)" };
-        log(&format!("shortcut #{}: {} → {}{off}", i + 1, s.gesture.describe(), cfg.describe_action(&s.action)));
-    }
-    log(&format!(
-        "emergency: hold {} + {} for {} s to turn shortcuts off / on",
-        cfg.emergency.0.name(),
-        cfg.emergency.1.name(),
-        cfg.engine.emergency_hold_ms / 1000
-    ));
+    log_shortcuts(&cfg, &log, true);
 
-    let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(HyprExecutor::new(env, cfg.cycle, cfg.apps.clone())), Arc::clone(&log));
+    let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(HyprExecutor::new(env, cfg.cycle, cfg.apps.clone())), Arc::clone(&log))?;
     let mut watcher = HotplugWatcher::new().map_err(|e| format!("cannot watch /dev/input: {e}"))?;
     let mut slots: Vec<Slot> = Vec::new();
     let mut rescans: Vec<u64> = vec![monotonic_ms()];
@@ -158,5 +165,35 @@ pub fn run(loaded: Loaded) -> Result<(), String> {
             let name = slot.info.display_name();
             slot.tick(now).into_iter().for_each(|o| render(o, &cfg, &name, &queue, &log));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_instance_at_a_time_without_creating_files() {
+        let base = std::env::temp_dir().join(format!("cds-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let first = lock_in(&base).unwrap();
+        assert!(lock_in(&base).unwrap_err().contains("already running"));
+        let dir = base.join("controller-desktop-switcher");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "no lock file is created");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        drop(first);
+        assert!(lock_in(&base).is_ok(), "released when the service stops");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn refuses_a_symlinked_lock_folder() {
+        let base = std::env::temp_dir().join(format!("cds-lock-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(base.join("elsewhere"), base.join("controller-desktop-switcher")).unwrap();
+        assert!(lock_in(&base).unwrap_err().contains("not a private folder"));
+        let _ = fs::remove_dir_all(&base);
     }
 }

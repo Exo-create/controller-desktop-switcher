@@ -80,13 +80,13 @@ impl Client {
         apps.iter().any(|a| self.is_app(a))
     }
 
-    /// Courte description pour le journal : « discord "Friends - Discord" ».
+    /// Courte description pour le journal : la classe seulement (« discord »). Le titre
+    /// n'est jamais journalisé : il peut contenir une conversation ou une page privée.
     pub fn label(&self) -> String {
-        let title: String = self.title.chars().take(40).collect();
-        if title.is_empty() {
-            self.class.clone()
+        if self.class.is_empty() {
+            "a window".into()
         } else {
-            format!("{} \"{title}\"", self.class)
+            self.class.clone()
         }
     }
 }
@@ -109,7 +109,10 @@ pub enum FocusPlan {
 /// Que faire pour `back_to_game`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackPlan {
-    Focus { target: Client, why: &'static str },
+    Focus {
+        target: Client,
+        why: &'static str,
+    },
     /// La fenêtre du jeu a déjà le focus.
     AlreadyThere,
     /// Aucune fenêtre de jeu connue : bureau précédent.
@@ -369,7 +372,11 @@ mod tests {
         assert!(matches!(plan, BackPlan::Focus { ref target, why: "fullscreen window" } if target.address == "0xfull"));
         let mut full_discord = discord.clone();
         full_discord.fullscreen = 1;
-        assert_eq!(plan_back(None, &a, &[full_discord.clone()], Some(&full_discord)), BackPlan::PreviousWorkspace, "apps are never the game");
+        assert_eq!(
+            plan_back(None, &a, &[full_discord.clone()], Some(&full_discord)),
+            BackPlan::PreviousWorkspace,
+            "apps are never the game"
+        );
     }
 
     #[test]
@@ -416,9 +423,9 @@ mod tests {
     fn focus_then_back_against_fake_hyprland() {
         let hypr = fake("focus", "0xgame", CLIENTS);
         let f = Focuser::new(hypr.client(), apps());
-        assert_eq!(f.run(&Action::FocusApp(0)).unwrap(), "discord \"Discord\" shown");
+        assert_eq!(f.run(&Action::FocusApp(0)).unwrap(), "discord shown", "no window title in the log");
         assert_eq!(f.remembered().as_deref(), Some("0xgame"));
-        assert_eq!(f.run(&Action::BackToGame).unwrap(), "back to steam_app_42 \"Game\" (window shown before the app)");
+        assert_eq!(f.run(&Action::BackToGame).unwrap(), "back to steam_app_42 (window shown before the app)");
         // Deuxième appui sur Discord quand le jeu est affiché, puis encore : retour au jeu (if_focused = back).
         f.run(&Action::FocusApp(0)).unwrap();
         assert!(f.run(&Action::FocusApp(0)).unwrap().starts_with("Discord already shown, back to steam_app_42"));
