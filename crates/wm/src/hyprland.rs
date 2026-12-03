@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use config::{Action, Cycle};
 use serde::Deserialize;
 
+use crate::focus::Client;
 use crate::{detect, Environment, SessionEnv, WmError};
 
 /// Syntaxe des commandes `dispatch`.
@@ -39,25 +40,75 @@ impl Syntax {
     }
 }
 
-fn workspace_selector(action: &Action, cycle: Cycle) -> String {
+fn workspace_selector(action: &Action, cycle: Cycle) -> Option<String> {
     let prefix = match cycle {
         Cycle::Monitor => "m",
         Cycle::All => "e",
     };
-    match action {
+    Some(match action {
         Action::NextWorkspace => format!("{prefix}+1"),
         Action::PreviousWorkspace => format!("{prefix}-1"),
         Action::LastWorkspace => "previous".into(),
         Action::Workspace(n) => n.to_string(),
-    }
+        Action::FocusApp(_) | Action::BackToGame => return None,
+    })
 }
 
-/// Requête complète envoyée au socket pour une action.
-pub fn dispatch_command(action: &Action, syntax: Syntax, cycle: Cycle) -> String {
-    let ws = workspace_selector(action, cycle);
-    match syntax {
+/// Chaîne Lua entre guillemets, échappée.
+pub fn lua_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Requête complète envoyée au socket pour une action de bureau (`None` pour les actions d'application).
+pub fn dispatch_command(action: &Action, syntax: Syntax, cycle: Cycle) -> Option<String> {
+    let ws = workspace_selector(action, cycle)?;
+    Some(match syntax {
         Syntax::Legacy => format!("dispatch workspace {ws}"),
-        Syntax::Lua => format!("dispatch hl.dsp.focus({{ workspace = \"{ws}\" }})"),
+        Syntax::Lua => format!("dispatch hl.dsp.focus({{ workspace = {} }})", lua_string(&ws)),
+    })
+}
+
+/// Commande à envoyer, dans les deux syntaxes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    pub legacy: String,
+    pub lua: String,
+}
+
+impl Command {
+    pub fn focus_window(address: &str) -> Command {
+        Command {
+            legacy: format!("dispatch focuswindow address:{address}"),
+            lua: format!("dispatch hl.dsp.focus({{ window = {} }})", lua_string(&format!("address:{address}"))),
+        }
+    }
+
+    pub fn launch(cmd: &str) -> Command {
+        Command { legacy: format!("dispatch exec {cmd}"), lua: format!("dispatch hl.dsp.exec_cmd({})", lua_string(cmd)) }
+    }
+
+    pub fn toggle_special(name: &str) -> Command {
+        Command {
+            legacy: format!("dispatch togglespecialworkspace {name}"),
+            lua: format!("dispatch hl.dsp.workspace.toggle_special({})", lua_string(name)),
+        }
+    }
+
+    fn get(&self, syntax: Syntax) -> &str {
+        match syntax {
+            Syntax::Legacy => &self.legacy,
+            Syntax::Lua => &self.lua,
+        }
     }
 }
 
@@ -159,7 +210,7 @@ impl HyprlandClient {
         String::from_utf8(out).map_err(|e| WmError::Parse(e.to_string()))
     }
 
-    fn json<T: for<'de> Deserialize<'de>>(&self, req: &str) -> Result<T, WmError> {
+    pub(crate) fn json<T: for<'de> Deserialize<'de>>(&self, req: &str) -> Result<T, WmError> {
         let text = self.request(req)?;
         serde_json::from_str(&text).map_err(|e| WmError::Parse(format!("{e} (answer: {})", text.chars().take(120).collect::<String>())))
     }
@@ -180,6 +231,17 @@ impl HyprlandClient {
         Ok(list)
     }
 
+    /// Fenêtres ouvertes.
+    pub fn clients(&self) -> Result<Vec<Client>, WmError> {
+        self.json("j/clients")
+    }
+
+    /// Fenêtre active, `None` si aucune (Hyprland répond `{}`).
+    pub fn active_window(&self) -> Result<Option<Client>, WmError> {
+        let c: Client = self.json("j/activewindow")?;
+        Ok((!c.address.is_empty()).then_some(c))
+    }
+
     /// Syntaxe à essayer d'abord : celle qui a déjà fonctionné, sinon d'après la version.
     fn preferred_syntax(&self) -> Syntax {
         if let Some(s) = self.syntax.get() {
@@ -195,10 +257,20 @@ impl HyprlandClient {
     /// Exécute une action de bureau. Si Hyprland refuse la syntaxe, l'autre est
     /// essayée une seule fois ; celle qui fonctionne est retenue.
     pub fn execute(&self, action: &Action) -> Result<Syntax, WmError> {
+        let (Some(legacy), Some(lua)) =
+            (dispatch_command(action, Syntax::Legacy, self.cycle), dispatch_command(action, Syntax::Lua, self.cycle))
+        else {
+            return Err(WmError::Parse("not a workspace action".into()));
+        };
+        self.send(&Command { legacy, lua })
+    }
+
+    /// Envoie une commande, syntaxe retenue d'abord, l'autre une seule fois si refusée.
+    pub fn send(&self, command: &Command) -> Result<Syntax, WmError> {
         let first = self.preferred_syntax();
         let mut last_refusal = None;
         for syntax in [first, first.other()] {
-            let req = dispatch_command(action, syntax, self.cycle);
+            let req = command.get(syntax).to_string();
             let response = self.request(&req)?;
             if response.trim() == "ok" {
                 self.syntax.set(Some(syntax));
@@ -211,20 +283,20 @@ impl HyprlandClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
     use std::sync::{Arc, Mutex};
     use std::thread;
 
     /// Faux Hyprland : répond à chaque requête avec `reply(requête)`.
-    struct FakeHyprland {
+    pub(crate) struct FakeHyprland {
         socket: PathBuf,
         requests: Arc<Mutex<Vec<String>>>,
     }
 
     impl FakeHyprland {
-        fn start(name: &str, reply: impl Fn(&str) -> Option<String> + Send + 'static) -> Self {
+        pub(crate) fn start(name: &str, reply: impl Fn(&str) -> Option<String> + Send + 'static) -> Self {
             let dir = std::env::temp_dir().join(format!("cds-fake-hypr-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -251,31 +323,48 @@ mod tests {
             Self { socket, requests }
         }
 
-        fn client(&self) -> HyprlandClient {
+        pub(crate) fn client(&self) -> HyprlandClient {
             HyprlandClient::new(self.socket.clone(), HyprlandClient::TIMEOUT)
         }
 
-        fn requests(&self) -> Vec<String> {
+        pub(crate) fn requests(&self) -> Vec<String> {
             self.requests.lock().unwrap().clone()
         }
     }
 
-    fn version_json(tag: &str) -> String {
+    pub(crate) fn version_json(tag: &str) -> String {
         format!("{{\"branch\":\"\",\"commit\":\"x\",\"tag\":\"{tag}\"}}")
     }
 
     #[test]
     fn commands_for_each_action() {
         use Cycle::{All, Monitor};
-        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Legacy, Monitor), "dispatch workspace m+1");
-        assert_eq!(dispatch_command(&Action::PreviousWorkspace, Syntax::Legacy, Monitor), "dispatch workspace m-1");
-        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Legacy, All), "dispatch workspace e+1");
-        assert_eq!(dispatch_command(&Action::PreviousWorkspace, Syntax::Legacy, All), "dispatch workspace e-1");
-        assert_eq!(dispatch_command(&Action::LastWorkspace, Syntax::Legacy, Monitor), "dispatch workspace previous");
-        assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Legacy, Monitor), "dispatch workspace 4");
-        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, Monitor), "dispatch hl.dsp.focus({ workspace = \"m+1\" })");
-        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, All), "dispatch hl.dsp.focus({ workspace = \"e+1\" })");
-        assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Lua, All), "dispatch hl.dsp.focus({ workspace = \"4\" })");
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Legacy, Monitor).as_deref(), Some("dispatch workspace m+1"));
+        assert_eq!(dispatch_command(&Action::PreviousWorkspace, Syntax::Legacy, Monitor).as_deref(), Some("dispatch workspace m-1"));
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Legacy, All).as_deref(), Some("dispatch workspace e+1"));
+        assert_eq!(dispatch_command(&Action::PreviousWorkspace, Syntax::Legacy, All).as_deref(), Some("dispatch workspace e-1"));
+        assert_eq!(dispatch_command(&Action::LastWorkspace, Syntax::Legacy, Monitor).as_deref(), Some("dispatch workspace previous"));
+        assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Legacy, Monitor).as_deref(), Some("dispatch workspace 4"));
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, Monitor).as_deref(), Some("dispatch hl.dsp.focus({ workspace = \"m+1\" })"));
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, All).as_deref(), Some("dispatch hl.dsp.focus({ workspace = \"e+1\" })"));
+        assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Lua, All).as_deref(), Some("dispatch hl.dsp.focus({ workspace = \"4\" })"));
+    }
+
+    #[test]
+    fn app_actions_are_not_workspace_commands() {
+        assert_eq!(dispatch_command(&Action::FocusApp(0), Syntax::Lua, Cycle::Monitor), None);
+        assert_eq!(dispatch_command(&Action::BackToGame, Syntax::Legacy, Cycle::Monitor), None);
+    }
+
+    #[test]
+    fn window_and_launch_commands() {
+        let c = Command::focus_window("0x55d1c0");
+        assert_eq!(c.legacy, "dispatch focuswindow address:0x55d1c0");
+        assert_eq!(c.lua, "dispatch hl.dsp.focus({ window = \"address:0x55d1c0\" })");
+        let c = Command::launch("sh -c 'echo \"hi\"'");
+        assert_eq!(c.legacy, "dispatch exec sh -c 'echo \"hi\"'");
+        assert_eq!(c.lua, "dispatch hl.dsp.exec_cmd(\"sh -c 'echo \\\"hi\\\"'\")");
+        assert_eq!(Command::toggle_special("magic").legacy, "dispatch togglespecialworkspace magic");
     }
 
     #[test]

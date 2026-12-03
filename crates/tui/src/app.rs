@@ -6,24 +6,65 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-use config::{Action, Config, Cycle, GestureSpec, Shortcut, Target};
+use config::{Action, AppSpec, Config, Cycle, GestureSpec, IfFocused, Shortcut, Target};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Dashboard,
     Shortcuts,
+    Apps,
     Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Dashboard, Tab::Shortcuts, Tab::Settings];
+    pub const ALL: [Tab; 4] = [Tab::Dashboard, Tab::Shortcuts, Tab::Apps, Tab::Settings];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Dashboard => "Dashboard",
             Tab::Shortcuts => "Shortcuts",
+            Tab::Apps => "Apps",
             Tab::Settings => "Settings",
         }
+    }
+
+    fn shifted(self, by: usize) -> Tab {
+        let i = Tab::ALL.iter().position(|t| *t == self).unwrap_or(0);
+        Tab::ALL[(i + by) % Tab::ALL.len()]
+    }
+}
+
+/// Fenêtre ouverte, proposée pour ajouter une application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenWindow {
+    pub class: String,
+    pub title: String,
+    /// Commande du processus de la fenêtre, si lisible.
+    pub launch: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Name,
+    Launch,
+}
+
+/// Formulaire de l'onglet Apps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppForm {
+    /// Choix parmi les fenêtres ouvertes (`choices` : indices dans `windows`).
+    Pick { choices: Vec<usize>, sel: usize },
+    Edit { index: usize, field: Field, text: String },
+}
+
+/// Nom proposé à partir de la classe : « discord » → « Discord », « com.spotify.Client » → « Client ».
+pub fn suggest_name(class: &str) -> String {
+    let base = class.rsplit('.').next().unwrap_or(class);
+    let base = if base.is_empty() { class } else { base };
+    let mut chars = base.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => "App".into(),
     }
 }
 
@@ -78,10 +119,13 @@ pub enum Wizard {
     Hold { button: Target },
     Action { gesture: GestureSpec, sel: usize },
     Number { gesture: GestureSpec, digits: String },
+    /// Choix de l'application à afficher.
+    App { gesture: GestureSpec, sel: usize },
 }
 
 pub const GESTURE_CHOICES: [&str; 3] = ["double click", "single click", "combo (hold another button, then this one)"];
-pub const ACTION_CHOICES: [&str; 4] = ["next workspace", "previous workspace", "last workspace", "workspace number..."];
+pub const ACTION_CHOICES: [&str; 6] =
+    ["next workspace", "previous workspace", "last workspace", "workspace number...", "show an app...", "back to the game"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -131,6 +175,13 @@ pub fn friendly(t: Target) -> String {
     }
 }
 
+pub fn if_focused_text(v: IfFocused) -> &'static str {
+    match v {
+        IfFocused::Back => "if already shown, go back to the game",
+        IfFocused::Stay => "if already shown, stay on it",
+    }
+}
+
 pub fn describe_gesture(g: GestureSpec) -> String {
     match g {
         GestureSpec::Single(t) => format!("single click {}", friendly(t)),
@@ -155,6 +206,9 @@ pub struct App {
     pub shortcut_sel: usize,
     pub setting_sel: usize,
     pub wizard: Option<Wizard>,
+    pub windows: Vec<OpenWindow>,
+    pub app_sel: usize,
+    pub app_form: Option<AppForm>,
     pub status: String,
     pub confirm_quit: bool,
     pub quit: bool,
@@ -184,6 +238,9 @@ impl App {
             shortcut_sel: 0,
             setting_sel: 0,
             wizard: None,
+            windows: Vec::new(),
+            app_sel: 0,
+            app_form: None,
             status: note.unwrap_or_else(|| "Press ? for help.".into()),
             confirm_quit: false,
             quit: false,
@@ -311,7 +368,13 @@ impl App {
                         0 => self.finish(gesture, Action::NextWorkspace),
                         1 => self.finish(gesture, Action::PreviousWorkspace),
                         2 => self.finish(gesture, Action::LastWorkspace),
-                        _ => self.wizard = Some(Wizard::Number { gesture, digits: String::new() }),
+                        3 => self.wizard = Some(Wizard::Number { gesture, digits: String::new() }),
+                        4 if self.config.apps.is_empty() => {
+                            self.wizard = None;
+                            self.status = "No app yet: add one in the Apps tab first (open the app, then press a there).".into();
+                        }
+                        4 => self.wizard = Some(Wizard::App { gesture, sel: 0 }),
+                        _ => self.finish(gesture, Action::BackToGame),
                     }
                 } else {
                     self.wizard = Some(Wizard::Action { gesture, sel: up_down(sel, ACTION_CHOICES.len()) });
@@ -332,6 +395,155 @@ impl App {
                 },
                 _ => {}
             },
+            Wizard::App { gesture, sel } => {
+                if key == Key::Enter {
+                    self.finish(gesture, Action::FocusApp(sel));
+                } else {
+                    self.wizard = Some(Wizard::App { gesture, sel: up_down(sel, self.config.apps.len()) });
+                }
+            }
+        }
+    }
+
+    // ---- applications ---------------------------------------------------
+
+    /// Fenêtres proposables : une par classe, hors applications déjà configurées.
+    pub fn pickable_windows(&self) -> Vec<usize> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for (i, w) in self.windows.iter().enumerate() {
+            let class = w.class.to_lowercase();
+            if class.is_empty() || seen.contains(&class) || self.config.apps.iter().any(|a| a.matches(&w.class)) {
+                continue;
+            }
+            seen.push(class);
+            out.push(i);
+        }
+        out
+    }
+
+    fn unique_name(&self, wanted: &str, except: Option<usize>) -> String {
+        let taken = |n: &str| self.config.apps.iter().enumerate().any(|(i, a)| Some(i) != except && a.name.eq_ignore_ascii_case(n));
+        if !taken(wanted) {
+            return wanted.to_string();
+        }
+        (2..).map(|k| format!("{wanted} {k}")).find(|n| !taken(n)).expect("an unused name exists")
+    }
+
+    /// Ajoute l'application d'une fenêtre ouverte.
+    pub fn add_app_from_window(&mut self, window: usize) {
+        let Some(w) = self.windows.get(window).cloned() else { return };
+        let name = self.unique_name(&suggest_name(&w.class), None);
+        self.config.apps.push(AppSpec { name: name.clone(), class: w.class.clone(), launch: w.launch.clone(), if_focused: IfFocused::Back });
+        self.app_sel = self.config.apps.len() - 1;
+        self.status = match &w.launch {
+            Some(_) => format!("Added {name}. Next: give it a shortcut in the Shortcuts tab, then press s."),
+            None => format!("Added {name}. Press l to set a launch command (optional), then add a shortcut."),
+        };
+    }
+
+    fn app_form_key(&mut self, key: Key) {
+        let Some(form) = self.app_form.clone() else { return };
+        if key == Key::Esc {
+            self.app_form = None;
+            self.status = "Cancelled.".into();
+            return;
+        }
+        match form {
+            AppForm::Pick { choices, sel } => match key {
+                Key::Up => self.app_form = Some(AppForm::Pick { choices, sel: sel.saturating_sub(1) }),
+                Key::Down => {
+                    let sel = (sel + 1).min(choices.len().saturating_sub(1));
+                    self.app_form = Some(AppForm::Pick { choices, sel });
+                }
+                Key::Enter => {
+                    self.app_form = None;
+                    if let Some(&w) = choices.get(sel) {
+                        self.add_app_from_window(w);
+                    }
+                }
+                _ => {}
+            },
+            AppForm::Edit { index, field, mut text } => match key {
+                Key::Char(c) if text.chars().count() < 200 => {
+                    text.push(c);
+                    self.app_form = Some(AppForm::Edit { index, field, text });
+                }
+                Key::Backspace => {
+                    text.pop();
+                    self.app_form = Some(AppForm::Edit { index, field, text });
+                }
+                Key::Enter => {
+                    let value = text.trim().to_string();
+                    match field {
+                        Field::Name if value.is_empty() => self.status = "The name cannot be empty.".into(),
+                        Field::Name if self.unique_name(&value, Some(index)) != value => {
+                            self.status = format!("\"{value}\" is already used by another app.")
+                        }
+                        Field::Name => {
+                            self.config.apps[index].name = value;
+                            self.app_form = None;
+                            self.status = "Renamed (not saved yet, press s).".into();
+                        }
+                        Field::Launch => {
+                            self.config.apps[index].launch = (!value.is_empty()).then_some(value);
+                            self.app_form = None;
+                            self.status = "Launch command changed (not saved yet, press s).".into();
+                        }
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    fn apps_key(&mut self, key: Key) {
+        let count = self.config.apps.len();
+        let selected = (self.app_sel < count).then_some(self.app_sel);
+        match key {
+            Key::Up => self.app_sel = self.app_sel.saturating_sub(1),
+            Key::Down if count > 0 => self.app_sel = (self.app_sel + 1).min(count - 1),
+            Key::Char('a') => {
+                let choices = self.pickable_windows();
+                if choices.is_empty() {
+                    self.status = "No new window found: open the app (Discord, browser...), then press a again.".into();
+                } else {
+                    self.app_form = Some(AppForm::Pick { choices, sel: 0 });
+                }
+            }
+            Key::Char('n') => {
+                if let Some(i) = selected {
+                    self.app_form = Some(AppForm::Edit { index: i, field: Field::Name, text: self.config.apps[i].name.clone() });
+                }
+            }
+            Key::Char('l') => {
+                if let Some(i) = selected {
+                    let text = self.config.apps[i].launch.clone().unwrap_or_default();
+                    self.app_form = Some(AppForm::Edit { index: i, field: Field::Launch, text });
+                }
+            }
+            Key::Char('f') | Key::Enter => {
+                if let Some(i) = selected {
+                    let app = &mut self.config.apps[i];
+                    app.if_focused = match app.if_focused {
+                        IfFocused::Back => IfFocused::Stay,
+                        IfFocused::Stay => IfFocused::Back,
+                    };
+                    self.status = format!("{}: {} (not saved yet, press s).", app.name, if_focused_text(app.if_focused));
+                }
+            }
+            Key::Char('d') | Key::Delete => {
+                if let Some(i) = selected {
+                    let name = self.config.apps[i].name.clone();
+                    let removed = self.config.remove_app(i);
+                    self.app_sel = self.app_sel.min(self.config.apps.len().saturating_sub(1));
+                    self.status = match removed {
+                        0 => format!("Removed {name} (not saved yet, press s)."),
+                        n => format!("Removed {name} and its {n} shortcut{} (not saved yet, press s).", if n == 1 { "" } else { "s" }),
+                    };
+                }
+            }
+            _ => {}
         }
     }
 
@@ -340,6 +552,10 @@ impl App {
     pub fn on_key(&mut self, key: Key) -> Effect {
         if self.wizard.is_some() {
             self.wizard_key(key);
+            return Effect::None;
+        }
+        if self.app_form.is_some() {
+            self.app_form_key(key);
             return Effect::None;
         }
         if key != Key::Char('q') {
@@ -356,19 +572,20 @@ impl App {
                 return Effect::None;
             }
             Key::Tab | Key::Right if self.tab != Tab::Settings || key == Key::Tab => {
-                self.tab = Tab::ALL[(Tab::ALL.iter().position(|t| *t == self.tab).unwrap() + 1) % 3];
+                self.tab = self.tab.shifted(1);
                 return Effect::None;
             }
             Key::BackTab | Key::Left if self.tab != Tab::Settings || key == Key::BackTab => {
-                self.tab = Tab::ALL[(Tab::ALL.iter().position(|t| *t == self.tab).unwrap() + 2) % 3];
+                self.tab = self.tab.shifted(Tab::ALL.len() - 1);
                 return Effect::None;
             }
             Key::Char('1') => self.tab = Tab::Dashboard,
             Key::Char('2') => self.tab = Tab::Shortcuts,
-            Key::Char('3') => self.tab = Tab::Settings,
+            Key::Char('3') => self.tab = Tab::Apps,
+            Key::Char('4') => self.tab = Tab::Settings,
             Key::Char('s') => return Effect::Save,
             Key::Char('?') => {
-                self.status = "Tab/1-3: switch tab · s: save and apply · q: quit · Dashboard: t start/stop, r restart · Shortcuts: a add, d delete · Settings: ←/→ change".into()
+                self.status = "Tab/1-4: switch tab · s: save and apply · q: quit · Dashboard: t start/stop, r restart · Shortcuts: a add, d delete · Apps: a add, n name, l launch, f behaviour, d delete · Settings: ←/→ change".into()
             }
             _ => {}
         }
@@ -396,6 +613,7 @@ impl App {
                 }
                 _ => {}
             },
+            Tab::Apps => self.apps_key(key),
             Tab::Settings => match key {
                 Key::Up => self.setting_sel = self.setting_sel.saturating_sub(1),
                 Key::Down => self.setting_sel = (self.setting_sel + 1).min(SETTINGS_COUNT - 1),
@@ -569,7 +787,7 @@ mod tests {
     #[test]
     fn settings_stay_within_bounds() {
         let mut a = app("settings");
-        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('4'));
         for _ in 0..50 {
             a.on_key(Key::Right);
         }
@@ -591,7 +809,7 @@ mod tests {
         let svc = FakeService::default();
         *svc.running.borrow_mut() = true;
         a.service = ServiceState::Running;
-        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('4'));
         a.on_key(Key::Right);
         let effect = a.on_key(Key::Char('s'));
         assert_eq!(effect, Effect::Save);
@@ -606,7 +824,7 @@ mod tests {
     #[test]
     fn quit_asks_once_when_there_are_unsaved_changes() {
         let mut a = app("quit");
-        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('4'));
         a.on_key(Key::Right);
         a.on_key(Key::Char('q'));
         assert!(!a.quit && a.status.contains("Unsaved"));
@@ -633,5 +851,133 @@ mod tests {
         assert_eq!(friendly(R3), "R3 (BTN_THUMBR)");
         assert_eq!(friendly(Target::Axis(5)), "RT (ABS_RZ)");
         assert_eq!(friendly(Target::Key(0x2c4)), "BTN_TRIGGER_HAPPY5");
+    }
+
+    fn win(class: &str, title: &str, launch: Option<&str>) -> OpenWindow {
+        OpenWindow { class: class.into(), title: title.into(), launch: launch.map(Into::into) }
+    }
+
+    fn with_windows(name: &str) -> App {
+        let mut a = app(name);
+        a.windows = vec![
+            win("steam_app_42", "Game", None),
+            win("discord", "Friends - Discord", Some("/opt/discord/Discord")),
+            win("discord", "Popout", Some("/opt/discord/Discord")),
+            win("firefox", "Mozilla Firefox", Some("/usr/lib/firefox/firefox")),
+        ];
+        a.tab = Tab::Apps;
+        a
+    }
+
+    #[test]
+    fn add_app_from_open_window() {
+        let mut a = with_windows("addapp");
+        assert_eq!(a.pickable_windows(), vec![0, 1, 3], "one entry per class");
+        a.on_key(Key::Char('a'));
+        a.on_key(Key::Down);
+        a.on_key(Key::Enter);
+        let app = &a.config.apps[0];
+        assert_eq!((app.name.as_str(), app.class.as_str(), app.launch.as_deref()), ("Discord", "discord", Some("/opt/discord/Discord")));
+        assert_eq!(app.if_focused, IfFocused::Back);
+        assert_eq!(a.pickable_windows(), vec![0, 3], "configured apps are not offered again");
+        assert!(a.dirty());
+    }
+
+    #[test]
+    fn no_window_to_add() {
+        let mut a = app("nowin");
+        a.tab = Tab::Apps;
+        a.on_key(Key::Char('a'));
+        assert!(a.app_form.is_none());
+        assert!(a.status.contains("open the app"), "{}", a.status);
+    }
+
+    #[test]
+    fn edit_name_launch_behaviour_and_delete() {
+        let mut a = with_windows("editapp");
+        a.add_app_from_window(1);
+        a.add_app_from_window(3);
+        a.app_sel = 1;
+        // Renommer : « q » se tape dans le champ, il ne quitte pas.
+        a.on_key(Key::Char('n'));
+        for _ in 0.."Firefox".len() {
+            a.on_key(Key::Backspace);
+        }
+        for c in "discord".chars() {
+            a.on_key(Key::Char(c));
+        }
+        a.on_key(Key::Enter);
+        assert!(a.status.contains("already used"), "names stay unique: {}", a.status);
+        for _ in 0..7 {
+            a.on_key(Key::Backspace);
+        }
+        for c in "Web q".chars() {
+            a.on_key(Key::Char(c));
+        }
+        a.on_key(Key::Enter);
+        assert!(!a.quit);
+        assert_eq!(a.config.apps[1].name, "Web q");
+        // Commande vide = jamais lancée.
+        a.on_key(Key::Char('l'));
+        for _ in 0..100 {
+            a.on_key(Key::Backspace);
+        }
+        a.on_key(Key::Enter);
+        assert_eq!(a.config.apps[1].launch, None);
+        a.on_key(Key::Char('f'));
+        assert_eq!(a.config.apps[1].if_focused, IfFocused::Stay);
+        // Un raccourci vers l'application est retiré avec elle.
+        a.add_shortcut(GestureSpec::Double(A), Action::FocusApp(1)).unwrap();
+        a.tab = Tab::Apps;
+        a.on_key(Key::Char('d'));
+        assert_eq!(a.config.apps.len(), 1);
+        assert!(a.status.contains("and its 1 shortcut"), "{}", a.status);
+        assert!(a.config.shortcuts.iter().all(|s| s.action != Action::FocusApp(1)));
+    }
+
+    #[test]
+    fn wizard_offers_apps_and_back_to_game() {
+        let mut a = with_windows("wizapp");
+        a.tab = Tab::Shortcuts;
+        a.on_key(Key::Char('a'));
+        a.on_press(A, "Xbox");
+        a.on_key(Key::Enter); // double click
+        for _ in 0..4 {
+            a.on_key(Key::Down);
+        }
+        a.on_key(Key::Enter); // show an app...
+        assert!(a.wizard.is_none() && a.status.contains("Apps tab"), "no app yet: {}", a.status);
+
+        a.add_app_from_window(1);
+        a.add_app_from_window(3);
+        a.on_key(Key::Char('a'));
+        a.on_press(A, "Xbox");
+        a.on_key(Key::Enter);
+        for _ in 0..4 {
+            a.on_key(Key::Down);
+        }
+        a.on_key(Key::Enter);
+        a.on_key(Key::Down);
+        a.on_key(Key::Enter);
+        assert_eq!(a.config.shortcuts.last().unwrap().action, Action::FocusApp(1));
+        assert_eq!(a.config.describe_action(&Action::FocusApp(1)), "show Firefox");
+
+        a.on_key(Key::Char('a'));
+        a.on_press(R3, "Xbox");
+        a.on_key(Key::Down);
+        a.on_key(Key::Enter); // single click R3
+        for _ in 0..9 {
+            a.on_key(Key::Down);
+        }
+        a.on_key(Key::Enter);
+        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Single(R3), action: Action::BackToGame });
+    }
+
+    #[test]
+    fn names_from_window_classes() {
+        assert_eq!(suggest_name("discord"), "Discord");
+        assert_eq!(suggest_name("com.spotify.Client"), "Client");
+        assert_eq!(suggest_name("Spotify"), "Spotify");
+        assert_eq!(suggest_name(""), "App");
     }
 }

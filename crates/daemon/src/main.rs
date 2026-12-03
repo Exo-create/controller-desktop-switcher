@@ -21,7 +21,8 @@ USAGE
   cds-daemon --dry-run               Run without executing anything: gestures are only logged
   cds-daemon check                   Check configuration, Hyprland and controllers (executes nothing)
   cds-daemon action <action> [N]     Run ONE action now, to test Hyprland
-                                     actions: next_workspace, previous_workspace, last_workspace, workspace N
+                                     actions: next_workspace, previous_workspace, last_workspace, workspace N,
+                                              focus_app NAME (an app from the Apps tab), back_to_game
   cds-daemon init-config [--force]   Write the default configuration file (optional, for customising)
 
 OPTION
@@ -52,14 +53,22 @@ fn write_default(path: &Path, force: bool) -> Result<(), String> {
     std::fs::write(path, DEFAULT_TOML).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-pub fn parse_action(args: &[String]) -> Result<Action, String> {
+pub fn parse_action(args: &[String], cfg: &Config) -> Result<Action, String> {
     match args {
+        [focus, name] if focus == "focus_app" => match cfg.apps.iter().position(|a| a.name.eq_ignore_ascii_case(name)) {
+            Some(i) => Ok(Action::FocusApp(i)),
+            None if cfg.apps.is_empty() => Err("no app is configured yet: add one in cds (Apps tab).".into()),
+            None => Err(format!(
+                "unknown app \"{name}\" (configured: {})",
+                cfg.apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+            )),
+        },
         [name] => Action::parse(name, None),
         [name, n] => match n.parse::<u32>() {
             Ok(n) => Action::parse(name, Some(n)),
             Err(_) => Err(format!("invalid workspace number \"{n}\" (1 to 99)")),
         },
-        _ => Err("expected an action: next_workspace, previous_workspace, last_workspace or \"workspace N\".".into()),
+        _ => Err("expected an action: next_workspace, previous_workspace, last_workspace, \"workspace N\", \"focus_app NAME\" or back_to_game.".into()),
     }
 }
 
@@ -67,6 +76,12 @@ pub fn parse_action(args: &[String]) -> Result<Action, String> {
 fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
     let env = wm::SessionEnv::from_process();
     let client = wm::HyprlandClient::discover(&env).map_err(|e| e.to_string())?.with_cycle(cfg.cycle);
+    if matches!(action, Action::FocusApp(_) | Action::BackToGame) {
+        // Une seule commande : pas de fenêtre mémorisée, « back_to_game » cherche un jeu Steam ou plein écran.
+        let report = wm::Focuser::new(client, cfg.apps.clone()).run(&action).map_err(|e| e.to_string())?;
+        println!("Action \"{}\": {report}", cfg.describe_action(&action));
+        return Ok(());
+    }
     let before = client.active_workspace().map_err(|e| e.to_string())?;
     println!("Active workspace before: {}", before.id);
     let syntax = client.execute(&action).map_err(|e| e.to_string())?;
@@ -120,8 +135,9 @@ fn real_main(args: Vec<String>) -> Result<(), String> {
         }
         #[cfg(target_os = "linux")]
         Some("action") => {
-            let action = parse_action(&positional[1..])?;
-            run_action(action, &load(&path)?.config)
+            let cfg = load(&path)?.config;
+            let action = parse_action(&positional[1..], &cfg)?;
+            run_action(action, &cfg)
         }
         #[cfg(target_os = "linux")]
         None => {
@@ -161,12 +177,18 @@ mod tests {
 
     #[test]
     fn actions_from_cli() {
-        assert_eq!(parse_action(&s(&["next_workspace"])), Ok(Action::NextWorkspace));
-        assert_eq!(parse_action(&s(&["workspace", "4"])), Ok(Action::Workspace(4)));
-        assert!(parse_action(&s(&["workspace", "0"])).is_err());
-        assert!(parse_action(&s(&["workspace", "x"])).is_err());
-        assert!(parse_action(&s(&["workspace"])).is_err());
-        assert!(parse_action(&s(&["fly"])).is_err());
+        let mut cfg = Config::defaults();
+        assert_eq!(parse_action(&s(&["next_workspace"]), &cfg), Ok(Action::NextWorkspace));
+        assert_eq!(parse_action(&s(&["workspace", "4"]), &cfg), Ok(Action::Workspace(4)));
+        assert_eq!(parse_action(&s(&["back_to_game"]), &cfg), Ok(Action::BackToGame));
+        assert!(parse_action(&s(&["workspace", "0"]), &cfg).is_err());
+        assert!(parse_action(&s(&["workspace", "x"]), &cfg).is_err());
+        assert!(parse_action(&s(&["workspace"]), &cfg).is_err());
+        assert!(parse_action(&s(&["fly"]), &cfg).is_err());
+        assert!(parse_action(&s(&["focus_app", "Discord"]), &cfg).unwrap_err().contains("no app is configured"));
+        cfg.apps.push(config::AppSpec { name: "Discord".into(), class: "discord".into(), launch: None, if_focused: Default::default() });
+        assert_eq!(parse_action(&s(&["focus_app", "discord"]), &cfg), Ok(Action::FocusApp(0)));
+        assert!(parse_action(&s(&["focus_app", "Steam"]), &cfg).unwrap_err().contains("configured: Discord"));
     }
 
     #[test]

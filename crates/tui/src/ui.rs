@@ -6,7 +6,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap};
 use ratatui::Frame;
 
-use crate::app::{describe_gesture, friendly, App, ServiceState, Tab, Wizard, ACTION_CHOICES, GESTURE_CHOICES};
+use crate::app::{
+    describe_gesture, friendly, if_focused_text, App, AppForm, Field, ServiceState, Tab, Wizard, ACTION_CHOICES, GESTURE_CHOICES,
+};
 
 const ACCENT: Color = Color::Cyan;
 
@@ -27,12 +29,14 @@ pub fn draw(f: &mut Frame, app: &App) {
     match app.tab {
         Tab::Dashboard => dashboard(f, app, body),
         Tab::Shortcuts => shortcuts(f, app, body),
+        Tab::Apps => apps(f, app, body),
         Tab::Settings => settings(f, app, body),
     }
 
     let hints = match app.tab {
         Tab::Dashboard => "t start/stop · r restart · s save · Tab next tab · ? help · q quit",
         Tab::Shortcuts => "a add · d delete · ↑/↓ select · s save and apply · q quit",
+        Tab::Apps => "a add an open app · n name · l launch command · f behaviour · d delete · s save and apply",
         Tab::Settings => "↑/↓ select · ←/→ change · s save and apply · q quit",
     };
     f.render_widget(
@@ -42,7 +46,10 @@ pub fn draw(f: &mut Frame, app: &App) {
     );
 
     if let Some(w) = &app.wizard {
-        wizard(f, w);
+        wizard(f, app, w);
+    }
+    if let Some(form) = &app.app_form {
+        app_form(f, app, form);
     }
 }
 
@@ -112,7 +119,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             .shortcuts
             .iter()
             .enumerate()
-            .map(|(i, s)| ListItem::new(format!("{:>2}. {:<44} →  {}", i + 1, describe_gesture(s.gesture), s.action.describe())))
+            .map(|(i, s)| ListItem::new(format!("{:>2}. {:<44} →  {}", i + 1, describe_gesture(s.gesture), app.config.describe_action(&s.action))))
             .collect()
     };
     let mut state = ListState::default().with_selected((!app.config.shortcuts.is_empty()).then_some(app.shortcut_sel));
@@ -132,6 +139,97 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
         .block(Block::bordered().title(" Good to know ")),
         help,
     );
+}
+
+fn apps(f: &mut Frame, app: &App, area: Rect) {
+    let [list, help] = Layout::vertical([Constraint::Min(5), Constraint::Length(7)]).areas(area);
+    let items: Vec<ListItem> = if app.config.apps.is_empty() {
+        vec![ListItem::new("No app yet: open Discord, your browser... then press a to pick its window.").dark_gray()]
+    } else {
+        app.config
+            .apps
+            .iter()
+            .map(|a| {
+                let running = app.windows.iter().any(|w| a.matches(&w.class));
+                let launch = a.launch.as_deref().unwrap_or("(not started automatically)");
+                ListItem::new(vec![
+                    Line::from(vec![
+                        Span::styled(if running { "● " } else { "○ " }, Style::new().fg(if running { Color::Green } else { Color::DarkGray })),
+                        Span::styled(format!("{:<18}", a.name), Style::new().bold()),
+                        Span::raw(format!(" window class {:<24}", a.class)),
+                        Span::styled(if_focused_text(a.if_focused), Style::new().dark_gray()),
+                    ]),
+                    Line::from(format!("    launch: {launch}")).dark_gray(),
+                ])
+            })
+            .collect()
+    };
+    let mut state = ListState::default().with_selected((!app.config.apps.is_empty()).then_some(app.app_sel));
+    f.render_stateful_widget(
+        List::new(items).highlight_style(Style::new().fg(ACCENT).bold()).highlight_symbol("▶ ").block(Block::bordered().title(" Apps ")),
+        list,
+        &mut state,
+    );
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::from("1. Open the app, press a and pick its window.  2. In Shortcuts, add a shortcut with \"show an app...\"."),
+            Line::from("The shortcut brings the app to the front (switching workspace if needed) and starts it if it is closed."),
+            Line::from("\"Back to the game\" returns to the window you were on before (a Steam game or a fullscreen window otherwise)."),
+            Line::from("Nothing is sent to the game: only Hyprland changes which window has the focus.").dark_gray(),
+            Line::from("● = open now").dark_gray(),
+        ])
+        .wrap(Wrap { trim: true })
+        .block(Block::bordered().title(" How it works ")),
+        help,
+    );
+}
+
+fn app_form(f: &mut Frame, app: &App, form: &AppForm) {
+    let mut lines: Vec<Line> = Vec::new();
+    let title = match form {
+        AppForm::Pick { choices, sel } => {
+            lines.push(Line::from("Pick the window of the app to add:"));
+            lines.push(Line::from(""));
+            let labels: Vec<String> = choices
+                .iter()
+                .filter_map(|&i| app.windows.get(i))
+                .map(|w| {
+                    let title: String = w.title.chars().take(30).collect();
+                    format!("{:<26} {title}", w.class)
+                })
+                .collect();
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            lines.extend(choices_owned(&refs, *sel));
+            lines.push(Line::from(""));
+            lines.push(Line::from("↑/↓ choose · Enter add · Esc cancel").dark_gray());
+            " Add an app "
+        }
+        AppForm::Edit { index, field, text } => {
+            let name = app.config.apps.get(*index).map(|a| a.name.as_str()).unwrap_or("?");
+            match field {
+                Field::Name => lines.push(Line::from(format!("New name for {name}:"))),
+                Field::Launch => {
+                    lines.push(Line::from(format!("Command that starts {name} when it is closed")));
+                    lines.push(Line::from("(empty = never start it):").dark_gray());
+                }
+            }
+            lines.push(Line::from(""));
+            lines.push(Line::from(format!("{text}_")).fg(ACCENT).bold());
+            lines.push(Line::from(""));
+            lines.push(Line::from("Enter confirm · Esc cancel").dark_gray());
+            match field {
+                Field::Name => " Rename ",
+                Field::Launch => " Launch command ",
+            }
+        }
+    };
+    let area = popup_area(f.area(), 72, lines.len() as u16 + 2);
+    f.render_widget(Clear, area);
+    f.render_widget(Paragraph::new(lines).block(Block::bordered().title(title).border_style(Style::new().fg(ACCENT))), area);
+}
+
+fn choices_owned(options: &[&str], sel: usize) -> Vec<Line<'static>> {
+    choices(options, sel).into_iter().map(|l| Line::from(l.to_string()).style(l.style)).collect()
 }
 
 fn settings(f: &mut Frame, app: &App, area: Rect) {
@@ -164,7 +262,7 @@ fn choices<'a>(options: &[&'a str], sel: usize) -> Vec<Line<'a>> {
         .collect()
 }
 
-fn wizard(f: &mut Frame, w: &Wizard) {
+fn wizard(f: &mut Frame, app: &App, w: &Wizard) {
     let mut lines: Vec<Line> = Vec::new();
     match w {
         Wizard::Button => {
@@ -193,6 +291,13 @@ fn wizard(f: &mut Frame, w: &Wizard) {
             lines.push(Line::from(format!("Gesture: {}", describe_gesture(*gesture))).bold());
             lines.push(Line::from(""));
             lines.push(Line::from(format!("Workspace number (1-99): {digits}_")));
+        }
+        Wizard::App { gesture, sel } => {
+            lines.push(Line::from(format!("Gesture: {}", describe_gesture(*gesture))).bold());
+            lines.push(Line::from(""));
+            lines.push(Line::from("App to show:"));
+            let names: Vec<&str> = app.config.apps.iter().map(|a| a.name.as_str()).collect();
+            lines.extend(choices_owned(&names, *sel));
         }
     }
     lines.push(Line::from(""));
@@ -269,9 +374,25 @@ mod tests {
     }
 
     #[test]
-    fn settings_tab_shows_values() {
+    fn apps_tab_and_pick_popup() {
         let mut a = app();
         a.on_key(Key::Char('3'));
+        assert!(screen(&a).contains("No app yet"));
+        a.windows = vec![crate::app::OpenWindow { class: "discord".into(), title: "Friends - Discord".into(), launch: Some("/opt/discord/Discord".into()) }];
+        a.on_key(Key::Char('a'));
+        let s = screen(&a);
+        assert!(s.contains("Add an app") && s.contains("Friends - Discord"), "{s}");
+        a.on_key(Key::Enter);
+        let s = screen(&a);
+        assert!(s.contains("Discord") && s.contains("launch: /opt/discord/Discord") && s.contains("go back to the game"), "{s}");
+        a.on_key(Key::Char('l'));
+        assert!(screen(&a).contains("Launch command"));
+    }
+
+    #[test]
+    fn settings_tab_shows_values() {
+        let mut a = app();
+        a.on_key(Key::Char('4'));
         let s = screen(&a);
         assert!(s.contains("Double-click delay") && s.contains("300 ms"), "{s}");
         assert!(s.contains("current screen only"), "{s}");
@@ -319,6 +440,27 @@ mod preview {
         show(&a);
         a.on_key(Key::Esc);
         a.on_key(Key::Char('3'));
+        a.windows = vec![
+            crate::app::OpenWindow { class: "discord".into(), title: "Friends - Discord".into(), launch: Some("/opt/discord/Discord".into()) },
+            crate::app::OpenWindow { class: "firefox".into(), title: "Mozilla Firefox".into(), launch: Some("/usr/lib/firefox/firefox".into()) },
+        ];
+        a.on_key(Key::Char('a'));
+        show(&a);
+        a.on_key(Key::Enter);
+        show(&a);
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('a'));
+        a.on_press(Target::Key(0x13e), "Xbox");
+        a.on_key(Key::Down);
+        a.on_key(Key::Enter);
+        for _ in 0..4 {
+            a.on_key(Key::Down);
+        }
+        a.on_key(Key::Enter);
+        show(&a);
+        a.on_key(Key::Enter);
+        show(&a);
+        a.on_key(Key::Char('4'));
         show(&a);
     }
 }

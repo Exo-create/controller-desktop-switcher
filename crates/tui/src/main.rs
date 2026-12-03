@@ -36,6 +36,9 @@ fn run() -> Result<(), String> {
                 app.service = service.state();
                 app.hyprland = system::hyprland_summary();
                 app.controllers = system::controller_rows(&app.config);
+                if app.tab == app::Tab::Apps {
+                    app.windows = system::open_windows();
+                }
                 last_refresh = Some(Instant::now());
             }
             for line in journal.drain() {
@@ -68,7 +71,11 @@ fn run() -> Result<(), String> {
                         KeyCode::Backspace => Key::Backspace,
                         _ => continue,
                     };
+                    let was_apps = app.tab == app::Tab::Apps;
                     let effect = app.on_key(key);
+                    if app.tab == app::Tab::Apps && !was_apps {
+                        app.windows = system::open_windows();
+                    }
                     app.perform(effect, &service);
                     if effect != app::Effect::None {
                         last_refresh = None;

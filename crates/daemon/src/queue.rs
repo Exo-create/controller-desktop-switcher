@@ -7,9 +7,8 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
-
-use config::{Action, Cycle, Mode};
-use wm::{HyprlandClient, SessionEnv, WmError};
+use config::{Action, AppSpec, Cycle, Mode};
+use wm::{Focuser, HyprlandClient, SessionEnv, WmError};
 
 pub type LogFn = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -21,41 +20,33 @@ pub trait Executor {
 }
 
 /// Exécuteur réel : Hyprland, retrouvé à la demande (il peut démarrer après le service).
+/// La fenêtre « jeu » mémorisée survit tant que Hyprland reste joignable.
 pub struct HyprExecutor {
     env: SessionEnv,
     cycle: Cycle,
-    client: Option<HyprlandClient>,
+    apps: Vec<AppSpec>,
+    focuser: Option<Focuser>,
 }
 
 impl HyprExecutor {
-    pub fn new(env: SessionEnv, cycle: Cycle) -> Self {
-        Self { env, cycle, client: None }
+    pub fn new(env: SessionEnv, cycle: Cycle, apps: Vec<AppSpec>) -> Self {
+        Self { env, cycle, apps, focuser: None }
     }
 }
 
 impl Executor for HyprExecutor {
     fn run(&mut self, action: &Action) -> Result<String, String> {
-        if self.client.is_none() {
-            self.client = Some(HyprlandClient::discover(&self.env).map_err(|e| e.to_string())?.with_cycle(self.cycle));
+        if self.focuser.is_none() {
+            let client = HyprlandClient::discover(&self.env).map_err(|e| e.to_string())?.with_cycle(self.cycle);
+            self.focuser = Some(Focuser::new(client, self.apps.clone()));
         }
-        let client = self.client.as_ref().expect("client was just set");
-        let before = client.active_workspace().ok().map(|w| w.id);
+        let focuser = self.focuser.as_ref().expect("focuser was just set");
         let start = Instant::now();
-        match client.execute(action) {
-            Ok(syntax) => {
-                let after = client.active_workspace().ok().map(|w| w.id);
-                let show = |w: Option<i64>| w.map(|i| i.to_string()).unwrap_or_else(|| "?".into());
-                Ok(format!(
-                    "workspace {} → {} ({} ms, {} syntax)",
-                    show(before),
-                    show(after),
-                    start.elapsed().as_millis(),
-                    syntax.name()
-                ))
-            }
+        match focuser.run(action) {
+            Ok(report) => Ok(format!("{report} ({} ms)", start.elapsed().as_millis())),
             Err(e) => {
                 if matches!(e, WmError::NotFound(_)) {
-                    self.client = None;
+                    self.focuser = None;
                 }
                 Err(e.to_string())
             }
@@ -67,6 +58,8 @@ impl Executor for HyprExecutor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub action: Action,
+    /// Description de l'action pour le journal (avec le nom réel de l'application).
+    pub label: String,
     pub origin: String,
 }
 
@@ -77,7 +70,7 @@ pub struct ActionQueue {
 
 fn worker(rx: Receiver<Request>, mode: Mode, mut executor: Box<dyn Executor + Send>, log: LogFn) {
     for req in rx {
-        let what = format!("{} → {}", req.origin, req.action.describe());
+        let what = format!("{} → {}", req.origin, req.label);
         match mode {
             Mode::DryRun => log(&format!("[DRY-RUN] {what}: not executed")),
             Mode::Active => match executor.run(&req.action) {
@@ -104,7 +97,7 @@ impl ActionQueue {
         match self.tx.try_send(req) {
             Ok(()) => true,
             Err(TrySendError::Full(req)) => {
-                (self.log)(&format!("[!]       action queue full: \"{}\" dropped", req.action.describe()));
+                (self.log)(&format!("[!]       action queue full: \"{}\" dropped", req.label));
                 false
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -141,7 +134,7 @@ mod tests {
     }
 
     fn req(action: Action) -> Request {
-        Request { action, origin: "double click BTN_THUMBR".into() }
+        Request { action, label: action.describe(), origin: "double click BTN_THUMBR".into() }
     }
 
     #[test]

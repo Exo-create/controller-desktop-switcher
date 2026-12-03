@@ -9,7 +9,7 @@ use config::Config;
 use input::linux::enumerate;
 use wm::{HyprlandClient, SessionEnv};
 
-use crate::app::{ControllerRow, Service, ServiceState};
+use crate::app::{ControllerRow, OpenWindow, Service, ServiceState};
 
 const UNIT: &str = "cds-daemon.service";
 
@@ -127,6 +127,42 @@ pub fn hyprland_summary() -> String {
     }
 }
 
+/// Commande shell qui relance un processus, d'après `/proc/PID/cmdline` (arguments séparés par NUL).
+/// `None` si illisible, trop longue ou interne à un bac à sable Flatpak (`/app/...`).
+pub fn launch_from_cmdline(raw: &[u8]) -> Option<String> {
+    let args: Vec<String> =
+        raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    let first = args.first()?;
+    if first.starts_with("/app/") {
+        return None;
+    }
+    let quote = |a: &String| {
+        if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c)) {
+            a.clone()
+        } else {
+            format!("'{}'", a.replace('\'', "'\\''"))
+        }
+    };
+    let cmd = args.iter().map(quote).collect::<Vec<_>>().join(" ");
+    (cmd.chars().count() <= 200).then_some(cmd)
+}
+
+/// Fenêtres ouvertes (vide si Hyprland est injoignable), les plus récentes d'abord.
+pub fn open_windows() -> Vec<OpenWindow> {
+    let env = SessionEnv::from_process();
+    let Ok(client) = HyprlandClient::discover(&env) else { return Vec::new() };
+    let Ok(mut list) = client.clients() else { return Vec::new() };
+    list.retain(|c| c.mapped && !c.class.is_empty());
+    list.sort_by_key(|c| c.focus_history);
+    list.into_iter()
+        .map(|c| OpenWindow {
+            launch: (c.pid > 0).then(|| std::fs::read(format!("/proc/{}/cmdline", c.pid)).ok()).flatten().and_then(|b| launch_from_cmdline(&b)),
+            class: c.class,
+            title: c.title,
+        })
+        .collect()
+}
+
 /// Manettes détectées et décision du service pour chacune (mêmes règles que cds-daemon).
 pub fn controller_rows(cfg: &Config) -> Vec<ControllerRow> {
     enumerate()
@@ -172,5 +208,18 @@ mod tests {
         assert_eq!(parse_show("loaded\nactivating\n"), ServiceState::Starting);
         assert_eq!(parse_show("not-found\ninactive\n"), ServiceState::NotInstalled);
         assert!(matches!(parse_show(""), ServiceState::Unknown(_)));
+    }
+
+    #[test]
+    fn launch_commands_from_proc() {
+        assert_eq!(launch_from_cmdline(b"/opt/discord/Discord\0").as_deref(), Some("/opt/discord/Discord"));
+        assert_eq!(
+            launch_from_cmdline(b"chromium\0--app=https://web.whatsapp.com/\0--name=My App\0").as_deref(),
+            Some("chromium --app=https://web.whatsapp.com/ '--name=My App'")
+        );
+        assert_eq!(launch_from_cmdline(b"sh\0-c\0it's\0").as_deref(), Some("sh -c 'it'\\''s'"));
+        assert_eq!(launch_from_cmdline(b"/app/bin/discord\0"), None, "inside a Flatpak sandbox");
+        assert_eq!(launch_from_cmdline(b""), None);
+        assert_eq!(launch_from_cmdline(&[b'a'; 300]), None, "too long");
     }
 }

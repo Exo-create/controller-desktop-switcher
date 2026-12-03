@@ -22,7 +22,9 @@ cds
 - [ ] 2.1 The dashboard shows the service `running`, Hyprland, both controllers and the service log.
 - [ ] 2.2 Pressing a controller button shows it in "Last buttons".
 - [ ] 2.3 Shortcuts tab: `a`, press a button, choose a gesture and an action: the shortcut appears. `s`: "Saved and applied".
-- [ ] 2.4 Settings tab: change the double-click delay with `←`/`→`, `s`: saved; `q` quits.
+- [ ] 2.4 Apps tab (Discord open): `a` lists the open windows, Enter on Discord adds it with a launch command; `l` shows that command.
+- [ ] 2.5 Shortcuts tab: add a shortcut with "show an app..." → Discord; the list shows "show Discord".
+- [ ] 2.6 Settings tab: change the double-click delay with `←`/`→`, `s`: saved; `q` quits.
 
 ## 3. Shortcuts (watch the dashboard log or `journalctl --user -u cds-daemon -f`)
 
@@ -36,6 +38,17 @@ Open two workspaces on the same screen, each with a window.
 - [ ] 3.6 Hold View + Menu for 3 s: `[EMERGENCY] shortcuts OFF`; a double click R3 then gives `[IGNORED]`. Hold again: back on.
 - [ ] 3.7 Unplug the Xbox: `[-] controller lost`. Plug it back: `[+] controller connected`, shortcuts work again.
 
+## 3b. Apps (no game needed)
+
+Discord on workspace 2, a terminal on workspace 1 (focused). Add Discord in the Apps tab and a shortcut "show Discord", save.
+
+- [ ] 3b.1 `cds-daemon check` lists `Discord (class "discord"): 1 window open`.
+- [ ] 3b.2 The shortcut: Discord comes to the front on workspace 2. Log: `[OK] ... → show Discord: discord "..." shown`.
+- [ ] 3b.3 Same shortcut again: back to the terminal (`Discord already shown, back to ...`).
+- [ ] 3b.4 Close Discord, press the shortcut: Discord starts (`was not open: started ...`).
+- [ ] 3b.5 Move Discord to a special workspace (scratchpad), press the shortcut: it appears.
+- [ ] 3b.6 `cds-daemon action focus_app Discord` and `cds-daemon action back_to_game` do the same from the terminal.
+
 ## 4. With a game (most important)
 
 Game full screen on one workspace, Discord or a browser on another, same screen.
@@ -44,5 +57,6 @@ Game full screen on one workspace, Discord or a browser on another, same screen.
 - [ ] 4.2 Double click R3 in game: you reach Discord. Note what the two R3 clicks did inside the game.
 - [ ] 4.3 Double click L3 (or Share): back to the game, which still works.
 - [ ] 4.4 No visible stutter when switching or while playing.
-- [ ] 4.5 `pkill -9 cds-daemon` during play: the game keeps running (systemd restarts the service after 2 s).
+- [ ] 4.5 "show Discord" in game, then the same shortcut again: back to the game, the controller still drives the game.
+- [ ] 4.6 `pkill -9 cds-daemon` during play: the game keeps running (systemd restarts the service after 2 s).
 

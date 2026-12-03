@@ -37,9 +37,20 @@ cycle = "monitor"              # "monitor": stay on the current screen; "all": e
 ignore_virtual = true          # ignore virtual pads created by Steam Input & co
 only = []                      # restrict to some controllers ("vid:pid", see cds-probe list); empty = all
 
+# Applications that a shortcut can show (easier to add from the cds interface, Apps tab).
+# class: the window class (see "hyprctl clients"); a trailing * matches any class starting with it.
+# launch: command used when the application is not running (optional).
+# if_focused: "back" (pressing again returns to the previous window) or "stay".
+# [[apps]]
+# name = "Discord"
+# class = "discord"
+# launch = "discord"
+# if_focused = "back"
+
 # Shortcuts.
 # gesture: "single_click", "double_click" or "combo" (with "hold").
-# action: "next_workspace", "previous_workspace", "last_workspace" or "workspace" (with "number").
+# action: "next_workspace", "previous_workspace", "last_workspace", "workspace" (with "number"),
+#         "focus_app" (with "app" = an application name above) or "back_to_game".
 # Button codes: run "cds-probe identify". The game ALSO receives every button press.
 
 [[shortcuts]]
@@ -108,7 +119,7 @@ impl Cycle {
     }
 }
 
-/// Action sur les bureaux virtuels.
+/// Action déclenchée par un raccourci.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     NextWorkspace,
@@ -116,6 +127,41 @@ pub enum Action {
     /// Retour au bureau précédemment affiché.
     LastWorkspace,
     Workspace(u32),
+    /// Afficher l'application d'indice donné dans `Config::apps`.
+    FocusApp(usize),
+    /// Revenir à la fenêtre active avant le dernier `FocusApp` (le jeu).
+    BackToGame,
+}
+
+/// Que faire quand l'application a déjà le focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IfFocused {
+    /// Revenir à la fenêtre d'avant (bascule).
+    #[default]
+    Back,
+    /// Ne rien faire.
+    Stay,
+}
+
+/// Application affichable par un raccourci.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppSpec {
+    pub name: String,
+    /// Classe de fenêtre ; `*` final = préfixe. Comparaison insensible à la casse.
+    pub class: String,
+    pub launch: Option<String>,
+    pub if_focused: IfFocused,
+}
+
+impl AppSpec {
+    pub fn matches(&self, window_class: &str) -> bool {
+        let wanted = self.class.to_lowercase();
+        let class = window_class.to_lowercase();
+        match wanted.strip_suffix('*') {
+            Some(prefix) => class.starts_with(prefix),
+            None => class == wanted,
+        }
+    }
 }
 
 impl Action {
@@ -125,23 +171,27 @@ impl Action {
             Action::PreviousWorkspace => "previous workspace".into(),
             Action::LastWorkspace => "last workspace".into(),
             Action::Workspace(n) => format!("workspace {n}"),
+            Action::FocusApp(i) => format!("show app #{}", i + 1),
+            Action::BackToGame => "back to the game".into(),
         }
     }
 
-    /// Nom utilisé dans la configuration et en ligne de commande.
+    /// Nom utilisé dans la configuration et en ligne de commande (sauf `focus_app`, qui a besoin de la liste des applications).
     pub fn parse(name: &str, number: Option<u32>) -> Result<Action, String> {
         match (name, number) {
             ("next_workspace", None) => Ok(Action::NextWorkspace),
             ("previous_workspace", None) => Ok(Action::PreviousWorkspace),
             ("last_workspace", None) => Ok(Action::LastWorkspace),
+            ("back_to_game", None) => Ok(Action::BackToGame),
+            ("focus_app", _) => Err("action \"focus_app\" needs an app".into()),
             ("workspace", Some(n)) if (1..=99).contains(&n) => Ok(Action::Workspace(n)),
             ("workspace", Some(n)) => Err(format!("workspace number {n} out of range (1 to 99)")),
             ("workspace", None) => Err("action \"workspace\" needs a number".into()),
-            (a @ ("next_workspace" | "previous_workspace" | "last_workspace"), Some(_)) => {
+            (a @ ("next_workspace" | "previous_workspace" | "last_workspace" | "back_to_game"), Some(_)) => {
                 Err(format!("\"number\" is not used with action \"{a}\""))
             }
             (other, _) => Err(format!(
-                "unknown action \"{other}\" (next_workspace, previous_workspace, last_workspace, workspace)"
+                "unknown action \"{other}\" (next_workspace, previous_workspace, last_workspace, workspace, focus_app, back_to_game)"
             )),
         }
     }
@@ -244,6 +294,7 @@ pub struct Config {
     pub ignore_virtual: bool,
     /// Manettes autorisées (VID, PID). Vide = toutes.
     pub only: Vec<(u16, u16)>,
+    pub apps: Vec<AppSpec>,
     pub shortcuts: Vec<Shortcut>,
 }
 
@@ -286,6 +337,16 @@ struct RawShortcut {
     hold: Option<String>,
     action: String,
     number: Option<u32>,
+    app: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApp {
+    name: String,
+    class: String,
+    launch: Option<String>,
+    if_focused: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +360,8 @@ struct RawConfig {
     workspaces: RawWorkspaces,
     #[serde(default)]
     controllers: RawControllers,
+    #[serde(default)]
+    apps: Vec<RawApp>,
     #[serde(default)]
     shortcuts: Vec<RawShortcut>,
 }
@@ -362,6 +425,26 @@ impl Config {
             only.push(parse_vid_pid(s).ok_or_else(|| ConfigError(format!("[controllers]: \"{s}\" is not a vid:pid (e.g. 045e:0b12).")))?);
         }
 
+        let mut apps: Vec<AppSpec> = Vec::new();
+        for (i, a) in raw.apps.iter().enumerate() {
+            let ctx = format!("app #{}", i + 1);
+            let name = a.name.trim().to_string();
+            let class = a.class.trim().to_string();
+            if name.is_empty() || class.is_empty() || class == "*" {
+                return err(format!("{ctx}: \"name\" and \"class\" must not be empty."));
+            }
+            if apps.iter().any(|x| x.name.eq_ignore_ascii_case(&name)) {
+                return err(format!("{ctx}: two apps are called \"{name}\"."));
+            }
+            let if_focused = match a.if_focused.as_deref() {
+                None | Some("back") => IfFocused::Back,
+                Some("stay") => IfFocused::Stay,
+                Some(other) => return err(format!("{ctx}: unknown if_focused \"{other}\" (use \"back\" or \"stay\").")),
+            };
+            let launch = a.launch.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
+            apps.push(AppSpec { name, class, launch, if_focused });
+        }
+
         let mut shortcuts = Vec::new();
         for (i, r) in raw.shortcuts.iter().enumerate() {
             let ctx = format!("shortcut #{}", i + 1);
@@ -384,7 +467,24 @@ impl Config {
             if r.hold.is_some() && !matches!(gesture, GestureSpec::Combo { .. }) {
                 return err(format!("{ctx}: \"hold\" is only used with gesture = \"combo\"."));
             }
-            let action = Action::parse(&r.action, r.number).map_err(|e| ConfigError(format!("{ctx}: {e}.")))?;
+            let action = if r.action == "focus_app" {
+                if r.number.is_some() {
+                    return err(format!("{ctx}: \"number\" is not used with action \"focus_app\"."));
+                }
+                let Some(app) = &r.app else {
+                    return err(format!("{ctx}: action \"focus_app\" needs app = \"...\" (an app name from [[apps]])."));
+                };
+                let index = apps
+                    .iter()
+                    .position(|a| a.name.eq_ignore_ascii_case(app.trim()))
+                    .ok_or_else(|| ConfigError(format!("{ctx}: unknown app \"{app}\" (add it to [[apps]] first).")))?;
+                Action::FocusApp(index)
+            } else {
+                if r.app.is_some() {
+                    return err(format!("{ctx}: \"app\" is only used with action \"focus_app\"."));
+                }
+                Action::parse(&r.action, r.number).map_err(|e| ConfigError(format!("{ctx}: {e}.")))?
+            };
             shortcuts.push(Shortcut { gesture, action });
         }
 
@@ -395,8 +495,38 @@ impl Config {
             cycle,
             ignore_virtual: raw.controllers.ignore_virtual.unwrap_or(true),
             only,
+            apps,
             shortcuts,
         })
+    }
+
+    /// Description d'une action avec le nom réel de l'application.
+    pub fn describe_action(&self, action: &Action) -> String {
+        match action {
+            Action::FocusApp(i) => match self.apps.get(*i) {
+                Some(app) => format!("show {}", app.name),
+                None => action.describe(),
+            },
+            other => other.describe(),
+        }
+    }
+
+    /// Supprime une application et les raccourcis qui l'affichent ; renvoie le nombre de raccourcis retirés.
+    pub fn remove_app(&mut self, index: usize) -> usize {
+        if index >= self.apps.len() {
+            return 0;
+        }
+        self.apps.remove(index);
+        let before = self.shortcuts.len();
+        self.shortcuts.retain(|s| s.action != Action::FocusApp(index));
+        for s in &mut self.shortcuts {
+            if let Action::FocusApp(i) = &mut s.action {
+                if *i > index {
+                    *i -= 1;
+                }
+            }
+        }
+        before - self.shortcuts.len()
     }
 
     /// Raccourcis pour le moteur ; l'identifiant est l'indice dans `shortcuts`.
@@ -445,8 +575,25 @@ impl Action {
             Action::PreviousWorkspace => ("previous_workspace", None),
             Action::LastWorkspace => ("last_workspace", None),
             Action::Workspace(n) => ("workspace", Some(*n)),
+            Action::FocusApp(_) => ("focus_app", None),
+            Action::BackToGame => ("back_to_game", None),
         }
     }
+}
+
+fn toml_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 impl Config {
@@ -473,6 +620,17 @@ impl Config {
         s.push_str(&format!("[workspaces]\ncycle = \"{cycle}\"\n\n"));
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
+        for app in &self.apps {
+            s.push_str(&format!("\n[[apps]]\nname = {}\nclass = {}\n", toml_string(&app.name), toml_string(&app.class)));
+            if let Some(launch) = &app.launch {
+                s.push_str(&format!("launch = {}\n", toml_string(launch)));
+            }
+            let if_focused = match app.if_focused {
+                IfFocused::Back => "back",
+                IfFocused::Stay => "stay",
+            };
+            s.push_str(&format!("if_focused = \"{if_focused}\"\n"));
+        }
         for sc in &self.shortcuts {
             s.push_str("\n[[shortcuts]]\n");
             match sc.gesture {
@@ -488,6 +646,11 @@ impl Config {
             s.push_str(&format!("action = \"{name}\"\n"));
             if let Some(n) = number {
                 s.push_str(&format!("number = {n}\n"));
+            }
+            if let Action::FocusApp(i) = sc.action {
+                if let Some(app) = self.apps.get(i) {
+                    s.push_str(&format!("app = {}\n", toml_string(&app.name)));
+                }
             }
         }
         s
@@ -699,6 +862,87 @@ mod tests {
         std::fs::write(&path, "[workspaces]\ncycle = \"x\"").unwrap();
         assert!(load(&path).unwrap_err().contains("not applied"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn with_apps() -> Config {
+        Config::from_toml(
+            r#"
+            [[apps]]
+            name = "Discord"
+            class = "discord"
+            launch = "discord --start-minimized"
+            [[apps]]
+            name = "Browser"
+            class = "chromium*"
+            if_focused = "stay"
+            [[shortcuts]]
+            gesture = "double_click"
+            button = "BTN_THUMBR"
+            action = "focus_app"
+            app = "discord"
+            [[shortcuts]]
+            gesture = "combo"
+            hold = "BTN_SELECT"
+            button = "BTN_THUMBR"
+            action = "focus_app"
+            app = "Browser"
+            [[shortcuts]]
+            gesture = "double_click"
+            button = "BTN_THUMBL"
+            action = "back_to_game"
+            "#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn apps_and_focus_shortcuts() {
+        let c = with_apps();
+        assert_eq!(c.apps.len(), 2);
+        assert_eq!(c.apps[0].launch.as_deref(), Some("discord --start-minimized"));
+        assert_eq!(c.apps[1].if_focused, IfFocused::Stay);
+        assert_eq!(c.shortcuts[0].action, Action::FocusApp(0), "app names are case-insensitive");
+        assert_eq!(c.shortcuts[1].action, Action::FocusApp(1));
+        assert_eq!(c.shortcuts[2].action, Action::BackToGame);
+        assert_eq!(c.describe_action(&c.shortcuts[1].action), "show Browser");
+        assert_eq!(Config::from_toml(&c.to_toml()).unwrap(), c);
+    }
+
+    #[test]
+    fn class_matching() {
+        let c = with_apps();
+        assert!(c.apps[0].matches("discord") && c.apps[0].matches("Discord"));
+        assert!(!c.apps[0].matches("discord-canary"));
+        assert!(c.apps[1].matches("chromium-browser") && c.apps[1].matches("Chromium"));
+        assert!(!c.apps[1].matches("firefox"));
+    }
+
+    #[test]
+    fn app_errors() {
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"focus_app\"").contains("needs app"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"focus_app\"\napp = \"Steam\"").contains("unknown app"));
+        assert!(error_of("[[apps]]\nname = \"A\"\nclass = \"a\"\n[[apps]]\nname = \"a\"\nclass = \"b\"").contains("two apps"));
+        assert!(error_of("[[apps]]\nname = \"\"\nclass = \"a\"").contains("must not be empty"));
+        assert!(error_of("[[apps]]\nname = \"A\"\nclass = \"a\"\nif_focused = \"maybe\"").contains("if_focused"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"\napp = \"X\"").contains("only used with"));
+    }
+
+    #[test]
+    fn removing_an_app_removes_its_shortcuts_and_shifts_indices() {
+        let mut c = with_apps();
+        assert_eq!(c.remove_app(0), 1);
+        assert_eq!(c.apps.len(), 1);
+        assert_eq!(c.shortcuts[0].action, Action::FocusApp(0), "Browser moved from #1 to #0");
+        assert_eq!(c.shortcuts[1].action, Action::BackToGame);
+        assert_eq!(Config::from_toml(&c.to_toml()).unwrap(), c);
+        assert_eq!(c.remove_app(9), 0);
+    }
+
+    #[test]
+    fn special_characters_survive_saving() {
+        let mut c = Config::defaults();
+        c.apps.push(AppSpec { name: "My \"App\"".into(), class: "my\\app".into(), launch: Some("sh -c 'echo \"hi\"'".into()), if_focused: IfFocused::Back });
+        assert_eq!(Config::from_toml(&c.to_toml()).unwrap(), c);
     }
 
     #[test]

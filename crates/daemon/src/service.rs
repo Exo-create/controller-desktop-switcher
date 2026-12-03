@@ -46,7 +46,7 @@ fn render(out: Output, cfg: &Config, device: &str, queue: &ActionQueue, log: &Lo
     match out {
         Output::Gesture { binding, .. } => {
             let s = cfg.shortcuts[binding.0 as usize];
-            queue.submit(Request { action: s.action, origin: format!("{} ({device})", s.gesture.describe()) });
+            queue.submit(Request { action: s.action, label: cfg.describe_action(&s.action), origin: format!("{} ({device})", s.gesture.describe()) });
         }
         Output::Suppressed { binding, reason, .. } => {
             let s = cfg.shortcuts[binding.0 as usize];
@@ -85,7 +85,7 @@ pub fn run(loaded: Loaded) -> Result<(), String> {
     }
     log(&format!("next / previous workspace: {}", cfg.cycle.describe()));
     for (i, s) in cfg.shortcuts.iter().enumerate() {
-        log(&format!("shortcut #{}: {} → {}", i + 1, s.gesture.describe(), s.action.describe()));
+        log(&format!("shortcut #{}: {} → {}", i + 1, s.gesture.describe(), cfg.describe_action(&s.action)));
     }
     log(&format!(
         "emergency: hold {} + {} for {} s to turn shortcuts off / on",
@@ -94,7 +94,7 @@ pub fn run(loaded: Loaded) -> Result<(), String> {
         cfg.engine.emergency_hold_ms / 1000
     ));
 
-    let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(HyprExecutor::new(env, cfg.cycle)), Arc::clone(&log));
+    let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(HyprExecutor::new(env, cfg.cycle, cfg.apps.clone())), Arc::clone(&log));
     let mut watcher = HotplugWatcher::new().map_err(|e| format!("cannot watch /dev/input: {e}"))?;
     let mut slots: Vec<Slot> = Vec::new();
     let mut rescans: Vec<u64> = vec![monotonic_ms()];

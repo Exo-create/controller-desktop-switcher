@@ -32,7 +32,7 @@ pub fn report(cfg: &Config, source: &str) -> String {
         line("  (none)".into());
     }
     for (i, sc) in cfg.shortcuts.iter().enumerate() {
-        line(format!("  {}. {} → {}", i + 1, sc.gesture.describe(), sc.action.describe()));
+        line(format!("  {}. {} → {}", i + 1, sc.gesture.describe(), cfg.describe_action(&sc.action)));
         for t in sc.gesture.targets() {
             line(format!("       {}: {}", t.name(), t.game_exposure()));
         }
@@ -77,6 +77,24 @@ pub fn report(cfg: &Config, source: &str) -> String {
                     line(format!("Workspaces    : {}   (* = active)", names.join(", ")));
                 }
                 (Err(e), _) | (_, Err(e)) => line(format!("Workspaces    : {e}")),
+            }
+            if !cfg.apps.is_empty() {
+                line("Apps:".into());
+                let clients = client.clients();
+                for app in &cfg.apps {
+                    let state = match &clients {
+                        Ok(list) => match list.iter().filter(|c| c.is_app(app)).count() {
+                            0 => match &app.launch {
+                                Some(cmd) => format!("not open (will start \"{cmd}\")"),
+                                None => "not open (no launch command)".into(),
+                            },
+                            1 => "1 window open".into(),
+                            n => format!("{n} windows open"),
+                        },
+                        Err(e) => e.to_string(),
+                    };
+                    line(format!("  {} (class \"{}\"): {state}", app.name, app.class));
+                }
             }
         }
     }

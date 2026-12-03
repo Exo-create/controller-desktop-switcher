@@ -222,7 +222,7 @@ mod tests {
         let sink = Arc::clone(&lines);
         let (q, handle) = ActionQueue::start(config::Mode::DryRun, Box::new(Never), Arc::new(move |l: &str| sink.lock().unwrap().push(l.into())));
         let s = cfg.shortcuts[0];
-        q.submit(Request { action: s.action, origin: format!("{} (Xbox)", s.gesture.describe()) });
+        q.submit(Request { action: s.action, label: cfg.describe_action(&s.action), origin: format!("{} (Xbox)", s.gesture.describe()) });
         drop(q);
         handle.join().unwrap();
         assert_eq!(*lines.lock().unwrap(), vec!["[DRY-RUN] double click BTN_THUMBR (Xbox) → next workspace: not executed".to_string()]);

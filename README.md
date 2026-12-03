@@ -1,8 +1,8 @@
 # Controller Desktop Switcher
 
-Switch workspaces with your game controller while playing, without ever getting in the way of the game.
+Switch workspaces and bring Discord, your browser or Spotify to the front with your game controller, then jump back to the game, without ever getting in the way of the game.
 
-Linux / Hyprland (Omarchy) today. Application focus and a settings window are next; Windows comes after.
+Linux / Hyprland (Omarchy) today. Windows (app focus only) comes next.
 
 ## Install (Arch Linux / Omarchy package)
 
@@ -24,7 +24,8 @@ The package installs `cds`, `cds-daemon`, `cds-probe` in `/usr/bin` and a system
 Run `cds` in a terminal:
 
 - **Dashboard**: service status, Hyprland, connected controllers, live service log, last buttons pressed. `t` starts / stops the service, `r` restarts it.
-- **Shortcuts**: `a` adds a shortcut — press the button on your controller, choose the gesture (double click, single click, combo), choose the action. `d` deletes.
+- **Shortcuts**: `a` adds a shortcut — press the button on your controller, choose the gesture (double click, single click, combo), choose the action (workspace, "show an app...", "back to the game"). `d` deletes.
+- **Apps**: open the app (Discord, browser...), press `a` and pick its window. `n` renames, `l` sets the command that starts it when it is closed (filled in for you when possible), `f` chooses what a second press does (go back to the game, or stay), `d` deletes.
 - **Settings**: double-click delay, pause between actions, current screen or all screens, emergency hold time... `←` / `→` to change.
 - `s` saves and applies (the service restarts by itself). `q` quits.
 
@@ -38,6 +39,13 @@ Run `cds` in a terminal:
 | Share (Xbox Series) | last workspace |
 | hold View + Menu for 3 s | turn all shortcuts off / back on |
 
+### Showing an app and going back to the game
+
+1. Open Discord, then in `cds` → **Apps**: `a`, pick the Discord window.
+2. **Shortcuts**: `a`, press a button (for example View + R3 as a combo), action "show an app..." → Discord. `s` to save.
+
+In game, the shortcut brings Discord to the front (Hyprland switches to its workspace, or opens it from a special workspace). If Discord is closed, it is started. Pressing the same shortcut again goes back to the window you were on (the game). A "back to the game" shortcut does the same from anywhere; without a remembered window it picks a Steam game window (`steam_app_*`), then a fullscreen window, then the previous workspace.
+
 The game also receives every button press (the controller is only listened to, never intercepted). If the double click on R3 / L3 does something annoying in a game, hold View + Menu to turn shortcuts off, or pick other buttons (see Customising).
 
 Supported controllers: anything the Linux kernel exposes as a gamepad. Tested: Xbox Series X|S (USB), Mamba with its 2.4 GHz dongle (Xbox 360 mode, no Share button).
@@ -48,7 +56,9 @@ Supported controllers: anything the Linux kernel exposes as a gamepad. Tested: X
 journalctl --user -u cds-daemon -f      # live log: every recognised gesture and action
 systemctl --user stop cds-daemon        # stop immediately
 systemctl --user start cds-daemon       # start again
-cds-daemon check                        # what is detected: Hyprland, controllers, shortcuts
+cds-daemon check                        # what is detected: Hyprland, controllers, shortcuts, apps
+cds-daemon action focus_app Discord     # test an app without the controller
+cds-daemon action back_to_game
 ```
 
 ## Customising by hand (optional)
@@ -60,7 +70,7 @@ cds-daemon init-config                  # writes ~/.config/controller-desktop-sw
 systemctl --user restart cds-daemon     # after editing
 ```
 
-The file is commented. Gestures: `single_click`, `double_click`, `combo` (hold one button, press another). Actions: `next_workspace`, `previous_workspace`, `last_workspace`, `workspace` (with `number`). Button codes come from `cds-probe identify`. An invalid file is never applied: the service tells you which line is wrong.
+The file is commented. Gestures: `single_click`, `double_click`, `combo` (hold one button, press another). Actions: `next_workspace`, `previous_workspace`, `last_workspace`, `workspace` (with `number`), `focus_app` (with `app = "Name"`), `back_to_game`. Apps are `[[apps]]` entries with `name`, `class` (window class, case-insensitive, a trailing `*` matches a prefix), optional `launch` and `if_focused = "back"` or `"stay"`. Button codes come from `cds-probe identify`. An invalid file is never applied: the service tells you which line is wrong.
 
 ## Safety for the game (enforced by the code)
 

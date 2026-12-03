@@ -6,10 +6,12 @@
 //! laissée ouverte pourrait le figer.
 
 mod env;
+mod focus;
 mod hyprland;
 
 pub use env::{candidate_sockets, detect, Environment, SessionEnv};
-pub use hyprland::{dispatch_command, parse_version, HyprlandClient, Syntax, Workspace};
+pub use focus::{plan_back, plan_focus, BackPlan, Client, FocusPlan, Focuser, WorkspaceRef};
+pub use hyprland::{dispatch_command, lua_string, parse_version, Command, HyprlandClient, Syntax, Workspace};
 
 use std::fmt;
 
