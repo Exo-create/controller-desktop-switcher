@@ -19,12 +19,15 @@ Tick a box only after running the test. An empty box means "not run", never "pas
 cds
 ```
 
-- [ ] 2.1 The dashboard shows the service `running`, Hyprland, both controllers and the service log.
+- [ ] 2.0 Colours are readable with your theme: no near-black text; the top bar shows `SERVICE ON` and `SAVED`.
+- [ ] 2.1 The dashboard shows the service `running`, Hyprland, your shortcuts, both controllers and the activity log.
 - [ ] 2.2 Pressing a controller button shows it in "Last buttons".
-- [ ] 2.3 Shortcuts tab: `a`, press a button, choose a gesture and an action: the shortcut appears. `s`: "Saved and applied".
+- [ ] 2.3 Shortcuts tab: `a`, press a button, choose a gesture and an action: the shortcut appears, the top bar shows `UNSAVED CHANGES`. `s`: a spinner "Restarting the service…", then "✓ Saved and applied" about 2 s later; the message fades after 4 s.
+- [ ] 2.3b `systemctl --user stop cds-daemon`, then `s` in cds: no "applied", a warning says the service is stopped.
+- [ ] 2.3c `←` / `→` move between all four tabs, including out of Settings. `?` shows the help of the current tab.
 - [ ] 2.4 Apps tab (Discord open): `a` lists the open windows, Enter on Discord adds it with a launch command; `l` shows that command.
 - [ ] 2.5 Shortcuts tab: add a shortcut with "show an app..." → Discord; the list shows "show Discord".
-- [ ] 2.6 Settings tab: change the double-click delay with `←`/`→`, `s`: saved; `q` quits.
+- [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks "save and quit / quit / stay".
 
 ## 3. Shortcuts (watch the dashboard log or `journalctl --user -u cds-daemon -f`)
 

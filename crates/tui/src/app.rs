@@ -5,8 +5,11 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use config::{Action, AppSpec, Config, Cycle, GestureSpec, IfFocused, Shortcut, Target};
+
+use crate::notify::{Expect, Level, Notice, ServiceCheck};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -39,6 +42,8 @@ impl Tab {
 pub struct OpenWindow {
     pub class: String,
     pub title: String,
+    /// Bureau de la fenêtre (« 2 », « special:magic »).
+    pub workspace: String,
     /// Commande du processus de la fenêtre, si lisible.
     pub launch: Option<String>,
 }
@@ -146,8 +151,17 @@ pub enum Key {
 pub enum Effect {
     None,
     Save,
+    SaveAndQuit,
     StartStop,
     Restart,
+}
+
+/// Question oui / non en fenêtre surgissante.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    DeleteShortcut(usize),
+    DeleteApp(usize),
+    Quit,
 }
 
 /// Nom habituel d'un bouton de manette type Xbox, pour l'affichage.
@@ -209,8 +223,14 @@ pub struct App {
     pub windows: Vec<OpenWindow>,
     pub app_sel: usize,
     pub app_form: Option<AppForm>,
-    pub status: String,
-    pub confirm_quit: bool,
+    /// Notification affichée (voir `notify`).
+    pub notice: Option<Notice>,
+    /// Vérification en cours de l'état du service après une commande.
+    pub service_check: Option<ServiceCheck>,
+    pub confirm: Option<Confirm>,
+    pub help: bool,
+    /// Settings : la valeur sélectionnée est en cours de modification.
+    pub setting_edit: bool,
     pub quit: bool,
 }
 
@@ -241,10 +261,77 @@ impl App {
             windows: Vec::new(),
             app_sel: 0,
             app_form: None,
-            status: note.unwrap_or_else(|| "Press ? for help.".into()),
-            confirm_quit: false,
+            notice: note.map(|n| Notice::new(Level::Warning, n, Instant::now())),
+            service_check: None,
+            confirm: None,
+            help: false,
+            setting_edit: false,
             quit: false,
         }
+    }
+
+    /// Affiche une notification et la garde dans le journal d'activité.
+    pub fn notify(&mut self, level: Level, text: impl Into<String>) {
+        self.show(Notice::new(level, text, Instant::now()));
+    }
+
+    fn show(&mut self, notice: Notice) {
+        // L'historique garde les résultats, pas les messages neutres (« Cancelled. »).
+        if matches!(notice.level, Level::Success | Level::Warning | Level::Error) {
+            push_capped(&mut self.journal, format!("{} {}", notice.level.tag(), notice.text));
+        }
+        self.notice = Some(notice);
+    }
+
+    /// Texte de la notification actuelle (vide s'il n'y en a pas).
+    #[cfg(test)]
+    pub fn status(&self) -> &str {
+        self.notice.as_ref().map(|n| n.text.as_str()).unwrap_or("")
+    }
+
+    /// Nouvel état du service ; termine la vérification en cours s'il y en a une.
+    pub fn on_service_state(&mut self, state: ServiceState, now: Instant) {
+        if let Some(check) = &mut self.service_check {
+            if let Some(verdict) = check.update(&state, now) {
+                self.service_check = None;
+                self.show(verdict);
+            }
+        }
+        self.service = state;
+    }
+
+    /// Raccourcis du contexte actuel, pour le pied de page.
+    pub fn footer_keys(&self) -> Vec<(&'static str, &'static str)> {
+        if self.help {
+            return vec![("any key", "close help")];
+        }
+        match self.confirm {
+            Some(Confirm::Quit) => return vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "stay")],
+            Some(_) => return vec![("y", "delete"), ("n", "keep")],
+            None => {}
+        }
+        match &self.wizard {
+            Some(Wizard::Button | Wizard::Hold { .. }) => return vec![("controller", "press a button"), ("Esc", "cancel")],
+            Some(Wizard::Number { .. }) => return vec![("0-9", "type"), ("Enter", "confirm"), ("Esc", "cancel")],
+            Some(_) => return vec![("↑/↓", "choose"), ("Enter", "confirm"), ("Esc", "cancel")],
+            None => {}
+        }
+        match &self.app_form {
+            Some(AppForm::Pick { .. }) => return vec![("↑/↓", "choose"), ("Enter", "add"), ("Esc", "cancel")],
+            Some(AppForm::Edit { .. }) => return vec![("type", "edit"), ("Enter", "confirm"), ("Esc", "cancel")],
+            None => {}
+        }
+        if self.setting_edit {
+            return vec![("←/→", "change value"), ("Enter", "done")];
+        }
+        let mut keys = match self.tab {
+            Tab::Dashboard => vec![("t", "start/stop service"), ("r", "restart")],
+            Tab::Shortcuts => vec![("a", "add"), ("d", "delete")],
+            Tab::Apps => vec![("a", "add"), ("n", "rename"), ("l", "launch"), ("f", "again"), ("d", "delete")],
+            Tab::Settings => vec![("↑/↓", "choose"), ("Enter", "change")],
+        };
+        keys.extend([("s", "save"), ("←/→", "tabs"), ("?", "help"), ("q", "quit")]);
+        keys
     }
 
     pub fn dirty(&self) -> bool {
@@ -262,7 +349,7 @@ impl App {
             Some(Wizard::Button) => self.wizard = Some(Wizard::Gesture { button: target, sel: 0 }),
             Some(Wizard::Hold { button }) => {
                 if target == button {
-                    self.status = "The button to hold must be different: press another one.".into();
+                    self.notify(Level::Warning, "The button to hold must be different: press another one.");
                 } else {
                     self.wizard = Some(Wizard::Action { gesture: GestureSpec::Combo { hold: target, button }, sel: 0 });
                 }
@@ -322,8 +409,12 @@ impl App {
         }
         self.config.shortcuts.push(Shortcut { gesture, action });
         self.shortcut_sel = self.config.shortcuts.len() - 1;
-        let exposure: Vec<String> = gesture.targets().iter().map(|t| format!("{}: {}", friendly(*t), t.game_exposure())).collect();
-        self.status = format!("Added (not saved yet, press s). {}", exposure.join(" · "));
+        let shared: Vec<String> = gesture.targets().iter().filter(|t| t.game_exposure().contains("ALSO")).map(|t| short_name(*t)).collect();
+        if shared.is_empty() {
+            self.notify(Level::Success, "Shortcut added.");
+        } else {
+            self.notify(Level::Success, format!("Shortcut added. Careful: your game also receives {}.", shared.join(" and ")));
+        }
         Ok(())
     }
 
@@ -331,7 +422,7 @@ impl App {
         match self.add_shortcut(gesture, action) {
             Ok(()) => self.wizard = None,
             Err(e) => {
-                self.status = e;
+                self.notify(Level::Warning, e);
                 self.wizard = None;
             }
         }
@@ -341,7 +432,7 @@ impl App {
         let Some(w) = self.wizard.clone() else { return };
         if key == Key::Esc {
             self.wizard = None;
-            self.status = "Cancelled.".into();
+            self.notify(Level::Info, "Cancelled.");
             return;
         }
         let up_down = |sel: usize, len: usize| match key {
@@ -371,7 +462,7 @@ impl App {
                         3 => self.wizard = Some(Wizard::Number { gesture, digits: String::new() }),
                         4 if self.config.apps.is_empty() => {
                             self.wizard = None;
-                            self.status = "No app yet: add one in the Apps tab first (open the app, then press a there).".into();
+                            self.notify(Level::Warning, "No app yet: add one in the Apps tab first (open the app, then press a there).");
                         }
                         4 => self.wizard = Some(Wizard::App { gesture, sel: 0 }),
                         _ => self.finish(gesture, Action::BackToGame),
@@ -391,7 +482,7 @@ impl App {
                 }
                 Key::Enter => match digits.parse::<u32>() {
                     Ok(n) if (1..=99).contains(&n) => self.finish(gesture, Action::Workspace(n)),
-                    _ => self.status = "Type a workspace number from 1 to 99.".into(),
+                    _ => self.notify(Level::Warning, "Type a workspace number from 1 to 99."),
                 },
                 _ => {}
             },
@@ -436,17 +527,18 @@ impl App {
         let name = self.unique_name(&suggest_name(&w.class), None);
         self.config.apps.push(AppSpec { name: name.clone(), class: w.class.clone(), launch: w.launch.clone(), if_focused: IfFocused::Back });
         self.app_sel = self.config.apps.len() - 1;
-        self.status = match &w.launch {
-            Some(_) => format!("Added {name}. Next: give it a shortcut in the Shortcuts tab, then press s."),
+        let text = match &w.launch {
+            Some(_) => format!("Added {name}. Next: give it a shortcut in the Shortcuts tab."),
             None => format!("Added {name}. Press l to set a launch command (optional), then add a shortcut."),
         };
+        self.notify(Level::Success, text);
     }
 
     fn app_form_key(&mut self, key: Key) {
         let Some(form) = self.app_form.clone() else { return };
         if key == Key::Esc {
             self.app_form = None;
-            self.status = "Cancelled.".into();
+            self.notify(Level::Info, "Cancelled.");
             return;
         }
         match form {
@@ -476,19 +568,19 @@ impl App {
                 Key::Enter => {
                     let value = text.trim().to_string();
                     match field {
-                        Field::Name if value.is_empty() => self.status = "The name cannot be empty.".into(),
+                        Field::Name if value.is_empty() => self.notify(Level::Warning, "The name cannot be empty."),
                         Field::Name if self.unique_name(&value, Some(index)) != value => {
-                            self.status = format!("\"{value}\" is already used by another app.")
+                            self.notify(Level::Warning, format!("\"{value}\" is already used by another app."))
                         }
                         Field::Name => {
                             self.config.apps[index].name = value;
                             self.app_form = None;
-                            self.status = "Renamed (not saved yet, press s).".into();
+                            self.notify(Level::Success, "Renamed.");
                         }
                         Field::Launch => {
                             self.config.apps[index].launch = (!value.is_empty()).then_some(value);
                             self.app_form = None;
-                            self.status = "Launch command changed (not saved yet, press s).".into();
+                            self.notify(Level::Success, "Launch command changed.");
                         }
                     }
                 }
@@ -506,7 +598,7 @@ impl App {
             Key::Char('a') => {
                 let choices = self.pickable_windows();
                 if choices.is_empty() {
-                    self.status = "No new window found: open the app (Discord, browser...), then press a again.".into();
+                    self.notify(Level::Warning, "No new window found: open the app (Discord, browser...), then press a again.");
                 } else {
                     self.app_form = Some(AppForm::Pick { choices, sel: 0 });
                 }
@@ -529,27 +621,103 @@ impl App {
                         IfFocused::Back => IfFocused::Stay,
                         IfFocused::Stay => IfFocused::Back,
                     };
-                    self.status = format!("{}: {} (not saved yet, press s).", app.name, if_focused_text(app.if_focused));
+                    let text = format!("{}: {}.", app.name, if_focused_text(app.if_focused));
+                    self.notify(Level::Info, text);
                 }
             }
             Key::Char('d') | Key::Delete => {
                 if let Some(i) = selected {
-                    let name = self.config.apps[i].name.clone();
-                    let removed = self.config.remove_app(i);
-                    self.app_sel = self.app_sel.min(self.config.apps.len().saturating_sub(1));
-                    self.status = match removed {
-                        0 => format!("Removed {name} (not saved yet, press s)."),
-                        n => format!("Removed {name} and its {n} shortcut{} (not saved yet, press s).", if n == 1 { "" } else { "s" }),
-                    };
+                    self.confirm = Some(Confirm::DeleteApp(i));
                 }
             }
             _ => {}
         }
     }
 
+    // ---- confirmations -------------------------------------------------
+
+    /// Raccourcis qui affichent l'application `index`.
+    pub fn shortcuts_of_app(&self, index: usize) -> Vec<GestureSpec> {
+        self.config.shortcuts.iter().filter(|s| s.action == Action::FocusApp(index)).map(|s| s.gesture).collect()
+    }
+
+    /// Question posée par la confirmation en cours.
+    pub fn confirm_question(&self) -> String {
+        match self.confirm {
+            Some(Confirm::DeleteShortcut(i)) => match self.config.shortcuts.get(i) {
+                Some(s) => format!("Delete the shortcut \"{}\" → {}?", describe_gesture(s.gesture), self.config.describe_action(&s.action)),
+                None => "Delete this shortcut?".into(),
+            },
+            Some(Confirm::DeleteApp(i)) => {
+                let name = self.config.apps.get(i).map(|a| a.name.clone()).unwrap_or_default();
+                match self.shortcuts_of_app(i).len() {
+                    0 => format!("Delete {name}?"),
+                    1 => format!("Delete {name} and its shortcut?"),
+                    n => format!("Delete {name} and its {n} shortcuts?"),
+                }
+            }
+            Some(Confirm::Quit) => "You have unsaved changes.".into(),
+            None => String::new(),
+        }
+    }
+
+    fn confirm_key(&mut self, confirm: Confirm, key: Key) -> Effect {
+        let yes = matches!(key, Key::Char('y') | Key::Enter);
+        let no = matches!(key, Key::Char('n') | Key::Esc);
+        match confirm {
+            Confirm::Quit => match key {
+                Key::Char('s') => {
+                    self.confirm = None;
+                    return Effect::SaveAndQuit;
+                }
+                Key::Char('q') | Key::Char('y') => self.quit = true,
+                Key::Esc | Key::Char('n') => self.confirm = None,
+                _ => {}
+            },
+            Confirm::DeleteShortcut(i) if yes => {
+                self.confirm = None;
+                if i < self.config.shortcuts.len() {
+                    let removed = self.config.shortcuts.remove(i);
+                    self.shortcut_sel = self.shortcut_sel.min(self.config.shortcuts.len().saturating_sub(1));
+                    self.notify(Level::Success, format!("Removed \"{}\".", describe_gesture(removed.gesture)));
+                }
+            }
+            Confirm::DeleteApp(i) if yes => {
+                self.confirm = None;
+                if i < self.config.apps.len() {
+                    let name = self.config.apps[i].name.clone();
+                    let removed = self.config.remove_app(i);
+                    self.app_sel = self.app_sel.min(self.config.apps.len().saturating_sub(1));
+                    let text = match removed {
+                        0 => format!("Removed {name}."),
+                        n => format!("Removed {name} and its {n} shortcut{}.", if n == 1 { "" } else { "s" }),
+                    };
+                    self.notify(Level::Success, text);
+                }
+            }
+            _ if no => {
+                self.confirm = None;
+                self.notify(Level::Info, "Nothing deleted.");
+            }
+            _ => {}
+        }
+        Effect::None
+    }
+
     // ---- touches --------------------------------------------------------
 
     pub fn on_key(&mut self, key: Key) -> Effect {
+        // Une erreur ou un avertissement reste jusqu'à la prochaine touche, qui agit quand même.
+        if self.notice.as_ref().is_some_and(Notice::sticky) {
+            self.notice = None;
+        }
+        if self.help {
+            self.help = false;
+            return Effect::None;
+        }
+        if let Some(c) = self.confirm {
+            return self.confirm_key(c, key);
+        }
         if self.wizard.is_some() {
             self.wizard_key(key);
             return Effect::None;
@@ -558,24 +726,29 @@ impl App {
             self.app_form_key(key);
             return Effect::None;
         }
-        if key != Key::Char('q') {
-            self.confirm_quit = false;
+        if self.setting_edit {
+            match key {
+                Key::Left | Key::Char('-') => self.adjust_setting(-1),
+                Key::Right | Key::Char('+') => self.adjust_setting(1),
+                Key::Enter | Key::Esc => self.setting_edit = false,
+                _ => {}
+            }
+            return Effect::None;
         }
         match key {
-            Key::Char('q') | Key::Esc => {
-                if self.dirty() && !self.confirm_quit {
-                    self.confirm_quit = true;
-                    self.status = "Unsaved changes: press s to save, or q again to quit without saving.".into();
+            Key::Char('q') => {
+                if self.dirty() {
+                    self.confirm = Some(Confirm::Quit);
                 } else {
                     self.quit = true;
                 }
                 return Effect::None;
             }
-            Key::Tab | Key::Right if self.tab != Tab::Settings || key == Key::Tab => {
+            Key::Tab | Key::Right => {
                 self.tab = self.tab.shifted(1);
                 return Effect::None;
             }
-            Key::BackTab | Key::Left if self.tab != Tab::Settings || key == Key::BackTab => {
+            Key::BackTab | Key::Left => {
                 self.tab = self.tab.shifted(Tab::ALL.len() - 1);
                 return Effect::None;
             }
@@ -584,9 +757,7 @@ impl App {
             Key::Char('3') => self.tab = Tab::Apps,
             Key::Char('4') => self.tab = Tab::Settings,
             Key::Char('s') => return Effect::Save,
-            Key::Char('?') => {
-                self.status = "Tab/1-4: switch tab · s: save and apply · q: quit · Dashboard: t start/stop, r restart · Shortcuts: a add, d delete · Apps: a add, n name, l launch, f behaviour, d delete · Settings: ←/→ change".into()
-            }
+            Key::Char('?') => self.help = true,
             _ => {}
         }
         match self.tab {
@@ -602,14 +773,9 @@ impl App {
                         self.shortcut_sel = (self.shortcut_sel + 1).min(self.config.shortcuts.len() - 1)
                     }
                 }
-                Key::Char('a') => {
-                    self.wizard = Some(Wizard::Button);
-                    self.status = "Press the button on your controller (Esc to cancel).".into();
-                }
+                Key::Char('a') => self.wizard = Some(Wizard::Button),
                 Key::Char('d') | Key::Delete if self.shortcut_sel < self.config.shortcuts.len() => {
-                    let removed = self.config.shortcuts.remove(self.shortcut_sel);
-                    self.shortcut_sel = self.shortcut_sel.min(self.config.shortcuts.len().saturating_sub(1));
-                    self.status = format!("Removed \"{}\" (not saved yet, press s).", describe_gesture(removed.gesture));
+                    self.confirm = Some(Confirm::DeleteShortcut(self.shortcut_sel));
                 }
                 _ => {}
             },
@@ -617,50 +783,128 @@ impl App {
             Tab::Settings => match key {
                 Key::Up => self.setting_sel = self.setting_sel.saturating_sub(1),
                 Key::Down => self.setting_sel = (self.setting_sel + 1).min(SETTINGS_COUNT - 1),
-                Key::Left | Key::Char('-') => self.adjust_setting(-1),
-                Key::Right | Key::Char('+') | Key::Enter => self.adjust_setting(1),
+                Key::Enter => self.setting_edit = true,
+                Key::Char('-') => self.adjust_setting(-1),
+                Key::Char('+') => self.adjust_setting(1),
                 _ => {}
             },
         }
         Effect::None
     }
 
-    /// Applique un effet : enregistrer (puis redémarrer le service), démarrer / arrêter, redémarrer.
+    fn expect(&mut self, expect: Expect, pending: &str, success: &str) {
+        self.notify(Level::Pending, pending);
+        self.service_check = Some(ServiceCheck::new(expect, success, Instant::now()));
+    }
+
+    /// Enregistre puis applique ; vrai si l'enregistrement a réussi.
+    fn save(&mut self, service: &dyn Service) -> bool {
+        if let Err(e) = config::save(&self.config, &self.config_path) {
+            self.notify(Level::Error, format!("Not saved: {e}"));
+            return false;
+        }
+        self.saved = self.config.clone();
+        self.service_check = None;
+        match self.service.clone() {
+            ServiceState::NotInstalled => {
+                self.notify(Level::Warning, "Saved, but the service is not installed, so the settings are not in use yet (see README).")
+            }
+            ServiceState::Stopped => {
+                self.notify(Level::Warning, "Saved. The service is stopped: press t on the dashboard to start it.")
+            }
+            _ => match service.restart() {
+                Ok(()) => self.expect(Expect::Running, "Saved. Restarting the service…", "Saved and applied: the service runs with your settings."),
+                Err(e) => self.notify(Level::Error, format!("Saved, but the service could not be restarted: {e}")),
+            },
+        }
+        true
+    }
+
+    /// Applique un effet. Le résultat n'est annoncé qu'une fois constaté (voir `on_service_state`).
     pub fn perform(&mut self, effect: Effect, service: &dyn Service) {
         match effect {
             Effect::None => {}
             Effect::Save => {
-                if let Err(e) = config::save(&self.config, &self.config_path) {
-                    self.status = format!("Not saved: {e}");
-                    return;
+                self.save(service);
+            }
+            Effect::SaveAndQuit => {
+                if self.save(service) && self.notice.as_ref().is_none_or(|n| n.level != Level::Error) {
+                    self.quit = true;
                 }
-                self.saved = self.config.clone();
-                self.confirm_quit = false;
-                self.status = match self.service.clone() {
-                    ServiceState::NotInstalled => format!("Saved to {}. Install the package to run the service (see README).", self.config_path.display()),
-                    ServiceState::Stopped => format!("Saved to {}. The service is stopped: press t on the dashboard to start it.", self.config_path.display()),
-                    _ => match service.restart() {
-                        Ok(()) => "Saved and applied: the service was restarted.".into(),
-                        Err(e) => format!("Saved, but the service could not be restarted: {e}"),
-                    },
-                };
             }
             Effect::StartStop => {
-                let (result, verb) = if self.service == ServiceState::Running { (service.stop(), "stopped") } else { (service.start(), "started") };
-                self.status = match result {
-                    Ok(()) => format!("Service {verb}."),
-                    Err(e) => format!("Could not change the service: {e}"),
-                };
-                self.service = service.state();
+                if self.service == ServiceState::Running {
+                    match service.stop() {
+                        Ok(()) => self.expect(Expect::Stopped, "Stopping the service…", "Service stopped."),
+                        Err(e) => self.notify(Level::Error, format!("Could not stop the service: {e}")),
+                    }
+                } else {
+                    match service.start() {
+                        Ok(()) => self.expect(Expect::Running, "Starting the service…", "Service started."),
+                        Err(e) => self.notify(Level::Error, format!("Could not start the service: {e}")),
+                    }
+                }
             }
-            Effect::Restart => {
-                self.status = match service.restart() {
-                    Ok(()) => "Service restarted.".into(),
-                    Err(e) => format!("Could not restart the service: {e}"),
-                };
-                self.service = service.state();
-            }
+            Effect::Restart => match service.restart() {
+                Ok(()) => self.expect(Expect::Running, "Restarting the service…", "Service restarted."),
+                Err(e) => self.notify(Level::Error, format!("Could not restart the service: {e}")),
+            },
         }
+    }
+
+    /// Aide de l'onglet en cours : (touche, explication).
+    pub fn help_lines(&self) -> Vec<(&'static str, &'static str)> {
+        let mut lines = match self.tab {
+            Tab::Dashboard => vec![
+                ("t", "start or stop the background service"),
+                ("r", "restart the service"),
+                ("", "Activity: what the service did ([OK], [IGNORED], [FAILED]) and the messages of this window"),
+            ],
+            Tab::Shortcuts => vec![
+                ("a", "add a shortcut: press the controller button, pick the gesture, then the action"),
+                ("d", "delete the selected shortcut (asks first)"),
+                ("", "The game also receives every press: prefer buttons your game does not use"),
+            ],
+            Tab::Apps => vec![
+                ("a", "add an app: open it first, then pick its window"),
+                ("n", "rename the selected app"),
+                ("l", "command that starts the app when it is closed (empty = never)"),
+                ("f", "what pressing the shortcut again does: back to the game, or stay"),
+                ("d", "delete the app and its shortcuts (asks first)"),
+            ],
+            Tab::Settings => vec![
+                ("↑/↓", "choose a setting"),
+                ("Enter", "change it: ←/→ adjust, Enter when done"),
+                ("+/-", "adjust without entering edit mode"),
+            ],
+        };
+        lines.extend([
+            ("s", "save and apply (the service restarts; you see when it is done)"),
+            ("←/→ Tab 1-4", "switch tab"),
+            ("q", "quit (asks if something is not saved)"),
+        ]);
+        lines
+    }
+}
+
+/// Explication du réglage `i` de l'onglet Settings.
+pub fn setting_help(i: usize) -> &'static str {
+    match i {
+        0 => "Maximum time between the two presses of a double click. Raise it if double clicks are missed.",
+        1 => "Minimum time between two actions, so a burst of presses cannot switch twice.",
+        2 => "\"current screen only\" cycles through the workspaces of the screen you are on.",
+        3 => "How long to hold the emergency combo to turn all shortcuts off or back on.",
+        4 => "Steam Input creates virtual controllers that copy your real one; ignoring them avoids double actions.",
+        _ => "Safety limit: beyond this many actions in one minute, shortcuts pause (protection against loops).",
+    }
+}
+
+/// Nom court d'un bouton : « R3 », « View », sinon le code (« BTN_TRIGGER_HAPPY1 »).
+pub fn short_name(t: Target) -> String {
+    let f = friendly(t);
+    match f.split_once(" (") {
+        Some((short, _)) => short.to_string(),
+        None => f,
     }
 }
 
@@ -721,7 +965,7 @@ mod tests {
         assert_eq!(a.wizard, None);
         assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::LastWorkspace });
         assert!(a.dirty());
-        assert!(a.status.contains("ALSO"), "{}", a.status);
+        assert!(a.status().contains("game also receives A"), "{}", a.status());
     }
 
     #[test]
@@ -770,7 +1014,7 @@ mod tests {
         a.wizard = Some(Wizard::Number { gesture: GestureSpec::Single(A), digits: String::new() });
         a.on_key(Key::Char('0'));
         a.on_key(Key::Enter);
-        assert!(a.status.contains("1 to 99"));
+        assert!(a.status().contains("1 to 99"));
         assert!(a.wizard.is_some());
     }
 
@@ -780,7 +1024,16 @@ mod tests {
         a.on_key(Key::Char('2'));
         a.on_key(Key::Down);
         a.on_key(Key::Char('d'));
+        assert_eq!(a.confirm, Some(Confirm::DeleteShortcut(1)));
+        assert!(a.confirm_question().contains("double click L3"), "{}", a.confirm_question());
+        a.on_key(Key::Char('n'));
+        assert_eq!(a.config.shortcuts.len(), 3, "n keeps it");
+        a.on_key(Key::Char('d'));
+        a.on_key(Key::Char('x'));
+        assert_eq!(a.config.shortcuts.len(), 3, "other keys do nothing");
+        a.on_key(Key::Char('y'));
         assert_eq!(a.config.shortcuts.len(), 2);
+        assert!(a.confirm.is_none());
         assert!(a.config.shortcuts.iter().all(|s| s.gesture != GestureSpec::Double(Target::Key(0x13d))));
     }
 
@@ -788,6 +1041,8 @@ mod tests {
     fn settings_stay_within_bounds() {
         let mut a = app("settings");
         a.on_key(Key::Char('4'));
+        a.on_key(Key::Enter);
+        assert!(a.setting_edit);
         for _ in 0..50 {
             a.on_key(Key::Right);
         }
@@ -796,53 +1051,156 @@ mod tests {
             a.on_key(Key::Left);
         }
         assert_eq!(a.config.engine.double_click_window_ms, 150);
+        a.on_key(Key::Enter);
+        assert!(!a.setting_edit);
         a.on_key(Key::Down);
         a.on_key(Key::Down);
-        a.on_key(Key::Right);
-        assert_eq!(a.config.cycle, Cycle::All);
+        a.on_key(Key::Char('+'));
+        assert_eq!(a.config.cycle, Cycle::All, "+ works without edit mode");
         assert!(a.config.engine.validate().is_ok());
     }
 
+    fn ms(n: u64) -> std::time::Duration {
+        std::time::Duration::from_millis(n)
+    }
+
     #[test]
-    fn save_writes_the_file_and_restarts_a_running_service() {
+    fn save_is_announced_only_once_the_service_runs() {
         let mut a = app("save");
         let svc = FakeService::default();
         *svc.running.borrow_mut() = true;
         a.service = ServiceState::Running;
         a.on_key(Key::Char('4'));
-        a.on_key(Key::Right);
+        a.on_key(Key::Char('+'));
         let effect = a.on_key(Key::Char('s'));
         assert_eq!(effect, Effect::Save);
         a.perform(effect, &svc);
         assert!(!a.dirty());
         assert_eq!(*svc.calls.borrow(), vec!["restart"]);
-        assert!(a.status.contains("applied"), "{}", a.status);
+        assert_eq!(a.notice.as_ref().unwrap().level, Level::Pending);
+        assert!(!a.status().contains("applied"), "not before it is seen: {}", a.status());
+        let t0 = Instant::now();
+        a.on_service_state(ServiceState::Running, t0);
+        assert!(a.service_check.is_some());
+        a.on_service_state(ServiceState::Running, t0 + ms(1600));
+        assert!(a.service_check.is_none());
+        assert!(a.status().contains("applied"), "{}", a.status());
+        assert!(a.journal.iter().any(|l| l.starts_with("[cds OK]") && l.contains("applied")), "kept in the activity log");
         assert_eq!(config::load(&a.config_path).unwrap().config, a.config);
         let _ = std::fs::remove_dir_all(a.config_path.parent().unwrap());
     }
 
     #[test]
-    fn quit_asks_once_when_there_are_unsaved_changes() {
-        let mut a = app("quit");
-        a.on_key(Key::Char('4'));
-        a.on_key(Key::Right);
-        a.on_key(Key::Char('q'));
-        assert!(!a.quit && a.status.contains("Unsaved"));
-        a.on_key(Key::Char('q'));
-        assert!(a.quit);
+    fn save_reports_a_service_that_fails() {
+        let mut a = app("savefail");
+        let svc = FakeService::default();
+        a.service = ServiceState::Running;
+        a.config.cycle = Cycle::All;
+        let e = a.on_key(Key::Char('s'));
+        a.perform(e, &svc);
+        a.on_service_state(ServiceState::Failed, Instant::now());
+        let n = a.notice.clone().unwrap();
+        assert_eq!(n.level, Level::Error);
+        // L'erreur reste jusqu'à la prochaine touche, qui agit quand même.
+        a.on_key(Key::Char('2'));
+        assert!(a.notice.is_none());
+        assert_eq!(a.tab, Tab::Shortcuts);
+        let _ = std::fs::remove_dir_all(a.config_path.parent().unwrap());
     }
 
     #[test]
-    fn start_stop_toggles() {
+    fn save_without_service_says_so() {
+        let mut a = app("nosvc");
+        let svc = FakeService::default();
+        a.service = ServiceState::NotInstalled;
+        a.config.cycle = Cycle::All;
+        let e = a.on_key(Key::Char('s'));
+        a.perform(e, &svc);
+        assert!(svc.calls.borrow().is_empty());
+        assert!(a.service_check.is_none());
+        assert!(a.status().contains("not installed") && !a.status().contains("applied"), "{}", a.status());
+        let _ = std::fs::remove_dir_all(a.config_path.parent().unwrap());
+    }
+
+    #[test]
+    fn quit_with_unsaved_changes_asks() {
+        let mut a = app("quit");
+        a.config.cycle = Cycle::All;
+        a.on_key(Key::Char('q'));
+        assert_eq!(a.confirm, Some(Confirm::Quit));
+        assert!(!a.quit);
+        a.on_key(Key::Esc);
+        assert!(a.confirm.is_none() && !a.quit, "Esc stays");
+        a.on_key(Key::Char('q'));
+        a.on_key(Key::Char('q'));
+        assert!(a.quit);
+
+        let mut a = app("savequit");
+        let svc = FakeService::default();
+        a.service = ServiceState::Stopped;
+        a.config.cycle = Cycle::All;
+        a.on_key(Key::Char('q'));
+        let e = a.on_key(Key::Char('s'));
+        assert_eq!(e, Effect::SaveAndQuit);
+        a.perform(e, &svc);
+        assert!(a.quit && !a.dirty());
+        let _ = std::fs::remove_dir_all(a.config_path.parent().unwrap());
+    }
+
+    #[test]
+    fn arrows_switch_tabs_everywhere() {
+        let mut a = app("arrows");
+        a.on_key(Key::Char('4'));
+        a.on_key(Key::Left);
+        assert_eq!(a.tab, Tab::Apps, "no longer stuck in Settings");
+        a.on_key(Key::Right);
+        a.on_key(Key::Right);
+        assert_eq!(a.tab, Tab::Dashboard);
+    }
+
+    #[test]
+    fn help_opens_and_any_key_closes() {
+        let mut a = app("help");
+        a.on_key(Key::Char('?'));
+        assert!(a.help);
+        assert_eq!(a.footer_keys(), vec![("any key", "close help")]);
+        a.on_key(Key::Char('2'));
+        assert!(!a.help);
+        assert_eq!(a.tab, Tab::Dashboard, "the closing key does nothing else");
+    }
+
+    #[test]
+    fn typing_in_a_field_never_triggers_shortcuts() {
+        let mut a = app("typing");
+        a.windows = vec![win("discord", "Discord", None)];
+        a.tab = Tab::Apps;
+        a.add_app_from_window(0);
+        a.on_key(Key::Char('l'));
+        for c in "sq?d4".chars() {
+            assert_eq!(a.on_key(Key::Char(c)), Effect::None);
+        }
+        assert!(!a.quit && !a.help && a.confirm.is_none() && a.tab == Tab::Apps);
+        a.on_key(Key::Enter);
+        assert_eq!(a.config.apps[0].launch.as_deref(), Some("sq?d4"));
+    }
+
+    #[test]
+    fn start_stop_waits_for_the_real_state() {
         let mut a = app("toggle");
         let svc = FakeService::default();
         a.service = ServiceState::Stopped;
         let e = a.on_key(Key::Char('t'));
         a.perform(e, &svc);
+        assert_eq!(a.notice.as_ref().unwrap().level, Level::Pending);
+        let t0 = Instant::now();
+        a.on_service_state(svc.state(), t0);
+        a.on_service_state(svc.state(), t0 + ms(1600));
+        assert_eq!(a.status(), "Service started.");
         assert_eq!(a.service, ServiceState::Running);
         let e = a.on_key(Key::Char('t'));
         a.perform(e, &svc);
-        assert_eq!(a.service, ServiceState::Stopped);
+        a.on_service_state(svc.state(), Instant::now());
+        assert_eq!(a.status(), "Service stopped.");
         assert_eq!(*svc.calls.borrow(), vec!["start", "stop"]);
     }
 
@@ -854,7 +1212,7 @@ mod tests {
     }
 
     fn win(class: &str, title: &str, launch: Option<&str>) -> OpenWindow {
-        OpenWindow { class: class.into(), title: title.into(), launch: launch.map(Into::into) }
+        OpenWindow { class: class.into(), title: title.into(), workspace: "1".into(), launch: launch.map(Into::into) }
     }
 
     fn with_windows(name: &str) -> App {
@@ -889,7 +1247,7 @@ mod tests {
         a.tab = Tab::Apps;
         a.on_key(Key::Char('a'));
         assert!(a.app_form.is_none());
-        assert!(a.status.contains("open the app"), "{}", a.status);
+        assert!(a.status().contains("open the app"), "{}", a.status());
     }
 
     #[test]
@@ -907,7 +1265,7 @@ mod tests {
             a.on_key(Key::Char(c));
         }
         a.on_key(Key::Enter);
-        assert!(a.status.contains("already used"), "names stay unique: {}", a.status);
+        assert!(a.status().contains("already used"), "names stay unique: {}", a.status());
         for _ in 0..7 {
             a.on_key(Key::Backspace);
         }
@@ -930,8 +1288,10 @@ mod tests {
         a.add_shortcut(GestureSpec::Double(A), Action::FocusApp(1)).unwrap();
         a.tab = Tab::Apps;
         a.on_key(Key::Char('d'));
+        assert_eq!(a.confirm_question(), "Delete Web q and its shortcut?");
+        a.on_key(Key::Enter);
         assert_eq!(a.config.apps.len(), 1);
-        assert!(a.status.contains("and its 1 shortcut"), "{}", a.status);
+        assert!(a.status().contains("and its 1 shortcut"), "{}", a.status());
         assert!(a.config.shortcuts.iter().all(|s| s.action != Action::FocusApp(1)));
     }
 
@@ -946,7 +1306,7 @@ mod tests {
             a.on_key(Key::Down);
         }
         a.on_key(Key::Enter); // show an app...
-        assert!(a.wizard.is_none() && a.status.contains("Apps tab"), "no app yet: {}", a.status);
+        assert!(a.wizard.is_none() && a.status().contains("Apps tab"), "no app yet: {}", a.status());
 
         a.add_app_from_window(1);
         a.add_app_from_window(3);

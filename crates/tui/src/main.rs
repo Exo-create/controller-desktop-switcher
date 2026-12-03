@@ -1,6 +1,8 @@
 //! cds : interface en terminal de Controller Desktop Switcher.
 
 mod app;
+mod notify;
+mod theme;
 #[cfg(target_os = "linux")]
 mod pads;
 #[cfg(target_os = "linux")]
@@ -28,12 +30,20 @@ fn run() -> Result<(), String> {
     let journal = system::Journal::follow();
     let mut pads = pads::Pads::new();
     let mut last_refresh: Option<Instant> = None;
+    let mut last_service = Instant::now();
 
     let mut terminal = ratatui::init();
     let result = (|| -> Result<(), String> {
         while !app.quit {
+            // Pendant une vérification (enregistrer, démarrer…), l'état du service est relu toutes les 250 ms.
+            let every = if app.service_check.is_some() { Duration::from_millis(250) } else { Duration::from_secs(2) };
+            if app.service_check.is_some() && last_service.elapsed() >= every {
+                app.on_service_state(service.state(), Instant::now());
+                last_service = Instant::now();
+            }
             if last_refresh.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
-                app.service = service.state();
+                app.on_service_state(service.state(), Instant::now());
+                last_service = Instant::now();
                 app.hyprland = system::hyprland_summary();
                 app.controllers = system::controller_rows(&app.config);
                 if app.tab == app::Tab::Apps {

@@ -159,6 +159,7 @@ pub fn open_windows() -> Vec<OpenWindow> {
             launch: (c.pid > 0).then(|| std::fs::read(format!("/proc/{}/cmdline", c.pid)).ok()).flatten().and_then(|b| launch_from_cmdline(&b)),
             class: c.class,
             title: c.title,
+            workspace: c.workspace.name,
         })
         .collect()
 }

@@ -21,13 +21,13 @@ The package installs `cds`, `cds-daemon`, `cds-probe` in `/usr/bin` and a system
 
 ## The interface: `cds`
 
-Run `cds` in a terminal:
+Run `cds` in a terminal. The top bar always shows whether the service runs and whether you have unsaved changes; the bottom bar lists the keys that work right now, and `?` explains the current tab.
 
-- **Dashboard**: service status, Hyprland, connected controllers, live service log, last buttons pressed. `t` starts / stops the service, `r` restarts it.
+- **Dashboard**: service status, Hyprland, your shortcuts at a glance, connected controllers, activity log (service actions and messages of this window), last buttons pressed. `t` starts / stops the service, `r` restarts it.
 - **Shortcuts**: `a` adds a shortcut — press the button on your controller, choose the gesture (double click, single click, combo), choose the action (workspace, "show an app...", "back to the game"). `d` deletes.
 - **Apps**: open the app (Discord, browser...), press `a` and pick its window. `n` renames, `l` sets the command that starts it when it is closed (filled in for you when possible), `f` chooses what a second press does (go back to the game, or stay), `d` deletes.
-- **Settings**: double-click delay, pause between actions, current screen or all screens, emergency hold time... `←` / `→` to change.
-- `s` saves and applies (the service restarts by itself). `q` quits.
+- **Settings**: double-click delay, pause between actions, current screen or all screens, emergency hold time... `Enter` to change a value with `←` / `→`, `Enter` again when done.
+- `←` / `→` (or `Tab`, `1`-`4`) switch tabs everywhere. `s` saves and applies: "Saved and applied" only appears once the service is seen running with the new settings. `q` quits (asks first if something is not saved). Deleting always asks for confirmation.
 
 
 ## Default shortcuts
