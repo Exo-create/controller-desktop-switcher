@@ -7,23 +7,17 @@ Linux / Hyprland (Omarchy) today. Application focus and a settings window are ne
 ## Install (Arch Linux / Omarchy package)
 
 ```bash
-sudo pacman -S --needed base-devel rust git github-cli
-gh auth login                                   # once: the repository is private
+sudo pacman -S --needed github-cli && gh auth login     # once: the repository is private
 gh repo clone Exo-create/controller-desktop-switcher
-cd controller-desktop-switcher/packaging/arch
-makepkg -si                                     # builds, tests and installs the package
-systemctl --user start cds-daemon               # only this first time (afterwards it starts with your session)
+cd controller-desktop-switcher
+./install.sh
 ```
 
-No configuration needed: the default shortcuts work right away.
+`./install.sh` pulls the latest version, builds a real pacman package (`makepkg -si`), starts the service and opens the interface. Run the same command to **update**.
 
-| | |
-| --- | --- |
-| Update | `git pull && cd packaging/arch && makepkg -si`, then `systemctl --user restart cds-daemon` |
-| Uninstall | `sudo pacman -R controller-desktop-switcher` |
-| Installed files | `pacman -Ql controller-desktop-switcher` |
+**Uninstall:** `sudo pacman -R controller-desktop-switcher`  ·  **Installed files:** `pacman -Ql controller-desktop-switcher`
 
-The package installs `cds`, `cds-daemon`, `cds-probe` in `/usr/bin` and a systemd user service enabled for every user's graphical session. Your settings live in `~/.config/controller-desktop-switcher/` and are kept on uninstall.
+The package installs `cds`, `cds-daemon`, `cds-probe` in `/usr/bin` and a systemd user service enabled for every user's graphical session. No configuration needed. Your settings live in `~/.config/controller-desktop-switcher/` and are kept on uninstall.
 
 ## The interface: `cds`
 

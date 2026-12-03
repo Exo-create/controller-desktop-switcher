@@ -5,11 +5,10 @@ Tick a box only after running the test. An empty box means "not run", never "pas
 ## 1. Install
 
 ```bash
-cd packaging/arch && makepkg -si
-systemctl --user start cds-daemon
+./install.sh
 ```
 
-- [ ] 1.1 `makepkg -si` builds, runs the tests and installs the package without error.
+- [ ] 1.1 `./install.sh` builds, runs the tests, installs the package, starts the service and opens `cds`.
 - [ ] 1.2 `cds-daemon check` lists Hyprland, its version, your workspaces and both controllers as `[used]`.
 - [ ] 1.3 After logging out and back in, `systemctl --user status cds-daemon` shows `active (running)` without starting it by hand.
 - [ ] 1.4 `sudo pacman -R controller-desktop-switcher` removes everything; `pacman -Qs controller-desktop` finds nothing.
