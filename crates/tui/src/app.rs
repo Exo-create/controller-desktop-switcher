@@ -130,6 +130,8 @@ pub enum Wizard {
 }
 
 pub const GESTURE_CHOICES: [&str; 3] = ["double click", "single click", "combo (hold another button, then this one)"];
+/// Sous Windows : pas de bureaux virtuels, seulement les applications.
+pub const WINDOWS_ACTION_CHOICES: [&str; 2] = ["show an app...", "back to the game"];
 pub const ACTION_CHOICES: [&str; 6] =
     ["next workspace", "previous workspace", "last workspace", "workspace number...", "show an app...", "back to the game"];
 
@@ -236,6 +238,8 @@ pub struct App {
     pub setting_edit: bool,
     /// Indices sur la police du terminal (pour l'apparence arrondie ou carrée).
     pub probe: Probe,
+    /// Interface pour Windows : pas d'actions de bureau virtuel (réglé par `main`, faux dans les tests).
+    pub windows_mode: bool,
     pub quit: bool,
 }
 
@@ -273,8 +277,23 @@ impl App {
             help: false,
             setting_edit: false,
             probe: Probe::default(),
+            windows_mode: false,
             quit: false,
         }
+    }
+
+    /// Actions proposées par l'assistant.
+    pub fn action_choices(&self) -> &'static [&'static str] {
+        if self.windows_mode {
+            &WINDOWS_ACTION_CHOICES
+        } else {
+            &ACTION_CHOICES
+        }
+    }
+
+    /// Action de bureau virtuel, impossible sous Windows.
+    pub fn unavailable_here(&self, action: &Action) -> bool {
+        self.windows_mode && !matches!(action, Action::FocusApp(_) | Action::BackToGame)
     }
 
     /// Apparence retenue et pourquoi.
@@ -560,7 +579,9 @@ impl App {
             }
             Wizard::Action { gesture, sel } => {
                 if key == Key::Enter {
-                    match sel {
+                    // Sous Windows, la liste commence à « show an app... » (4e choix de la liste complète).
+                    let choice = if self.windows_mode { sel + 4 } else { sel };
+                    match choice {
                         0 => self.finish(gesture, Action::NextWorkspace),
                         1 => self.finish(gesture, Action::PreviousWorkspace),
                         2 => self.finish(gesture, Action::LastWorkspace),
@@ -573,7 +594,7 @@ impl App {
                         _ => self.finish(gesture, Action::BackToGame),
                     }
                 } else {
-                    self.wizard = Some(Wizard::Action { gesture, sel: up_down(sel, ACTION_CHOICES.len()) });
+                    self.wizard = Some(Wizard::Action { gesture, sel: up_down(sel, self.action_choices().len()) });
                 }
             }
             Wizard::Number { gesture, mut digits } => match key {
@@ -1547,6 +1568,23 @@ mod tests {
         assert!(a.footer_keys().contains(&("s", "save")));
         a.tab = Tab::Apps;
         assert!(!a.footer_keys().iter().any(|(k, _)| *k == "d"), "no app selected: no delete");
+    }
+
+    #[test]
+    fn windows_offers_only_app_actions() {
+        let mut a = with_windows("winmode");
+        a.windows_mode = true;
+        a.add_app_from_window(1);
+        a.tab = Tab::Shortcuts;
+        a.on_key(Key::Char('a'));
+        a.on_press(A, "XInput #1");
+        a.on_key(Key::Enter);
+        assert_eq!(a.action_choices(), &WINDOWS_ACTION_CHOICES);
+        a.on_key(Key::Enter); // show an app...
+        a.on_key(Key::Enter); // Discord
+        assert_eq!(a.config.shortcuts.last().unwrap().action, Action::FocusApp(0));
+        assert!(a.unavailable_here(&Action::NextWorkspace));
+        assert!(!a.unavailable_here(&Action::BackToGame));
     }
 
     #[test]

@@ -60,8 +60,6 @@ impl Executor for HyprExecutor {
     }
 }
 
-/// Demande d'action, avec son origine pour le journal.
-#[derive(Debug, Clone, PartialEq, Eq)]
 /// Exécuteur réel sous Windows : fenêtres et premier plan (pas de bureaux virtuels).
 #[cfg(windows)]
 pub struct WinExecutor {
@@ -83,6 +81,8 @@ impl Executor for WinExecutor {
     }
 }
 
+/// Demande d'action, avec son origine pour le journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub action: Action,
     /// Description de l'action pour le journal (avec le nom réel de l'application).

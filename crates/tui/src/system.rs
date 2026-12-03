@@ -14,7 +14,14 @@ use crate::app::{ControllerRow, OpenWindow, Service, ServiceState};
 const UNIT: &str = "cds-daemon.service";
 
 /// Service utilisateur systemd.
+#[derive(Default)]
 pub struct Systemd;
+
+pub type PlatformService = Systemd;
+
+pub fn summary() -> String {
+    hyprland_summary()
+}
 
 fn systemctl(args: &[&str]) -> Result<String, String> {
     let out = Command::new("systemctl")

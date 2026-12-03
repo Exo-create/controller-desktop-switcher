@@ -16,7 +16,7 @@ use ratatui::Frame;
 
 use crate::app::{
     setting_help, short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard,
-    ACTION_CHOICES, GESTURE_CHOICES,
+    GESTURE_CHOICES,
 };
 use crate::fonts::Shape;
 use crate::notify::Level;
@@ -346,7 +346,7 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(
         Paragraph::new(vec![
             service_line(&app.service),
-            Line::from(vec![muted("Hyprland   "), Span::raw(app.hyprland.clone())]),
+            Line::from(vec![muted(if app.windows_mode { "System     " } else { "Hyprland   " }), Span::raw(app.hyprland.clone())]),
             Line::from(vec![muted("Settings   "), Span::raw(source)]),
         ])
         .wrap(Wrap { trim: true })
@@ -358,7 +358,7 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     } else {
         let mut lines = Vec::new();
         for s in &app.config.shortcuts {
-            let active = app.config.is_active(s);
+            let active = app.config.is_active(s) && !app.unavailable_here(&s.action);
             let mut spans = if active { caps_outline(s.gesture) } else { vec![Span::styled(describe_buttons(s.gesture), off_style())] };
             spans.push(muted(format!("  {}", gesture_word(s.gesture))));
             spans.push(Span::raw("  →  "));
@@ -366,7 +366,7 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
                 spans.push(Span::styled(app.config.describe_action(&s.action), t.ok));
             } else {
                 spans.push(Span::styled(app.config.describe_action(&s.action), off_style()));
-                spans.push(muted("  (off)"));
+                spans.push(muted(if app.unavailable_here(&s.action) { "  (Linux only)" } else { "  (off)" }));
             }
             lines.push(Line::from(spans));
         }
@@ -443,7 +443,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let active = app.config.is_active(s);
+                let active = app.config.is_active(s) && !app.unavailable_here(&s.action);
                 let (buttons, action) = if active {
                     (Line::from(caps_outline(s.gesture)), Span::styled(app.config.describe_action(&s.action), t.ok))
                 } else {
@@ -730,7 +730,7 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.push(gesture_line(*gesture));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("What should it do?", t.title)));
-            lines.extend(choices(&owned(&ACTION_CHOICES), *sel));
+            lines.extend(choices(&owned(app.action_choices()), *sel));
         }
         Wizard::Number { gesture, digits } => {
             lines.push(gesture_line(*gesture));

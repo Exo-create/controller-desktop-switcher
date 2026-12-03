@@ -11,6 +11,8 @@ name = "input"
 path = "src/lib.rs"
 
 [dependencies]
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

@@ -79,6 +79,14 @@ fn value_of(line: &str, key: &str) -> Option<String> {
     (!v.is_empty() && !rest.starts_with('#')).then(|| v.to_string())
 }
 
+/// Police de Windows Terminal : première valeur `"face": "…"` de settings.json.
+pub fn json_face(text: &str) -> Option<String> {
+    let i = text.find("\"face\"")?;
+    let rest = text[i + 6..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string()).filter(|f| !f.is_empty())
+}
+
 /// Première police trouvée dans un fichier de configuration de terminal.
 pub fn font_in_config(text: &str, key: &str) -> Option<String> {
     text.lines().filter(|l| !l.trim_start().starts_with('#')).find_map(|l| value_of(l, key))
@@ -88,6 +96,8 @@ fn terminal_from_env(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let term = get("TERM").unwrap_or_default();
     if term == "linux" {
         Some("linux console".into())
+    } else if get("WT_SESSION").is_some() {
+        Some("windows terminal".into())
     } else if term.contains("ghostty") || get("GHOSTTY_RESOURCES_DIR").is_some() {
         Some("ghostty".into())
     } else if term.contains("kitty") || get("KITTY_WINDOW_ID").is_some() {
@@ -120,9 +130,15 @@ pub fn probe() -> Probe {
     let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let terminal = terminal_from_env(&get);
     let home = get("HOME").map(PathBuf::from).unwrap_or_default();
+    let windows_terminal = || {
+        let local = get("LOCALAPPDATA")?;
+        let settings = PathBuf::from(local).join("Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json");
+        // Sans police réglée, Windows Terminal utilise Cascadia Mono (sans demi-cercles Nerd Font).
+        Some(std::fs::read_to_string(settings).ok().and_then(|t| json_face(&t)).unwrap_or_else(|| "Cascadia Mono".into()))
+    };
     let font = terminal
         .as_deref()
-        .and_then(|t| config_font(t, &home))
+        .and_then(|t| if t == "windows terminal" { windows_terminal() } else { config_font(t, &home) })
         .or_else(|| run("omarchy-font-current", &[]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
     let families = run("fc-list", &[":", "family"]).unwrap_or_default();
     Probe {
@@ -182,6 +198,9 @@ mod tests {
         let ghostty = "theme = x\nfont-family = \"JetBrainsMono Nerd Font\"\nfont-size = 9\n";
         assert_eq!(font_in_config(ghostty, "font-family").as_deref(), Some("JetBrainsMono Nerd Font"));
         assert_eq!(font_in_config("font-size = 9\n", "font-family"), None);
+        let wt = r#"{ "profiles": { "defaults": { "font": { "face": "CaskaydiaCove Nerd Font", "size": 11 } } } }"#;
+        assert_eq!(json_face(wt).as_deref(), Some("CaskaydiaCove Nerd Font"));
+        assert_eq!(json_face("{}"), None);
     }
 
     #[test]
@@ -194,5 +213,6 @@ mod tests {
         assert_eq!(terminal_from_env(&env(&[("TERM", "alacritty")])).as_deref(), Some("alacritty"));
         assert_eq!(terminal_from_env(&env(&[("TERM", "xterm-256color"), ("ALACRITTY_WINDOW_ID", "1")])).as_deref(), Some("alacritty"));
         assert_eq!(terminal_from_env(&env(&[("TERM", "linux")])).as_deref(), Some("linux console"));
+        assert_eq!(terminal_from_env(&env(&[("WT_SESSION", "abc")])).as_deref(), Some("windows terminal"));
     }
 }

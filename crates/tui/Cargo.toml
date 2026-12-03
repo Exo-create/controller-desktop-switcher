@@ -15,4 +15,5 @@ cds-config = { path = "../config" }
 cds-gestures = { path = "../gestures" }
 cds-input = { path = "../input" }
 cds-wm = { path = "../wm" }
+cds-platform = { path = "../platform" }
 ratatui = "0.29"

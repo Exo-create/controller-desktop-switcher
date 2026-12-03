@@ -36,7 +36,7 @@ pub fn covers(window: Rect, monitor: Rect) -> bool {
 }
 
 #[cfg(windows)]
-pub use ffi::WinDesktop;
+pub use ffi::{exe_path, WinDesktop};
 
 #[cfg(windows)]
 mod ffi {
@@ -89,7 +89,8 @@ mod ffi {
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
 
-    fn exe_path(pid: u32) -> Option<String> {
+    /// Chemin complet de l'exécutable d'un processus.
+    pub fn exe_path(pid: u32) -> Option<String> {
         // SAFETY: poignée en lecture seule des informations du processus, fermée ensuite.
         unsafe {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);

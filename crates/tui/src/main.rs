@@ -6,29 +6,34 @@ mod notify;
 mod theme;
 #[cfg(target_os = "linux")]
 mod pads;
+#[cfg(windows)]
+mod pads_win;
 #[cfg(target_os = "linux")]
 mod system;
+#[cfg(windows)]
+mod system_win;
 mod ui;
 
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+use {pads_win as pads, system_win as system};
+
+#[cfg(any(target_os = "linux", windows))]
 fn run() -> Result<(), String> {
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     use app::{App, Key, Service};
     use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
-    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
-    let path = config::default_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref())
-        .ok_or("cannot find the configuration folder (HOME is not set)")?;
+    let path = config::platform_path().ok_or("cannot find the configuration folder (HOME or APPDATA is not set)")?;
     let (cfg, note) = match config::load(&path) {
         Ok(l) => (l.config, l.note),
-        Err(e) => (config::Config::defaults(), Some(format!("Your configuration file has an error, showing defaults: {e}"))),
+        Err(e) => (config::Config::platform_defaults(), Some(format!("Your configuration file has an error, showing defaults: {e}"))),
     };
 
     let mut app = App::new(cfg, path, note);
     app.probe = fonts::probe();
-    let service = system::Systemd;
+    app.windows_mode = cfg!(windows);
+    let service = system::PlatformService::default();
     let journal = system::Journal::follow();
     let mut pads = pads::Pads::new();
     let mut last_refresh: Option<Instant> = None;
@@ -46,7 +51,7 @@ fn run() -> Result<(), String> {
             if last_refresh.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
                 app.on_service_state(service.state(), Instant::now());
                 last_service = Instant::now();
-                app.hyprland = system::hyprland_summary();
+                app.hyprland = system::summary();
                 app.controllers = system::controller_rows(&app.config);
                 if app.tab == app::Tab::Apps {
                     app.windows = system::open_windows();
@@ -101,7 +106,7 @@ fn run() -> Result<(), String> {
     result
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn main() {
     if let Err(e) = run() {
         eprintln!("Error: {e}");
@@ -109,8 +114,8 @@ fn main() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() {
-    eprintln!("cds: the Windows version comes after the Linux version.");
+    eprintln!("cds: this system is not supported (Linux with Hyprland, or Windows).");
     std::process::exit(1);
 }
