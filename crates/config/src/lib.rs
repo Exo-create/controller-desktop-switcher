@@ -37,6 +37,9 @@ cycle = "monitor"              # "monitor": stay on the current screen; "all": e
 ignore_virtual = true          # ignore virtual pads created by Steam Input & co
 only = []                      # restrict to some controllers ("vid:pid", see cds-probe list); empty = all
 
+[interface]
+look = "auto"                  # cds look: "auto" (rounded with a Nerd Font), "rounded" or "square"
+
 # Applications that a shortcut can show (easier to add from the cds interface, Apps tab).
 # class: the window class (see "hyprctl clients"); a trailing * matches any class starting with it.
 # launch: command used when the application is not running (optional).
@@ -288,6 +291,8 @@ pub struct Shortcut {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub mode: Mode,
+    /// Apparence de l'interface `cds`.
+    pub look: Look,
     pub engine: EngineConfig,
     pub emergency: (Target, Target),
     pub cycle: Cycle,
@@ -296,6 +301,44 @@ pub struct Config {
     pub only: Vec<(u16, u16)>,
     pub apps: Vec<AppSpec>,
     pub shortcuts: Vec<Shortcut>,
+}
+
+/// Apparence de l'interface : coins et pastilles arrondis (police Nerd Font) ou carrés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Look {
+    /// Arrondi si la police du terminal le permet (détection automatique).
+    #[default]
+    Auto,
+    Rounded,
+    Square,
+}
+
+impl Look {
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Auto => "auto",
+            Look::Rounded => "rounded",
+            Look::Square => "square",
+        }
+    }
+
+    pub fn next(self) -> Look {
+        match self {
+            Look::Auto => Look::Rounded,
+            Look::Rounded => Look::Square,
+            Look::Square => Look::Auto,
+        }
+    }
+
+    pub fn previous(self) -> Look {
+        self.next().next()
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawInterface {
+    look: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -361,6 +404,8 @@ struct RawConfig {
     #[serde(default)]
     controllers: RawControllers,
     #[serde(default)]
+    interface: RawInterface,
+    #[serde(default)]
     apps: Vec<RawApp>,
     #[serde(default)]
     shortcuts: Vec<RawShortcut>,
@@ -414,6 +459,12 @@ impl Config {
             return err("[emergency]: the two buttons must be different.");
         }
 
+        let look = match raw.interface.look.as_deref() {
+            None | Some("auto") => Look::Auto,
+            Some("rounded") => Look::Rounded,
+            Some("square") => Look::Square,
+            Some(other) => return err(format!("[interface]: unknown look \"{other}\" (use \"auto\", \"rounded\" or \"square\").")),
+        };
         let cycle = match raw.workspaces.cycle.as_deref() {
             None | Some("monitor") => Cycle::Monitor,
             Some("all") => Cycle::All,
@@ -490,6 +541,7 @@ impl Config {
 
         Ok(Config {
             mode: Mode::Active,
+            look,
             engine,
             emergency,
             cycle,
@@ -620,6 +672,7 @@ impl Config {
         s.push_str(&format!("[workspaces]\ncycle = \"{cycle}\"\n\n"));
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
+        s.push_str(&format!("\n[interface]\nlook = \"{}\"\n", self.look.name()));
         for app in &self.apps {
             s.push_str(&format!("\n[[apps]]\nname = {}\nclass = {}\n", toml_string(&app.name), toml_string(&app.class)));
             if let Some(launch) = &app.launch {
@@ -828,6 +881,7 @@ mod tests {
     fn to_toml_round_trips() {
         let mut c = Config::defaults();
         c.cycle = Cycle::All;
+        c.look = Look::Square;
         c.only = vec![(0x045e, 0x0b12)];
         c.ignore_virtual = false;
         c.engine.double_click_window_ms = 350;

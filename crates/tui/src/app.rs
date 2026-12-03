@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use config::{Action, AppSpec, Config, Cycle, GestureSpec, IfFocused, Shortcut, Target};
 
+use crate::fonts::{self, Probe, Shape};
 use crate::notify::{Expect, Level, Notice, ServiceCheck};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,7 +206,7 @@ pub fn describe_gesture(g: GestureSpec) -> String {
 }
 
 /// Réglages modifiables : (libellé, valeur affichée).
-pub const SETTINGS_COUNT: usize = 6;
+pub const SETTINGS_COUNT: usize = 7;
 
 pub struct App {
     pub tab: Tab,
@@ -231,6 +232,8 @@ pub struct App {
     pub help: bool,
     /// Settings : la valeur sélectionnée est en cours de modification.
     pub setting_edit: bool,
+    /// Indices sur la police du terminal (pour l'apparence arrondie ou carrée).
+    pub probe: Probe,
     pub quit: bool,
 }
 
@@ -266,8 +269,14 @@ impl App {
             confirm: None,
             help: false,
             setting_edit: false,
+            probe: Probe::default(),
             quit: false,
         }
+    }
+
+    /// Apparence retenue et pourquoi.
+    pub fn shape(&self) -> (Shape, String) {
+        fonts::decide(self.config.look, &self.probe)
     }
 
     /// Affiche une notification et la garde dans le journal d'activité.
@@ -369,6 +378,17 @@ impl App {
             ("Emergency combo hold time".into(), format!("{:.1} s", e.emergency_hold_ms as f64 / 1000.0)),
             ("Ignore virtual controllers (Steam)".into(), if self.config.ignore_virtual { "yes".into() } else { "no".into() }),
             ("Max actions per minute".into(), e.max_actions_per_minute.to_string()),
+            ("Look (rounded or square)".into(), {
+                let (shape, why) = self.shape();
+                let shape = match shape {
+                    Shape::Rounded => "rounded",
+                    Shape::Square => "square",
+                };
+                match self.config.look {
+                    config::Look::Auto => format!("auto: {shape} ({why})"),
+                    other => other.name().to_string(),
+                }
+            }),
         ]
     }
 
@@ -390,7 +410,8 @@ impl App {
             }
             3 => e.emergency_hold_ms = Self::step(e.emergency_hold_ms, delta, 500, 1000, 10_000),
             4 => self.config.ignore_virtual = !self.config.ignore_virtual,
-            _ => e.max_actions_per_minute = Self::step(u64::from(e.max_actions_per_minute), delta, 5, 5, 60) as u32,
+            5 => e.max_actions_per_minute = Self::step(u64::from(e.max_actions_per_minute), delta, 5, 5, 60) as u32,
+            _ => self.config.look = if delta > 0 { self.config.look.next() } else { self.config.look.previous() },
         }
     }
 
@@ -803,8 +824,14 @@ impl App {
             self.notify(Level::Error, format!("Not saved: {e}"));
             return false;
         }
+        let only_look = Config { look: self.saved.look, ..self.config.clone() } == self.saved;
         self.saved = self.config.clone();
         self.service_check = None;
+        if only_look {
+            // L'apparence ne concerne que cette fenêtre : inutile de redémarrer le service.
+            self.notify(Level::Success, "Saved.");
+            return true;
+        }
         match self.service.clone() {
             ServiceState::NotInstalled => {
                 self.notify(Level::Warning, "Saved, but the service is not installed, so the settings are not in use yet (see README).")
@@ -895,7 +922,8 @@ pub fn setting_help(i: usize) -> &'static str {
         2 => "\"current screen only\" cycles through the workspaces of the screen you are on.",
         3 => "How long to hold the emergency combo to turn all shortcuts off or back on.",
         4 => "Steam Input creates virtual controllers that copy your real one; ignoring them avoids double actions.",
-        _ => "Safety limit: beyond this many actions in one minute, shortcuts pause (protection against loops).",
+        5 => "Safety limit: beyond this many actions in one minute, shortcuts pause (protection against loops).",
+        _ => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
     }
 }
 

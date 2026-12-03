@@ -26,9 +26,13 @@ Run `cds` in a terminal. The top bar always shows whether the service runs and w
 - **Dashboard**: service status, Hyprland, your shortcuts at a glance, connected controllers, activity log (service actions and messages of this window), last buttons pressed. `t` starts / stops the service, `r` restarts it.
 - **Shortcuts**: `a` adds a shortcut — press the button on your controller, choose the gesture (double click, single click, combo), choose the action (workspace, "show an app...", "back to the game"). `d` deletes.
 - **Apps**: open the app (Discord, browser...), press `a` and pick its window. `n` renames, `l` sets the command that starts it when it is closed (filled in for you when possible), `f` chooses what a second press does (go back to the game, or stay), `d` deletes.
-- **Settings**: double-click delay, pause between actions, current screen or all screens, emergency hold time... `Enter` to change a value with `←` / `→`, `Enter` again when done.
+- **Settings**: look (rounded or square, see below), double-click delay, pause between actions, current screen or all screens, emergency hold time... `Enter` to change a value with `←` / `→`, `Enter` again when done.
 - `←` / `→` (or `Tab`, `1`-`4`) switch tabs everywhere. `s` saves and applies: "Saved and applied" only appears once the service is seen running with the new settings. `q` quits (asks first if something is not saved). Deleting always asks for confirmation.
 
+
+### Rounded or square look
+
+`cds` draws rounded badges and panels with the half-circle glyphs of Nerd Fonts (Omarchy's default font is a Nerd Font). With "auto", it reads your terminal's font (Alacritty, Kitty, Ghostty config, or `omarchy-font-current`) and falls back to square corners when no Nerd Font is found. If you see boxes or question marks, set Settings → Look to "square". `NERD_FONTS=0` / `NERD_FONTS=1` also force it.
 
 ## Default shortcuts
 

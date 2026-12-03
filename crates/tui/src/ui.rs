@@ -4,19 +4,21 @@
 //! jaune plein = bouton de manette, vert = OK, rouge = problème, gris clair =
 //! secondaire). Chaque couleur d'état est doublée d'un texte ou d'un symbole.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use config::{GestureSpec, Target};
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 
 use crate::app::{
     setting_help, short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard,
     ACTION_CHOICES, GESTURE_CHOICES,
 };
+use crate::fonts::Shape;
 use crate::notify::Level;
 use crate::theme::{self, Badge, Theme};
 
@@ -39,7 +41,40 @@ fn body_height(app: &App) -> u16 {
     }
 }
 
+/// Apparence arrondie (pastilles Nerd Font) pour l'image en cours de dessin.
+static ROUNDED: AtomicBool = AtomicBool::new(false);
+
+fn rounded() -> bool {
+    ROUNDED.load(Ordering::Relaxed)
+}
+
+/// Demi-cercles Powerline (Nerd Font) : U+E0B6 à gauche, U+E0B4 à droite.
+const CAP_LEFT: &str = "\u{e0b6}";
+const CAP_RIGHT: &str = "\u{e0b4}";
+
+/// Pastille : texte sur fond coloré, bouts arrondis si la police le permet.
+fn pill(text: impl Into<String>, style: Style) -> Vec<Span<'static>> {
+    let text = text.into();
+    match style.bg {
+        Some(bg) if rounded() => vec![
+            Span::styled(CAP_LEFT, Style::new().fg(bg)),
+            Span::styled(text, style),
+            Span::styled(CAP_RIGHT, Style::new().fg(bg)),
+        ],
+        _ => vec![Span::styled(format!(" {text} "), style)],
+    }
+}
+
+fn border_type() -> BorderType {
+    if rounded() {
+        BorderType::Rounded
+    } else {
+        BorderType::Plain
+    }
+}
+
 pub fn draw(f: &mut Frame, app: &App) {
+    ROUNDED.store(app.shape().0 == Shape::Rounded, Ordering::Relaxed);
     let full = f.area();
     let width = full.width.min(MAX_WIDTH);
     let height = (3 + body_height(app) + 4).min(full.height);
@@ -72,15 +107,20 @@ pub fn draw(f: &mut Frame, app: &App) {
 
 // ---- éléments communs ----------------------------------------------------
 
-/// Bouton de manette affiché comme une touche : ` R3 `.
-fn cap(t: Target) -> Span<'static> {
-    Span::styled(format!(" {} ", short_name(t)), th().keycap)
+/// Bouton de manette affiché comme une touche arrondie : (R3).
+fn cap(t: Target) -> Vec<Span<'static>> {
+    pill(short_name(t), th().keycap)
 }
 
 fn caps(g: GestureSpec) -> Vec<Span<'static>> {
     match g {
-        GestureSpec::Single(t) | GestureSpec::Double(t) => vec![cap(t)],
-        GestureSpec::Combo { hold, button } => vec![cap(hold), Span::raw(" + "), cap(button)],
+        GestureSpec::Single(t) | GestureSpec::Double(t) => cap(t),
+        GestureSpec::Combo { hold, button } => {
+            let mut v = cap(hold);
+            v.push(Span::raw(" + "));
+            v.extend(cap(button));
+            v
+        }
     }
 }
 
@@ -95,7 +135,7 @@ fn gesture_word(g: GestureSpec) -> &'static str {
 /// Cadre arrondi, bordure discrète.
 fn block(title: &str) -> Block<'static> {
     Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(th().border)
         .padding(Padding::horizontal(1))
         .title(Span::styled(format!(" {title} "), th().title))
@@ -110,28 +150,28 @@ fn muted(text: impl Into<String>) -> Span<'static> {
     Span::styled(text.into(), th().muted)
 }
 
-fn service_badge(app: &App) -> Span<'static> {
+fn service_badge(app: &App) -> Vec<Span<'static>> {
     let t = th();
     let (text, kind) = if app.service_check.is_some() {
-        (" ● SERVICE: APPLYING… ", Badge::Warn)
+        ("● SERVICE: APPLYING…", Badge::Warn)
     } else {
         match &app.service {
-            ServiceState::Running => (" ● SERVICE ON ", Badge::Ok),
-            ServiceState::Starting => (" ● SERVICE STARTING ", Badge::Warn),
-            ServiceState::Stopped => (" ○ SERVICE OFF ", Badge::Warn),
-            ServiceState::Failed => (" ✗ SERVICE FAILED ", Badge::Bad),
-            ServiceState::NotInstalled => (" ✗ SERVICE NOT INSTALLED ", Badge::Bad),
-            ServiceState::Unknown(_) => (" ? SERVICE ", Badge::Warn),
+            ServiceState::Running => ("● SERVICE ON", Badge::Ok),
+            ServiceState::Starting => ("● SERVICE STARTING", Badge::Warn),
+            ServiceState::Stopped => ("○ SERVICE OFF", Badge::Warn),
+            ServiceState::Failed => ("✗ SERVICE FAILED", Badge::Bad),
+            ServiceState::NotInstalled => ("✗ SERVICE NOT INSTALLED", Badge::Bad),
+            ServiceState::Unknown(_) => ("? SERVICE", Badge::Warn),
         }
     };
-    Span::styled(text, t.badge(kind))
+    pill(text, t.badge(kind))
 }
 
-fn config_badge(app: &App) -> Span<'static> {
+fn config_badge(app: &App) -> Vec<Span<'static>> {
     if app.dirty() {
-        Span::styled(" ● UNSAVED CHANGES (s) ", th().badge(Badge::Warn))
+        pill("● UNSAVED CHANGES (s)", th().badge(Badge::Warn))
     } else {
-        Span::styled(" ✓ SAVED ", th().badge(Badge::Ok))
+        pill("✓ SAVED", th().badge(Badge::Ok))
     }
 }
 
@@ -149,11 +189,23 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         ])),
         name_row,
     );
-    let badges = Line::from(vec![service_badge(app), Span::raw(" "), config_badge(app)]);
+    let mut badges = service_badge(app);
+    badges.push(Span::raw(" "));
+    badges.extend(config_badge(app));
+    let badges = Line::from(badges);
     let [left, right] = Layout::horizontal([Constraint::Min(10), Constraint::Length(badges.width() as u16 + 1)]).areas(tabs_row);
-    let titles: Vec<Line> = Tab::ALL.iter().enumerate().map(|(i, tab)| Line::from(format!(" {} {} ", i + 1, tab.title()))).collect();
-    let selected = Tab::ALL.iter().position(|x| *x == app.tab).unwrap_or(0);
-    f.render_widget(Tabs::new(titles).select(selected).style(t.muted).highlight_style(t.badge(Badge::Accent)).divider(" "), left);
+    // Onglets : l'actif en pastille bleue, les autres en gris clair.
+    let mut tabs = vec![Span::raw(" ")];
+    for (i, tab) in Tab::ALL.iter().enumerate() {
+        let label = format!("{} {}", i + 1, tab.title());
+        if *tab == app.tab {
+            tabs.extend(pill(label, t.badge(Badge::Accent)));
+        } else {
+            tabs.push(muted(format!(" {label} ")));
+        }
+        tabs.push(Span::raw("  "));
+    }
+    f.render_widget(Paragraph::new(Line::from(tabs)), left);
     f.render_widget(Paragraph::new(badges).alignment(Alignment::Right), right);
 }
 
@@ -177,15 +229,21 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
         Level::Warning => (t.warn, n.level.symbol().into()),
         Level::Error => (t.bad, n.level.symbol().into()),
     };
-    let mut spans = vec![Span::styled("▌", style), Span::styled(format!(" {symbol} {}", n.text), style)];
+    let bg = t.toast.bg;
+    let on = |s: Style| match bg {
+        Some(c) => s.bg(c),
+        None => s,
+    };
+    let mut spans = vec![Span::styled("▌", on(style)), Span::styled(format!(" {symbol} {}", n.text), on(style))];
     match n.level {
-        Level::Success | Level::Info => spans.push(muted(format!("  · {}", n.age_text(now)))),
-        Level::Warning | Level::Error => spans.push(muted("  · any key to dismiss")),
-        Level::Pending => {}
+        Level::Success | Level::Info => spans.push(Span::styled(format!("  · {} ", n.age_text(now)), on(t.muted))),
+        Level::Warning | Level::Error => spans.push(Span::styled("  · any key to dismiss ", on(t.muted))),
+        Level::Pending => spans.push(Span::styled(" ", on(Style::new()))),
     }
-    let line = Line::from(spans);
-    let width = (line.width() as u16 + 2).min(area.width);
-    f.render_widget(Paragraph::new(line).style(t.toast), Rect { width, ..area });
+    if let (Some(c), true) = (bg, rounded()) {
+        spans.push(Span::styled(CAP_RIGHT, Style::new().fg(c)));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
@@ -375,7 +433,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
                 if i > 0 {
                     game.push(Span::raw(" "));
                 }
-                game.push(cap(*x));
+                game.extend(cap(*x));
             }
         }
         lines.push(Line::from(game));
@@ -388,7 +446,12 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
         }
         lines.push(Line::from(""));
     }
-    lines.push(Line::from(vec![label("Emergency"), muted("hold "), cap(e1), Span::raw(" + "), cap(e2), muted(" 3 s: all off / on")]));
+    let mut emergency = vec![label("Emergency"), muted("hold ")];
+    emergency.extend(cap(e1));
+    emergency.push(Span::raw(" + "));
+    emergency.extend(cap(e2));
+    emergency.push(muted(" 3 s: all off / on"));
+    lines.push(Line::from(emergency));
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block("Selected shortcut")), detail);
 }
 
@@ -549,7 +612,7 @@ fn popup(f: &mut Frame, over: Rect, title: &str, border: Style, lines: Vec<Line<
     f.render_widget(
         Paragraph::new(lines).wrap(Wrap { trim: false }).block(
             Block::bordered()
-                .border_type(BorderType::Rounded)
+                .border_type(border_type())
                 .padding(Padding::horizontal(1))
                 .title(Span::styled(format!(" {title} "), border.add_modifier(ratatui::style::Modifier::BOLD)))
                 .border_style(border),
@@ -587,13 +650,13 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.push(Line::from("on your controller."));
         }
         Wizard::Gesture { button, sel } => {
-            lines.push(Line::from(vec![muted("Button   "), cap(*button)]));
+            lines.push(Line::from([vec![muted("Button   ")], cap(*button)].concat()));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("How do you press it?", t.title)));
             lines.extend(choices(&owned(&GESTURE_CHOICES), *sel));
         }
         Wizard::Hold { button } => {
-            lines.push(Line::from(vec![muted("Combo with "), cap(*button)]));
+            lines.push(Line::from([vec![muted("Combo with ")], cap(*button)].concat()));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("Now press the button to HOLD first", t.title)));
             lines.push(Line::from(muted("(for example View).")));
@@ -739,7 +802,7 @@ mod tests {
     #[test]
     fn dashboard_shows_badges_shortcuts_and_activity() {
         let s = screen(&app());
-        for needle in ["╭", "╰", "SERVICE ON", "SAVED", "Your shortcuts", " R3 ", "next workspace", "v0.56.2", "built-in defaults", "Xbox Series", "Activity", "Last buttons"] {
+        for needle in ["SERVICE ON", "SAVED", "Your shortcuts", " R3 ", "next workspace", "v0.56.2", "built-in defaults", "Xbox Series", "Activity", "Last buttons"] {
             assert!(s.contains(needle), "missing {needle:?}\n{s}");
         }
     }
@@ -815,6 +878,18 @@ mod tests {
     }
 
     #[test]
+    fn rounded_with_a_nerd_font_square_otherwise() {
+        let mut a = app();
+        let s = screen(&a);
+        assert!(!s.contains(CAP_LEFT) && s.contains("┌"), "no Nerd Font known: square\n{s}");
+        a.probe = crate::fonts::Probe { terminal: Some("alacritty".into()), font: Some("JetBrainsMono Nerd Font".into()), ..Default::default() };
+        let s = screen(&a);
+        assert!(s.contains(CAP_LEFT) && s.contains(CAP_RIGHT) && s.contains("╭"), "Nerd Font: pills and rounded corners\n{s}");
+        a.config.look = config::Look::Square;
+        assert!(!screen(&a).contains(CAP_LEFT), "Settings can force square");
+    }
+
+    #[test]
     fn errors_show_how_to_dismiss() {
         let mut a = app();
         a.notify(Level::Error, "Not saved: disk full");
@@ -848,7 +923,7 @@ mod preview {
                 Color::Reset => default.to_string(),
                 other => format!("{other:?}").to_lowercase(),
             };
-            let mut html = String::from("<pre style='background:#121212;color:#d0d0d0;font:13px monospace;line-height:1.25;padding:8px;margin:0 0 12px'>");
+            let mut html = String::from("<pre style='background:#121212;color:#d0d0d0;font:14px monospace;line-height:1.25;padding:8px;margin:0 0 12px'>");
             for y in 0..buf.area.height {
                 for x in 0..buf.area.width {
                     let c = &buf[(x, y)];
@@ -870,6 +945,7 @@ mod preview {
         let mut a = App::new(Config::defaults(), "/nonexistent/config.toml".into(), None);
         a.service = ServiceState::Running;
         a.hyprland = "v0.56.2 · active workspace 22 on DP-1".into();
+        a.probe = crate::fonts::Probe { terminal: Some("alacritty".into()), font: Some("JetBrainsMono Nerd Font".into()), ..Default::default() };
         for (n, name, vp, note) in [
             ("event20", "Microsoft Xbox Series S|X Controller", "045e:0b12", "used"),
             ("event19", "Microsoft X-Box 360 pad", "045e:028e", "used · not available here: single click Share (KEY_RECORD)"),

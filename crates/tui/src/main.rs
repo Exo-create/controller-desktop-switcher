@@ -1,6 +1,7 @@
 //! cds : interface en terminal de Controller Desktop Switcher.
 
 mod app;
+mod fonts;
 mod notify;
 mod theme;
 #[cfg(target_os = "linux")]
@@ -26,6 +27,7 @@ fn run() -> Result<(), String> {
     };
 
     let mut app = App::new(cfg, path, note);
+    app.probe = fonts::probe();
     let service = system::Systemd;
     let journal = system::Journal::follow();
     let mut pads = pads::Pads::new();
