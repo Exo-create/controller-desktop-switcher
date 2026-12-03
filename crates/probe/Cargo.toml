@@ -11,10 +11,10 @@ name = "cds-probe"
 path = "src/main.rs"
 
 [dependencies]
-cds-gestures = { path = "../gestures" }
 cds-input = { path = "../input" }
 
 [target.'cfg(unix)'.dependencies]
+cds-gestures = { path = "../gestures" }
 cds-config = { path = "../config" }
 libc = "0.2"
 

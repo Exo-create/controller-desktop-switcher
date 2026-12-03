@@ -104,7 +104,7 @@ mod ffi {
         let mut state: XINPUT_STATE = unsafe { std::mem::zeroed() };
         // SAFETY: appel en lecture seule ; `state` est une structure valide de la bonne taille.
         let r = unsafe { XInputGetState(slot, &mut state) };
-        (r == 0).then(|| PadState {
+        (r == 0).then_some(PadState {
             buttons: state.Gamepad.wButtons,
             left_trigger: state.Gamepad.bLeftTrigger,
             right_trigger: state.Gamepad.bRightTrigger,
