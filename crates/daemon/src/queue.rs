@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use config::{Action, Mode};
+use config::{Action, Cycle, Mode};
 use wm::{HyprlandClient, SessionEnv, WmError};
 
 pub type LogFn = Arc<dyn Fn(&str) + Send + Sync>;
@@ -23,19 +23,20 @@ pub trait Executor {
 /// Exécuteur réel : Hyprland, retrouvé à la demande (il peut démarrer après le service).
 pub struct HyprExecutor {
     env: SessionEnv,
+    cycle: Cycle,
     client: Option<HyprlandClient>,
 }
 
 impl HyprExecutor {
-    pub fn new(env: SessionEnv) -> Self {
-        Self { env, client: None }
+    pub fn new(env: SessionEnv, cycle: Cycle) -> Self {
+        Self { env, cycle, client: None }
     }
 }
 
 impl Executor for HyprExecutor {
     fn run(&mut self, action: &Action) -> Result<String, String> {
         if self.client.is_none() {
-            self.client = Some(HyprlandClient::discover(&self.env).map_err(|e| e.to_string())?);
+            self.client = Some(HyprlandClient::discover(&self.env).map_err(|e| e.to_string())?.with_cycle(self.cycle));
         }
         let client = self.client.as_ref().expect("client présent");
         let before = client.active_workspace().ok().map(|w| w.id);

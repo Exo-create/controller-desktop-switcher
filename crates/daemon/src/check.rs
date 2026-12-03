@@ -25,6 +25,7 @@ pub fn report(cfg: &Config, cfg_path: &std::path::Path) -> String {
         "Gestes        : double clic {} ms, appui max {} ms, repos {} ms, {} actions/min max",
         cfg.engine.double_click_window_ms, cfg.engine.max_press_ms, cfg.engine.cooldown_ms, cfg.engine.max_actions_per_minute
     ));
+    line(format!("Parcours      : bureau suivant / précédent sur {}", cfg.cycle.describe()));
     line(format!(
         "Urgence       : {} + {} maintenus {} s",
         cfg.emergency.0.name(),

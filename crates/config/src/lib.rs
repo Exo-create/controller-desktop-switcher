@@ -32,6 +32,11 @@ actions_max_par_minute = 20    # protection contre les boucles
 boutons = ["BTN_SELECT", "BTN_START"]   # View + Menu
 maintien_ms = 3000
 
+[bureaux]
+# "ecran" : bureau suivant / précédent sans quitter l'écran courant.
+# "tous"  : parcourt les bureaux ouverts de tous les écrans.
+parcours = "ecran"
+
 [manettes]
 ignorer_virtuelles = true      # manettes créées par Steam Input & co : ignorées
 # Limiter à certaines manettes (VID:PID, voir « cds-probe list »). Vide = toutes.
@@ -86,6 +91,25 @@ pub enum Mode {
     Test,
     /// Exécuter les actions.
     Actif,
+}
+
+/// Comment « bureau suivant / précédent » parcourt les bureaux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cycle {
+    /// Bureaux ouverts de l'écran courant (Hyprland `m+1`).
+    #[default]
+    Ecran,
+    /// Bureaux ouverts de tous les écrans (Hyprland `e+1`).
+    Tous,
+}
+
+impl Cycle {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Cycle::Ecran => "écran courant seulement",
+            Cycle::Tous => "tous les écrans",
+        }
+    }
 }
 
 /// Action sur les bureaux virtuels (étape 3).
@@ -208,6 +232,7 @@ pub struct Config {
     pub mode: Mode,
     pub engine: EngineConfig,
     pub emergency: (Target, Target),
+    pub cycle: Cycle,
     pub ignore_virtual: bool,
     /// Manettes autorisées (VID, PID). Vide = toutes.
     pub only: Vec<(u16, u16)>,
@@ -229,6 +254,12 @@ struct RawGestes {
 struct RawUrgence {
     boutons: Option<Vec<String>>,
     maintien_ms: Option<u64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawBureaux {
+    parcours: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -257,6 +288,8 @@ struct RawConfig {
     gestes: RawGestes,
     #[serde(default)]
     urgence: RawUrgence,
+    #[serde(default)]
+    bureaux: RawBureaux,
     #[serde(default)]
     manettes: RawManettes,
     #[serde(default)]
@@ -307,6 +340,12 @@ impl Config {
         if emergency.0 == emergency.1 {
             return err("[urgence] : les deux boutons doivent être différents.");
         }
+
+        let cycle = match raw.bureaux.parcours.as_deref() {
+            None | Some("ecran") => Cycle::Ecran,
+            Some("tous") => Cycle::Tous,
+            Some(other) => return err(format!("[bureaux] : parcours « {other} » inconnu : choisis \"ecran\" ou \"tous\".")),
+        };
 
         let mut only = Vec::new();
         for s in &raw.manettes.uniquement {
@@ -360,6 +399,7 @@ impl Config {
             mode,
             engine,
             emergency,
+            cycle,
             ignore_virtual: raw.manettes.ignorer_virtuelles.unwrap_or(true),
             only,
             shortcuts,
@@ -424,6 +464,7 @@ mod tests {
         assert_eq!(c.engine, EngineConfig::default());
         assert_eq!(c.emergency, (Target::Key(0x13a), Target::Key(0x13b)));
         assert!(c.ignore_virtual);
+        assert_eq!(c.cycle, Cycle::Ecran, "par défaut : rester sur l'écran courant");
         assert_eq!(
             c.shortcuts,
             vec![
@@ -504,6 +545,13 @@ mod tests {
         let c = Config::from_toml("[manettes]\nuniquement = [\"045e:028e\"]\nignorer_virtuelles = false").unwrap();
         assert_eq!(c.only, vec![(0x045e, 0x028e)]);
         assert!(c.allows_device(0x045e, 0x028e, true));
+    }
+
+    #[test]
+    fn cycle_setting() {
+        assert_eq!(Config::from_toml("").unwrap().cycle, Cycle::Ecran);
+        assert_eq!(Config::from_toml("[bureaux]\nparcours = \"tous\"").unwrap().cycle, Cycle::Tous);
+        assert!(error_of("[bureaux]\nparcours = \"partout\"").contains("parcours « partout »"));
     }
 
     #[test]

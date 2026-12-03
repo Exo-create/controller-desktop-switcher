@@ -30,7 +30,9 @@ Ouvre au moins deux bureaux avec une fenêtre chacun (par exemple un terminal su
 ./target/release/cds-daemon action bureau_suivant
 ```
 
-- [ ] 2.1 L'écran passe au bureau suivant. Le terminal affiche `OK (syntaxe …)`. **Note la syntaxe affichée.**
+Depuis cette version, « bureau suivant / précédent » reste sur l'écran courant (réglage `[bureaux] parcours = "ecran"`, par défaut).
+
+- [ ] 2.1 L'écran passe au bureau suivant **du même écran**. Le terminal affiche `OK (syntaxe …)`. **Note la syntaxe affichée.**
 - [ ] 2.2 `./target/release/cds-daemon action bureau 1` ramène au bureau 1.
 - [ ] 2.3 `./target/release/cds-daemon action bureau_retour` revient au bureau précédent.
 

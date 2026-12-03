@@ -78,11 +78,12 @@ pub fn run(cfg: Config, cfg_path: &std::path::Path) -> Result<(), String> {
         Environment::Hyprland { socket } => log(&format!("Hyprland : socket {}", socket.display())),
         Environment::Unsupported { reason } => log(&format!("[!] {reason} Les actions échoueront tant que Hyprland n'est pas joignable.")),
     }
+    log(&format!("bureau suivant / précédent : {}", cfg.cycle.describe()));
     for (i, s) in cfg.shortcuts.iter().enumerate() {
         log(&format!("raccourci {} : {} → {}", i + 1, s.gesture.describe(), s.action.describe()));
     }
 
-    let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(HyprExecutor::new(env)), Arc::clone(&log));
+    let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(HyprExecutor::new(env, cfg.cycle)), Arc::clone(&log));
     let mut watcher = HotplugWatcher::new().map_err(|e| format!("surveillance de /dev/input impossible : {e}"))?;
     let mut slots: Vec<Slot> = Vec::new();
     let mut rescans: Vec<u64> = vec![monotonic_ms()];

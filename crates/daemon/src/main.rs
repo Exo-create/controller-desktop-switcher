@@ -74,9 +74,9 @@ pub fn parse_action(args: &[String]) -> Result<Action, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn run_action(action: Action) -> Result<(), String> {
+fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
     let env = wm::SessionEnv::from_process();
-    let client = wm::HyprlandClient::discover(&env).map_err(|e| e.to_string())?;
+    let client = wm::HyprlandClient::discover(&env).map_err(|e| e.to_string())?.with_cycle(cfg.cycle);
     let before = client.active_workspace().map_err(|e| e.to_string())?;
     println!("Bureau actif avant : {}", before.id);
     let syntax = client.execute(&action).map_err(|e| e.to_string())?;
@@ -122,7 +122,10 @@ fn real_main(args: Vec<String>) -> Result<(), String> {
             Ok(())
         }
         #[cfg(target_os = "linux")]
-        Some("action") => run_action(parse_action(&positional[1..])?),
+        Some("action") => {
+            let action = parse_action(&positional[1..])?;
+            run_action(action, &load_or_create(&path)?)
+        }
         #[cfg(target_os = "linux")]
         None => {
             let cfg = load_or_create(&path)?;

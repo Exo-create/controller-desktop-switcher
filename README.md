@@ -59,6 +59,8 @@ Configuration : `~/.config/controller-desktop-switcher/config.toml`, créée au 
 | Share (Xbox Series) | retour au bureau précédent |
 | View + Menu maintenus 3 s | désactive / réactive tous les raccourcis |
 
+« Bureau suivant / précédent » reste sur l'écran courant ; pour parcourir tous les écrans, mets `parcours = "tous"` dans la section `[bureaux]`.
+
 Actions disponibles : `bureau_suivant`, `bureau_precedent`, `bureau_retour`, `bureau` (avec `numero`). Gestes : `simple_clic`, `double_clic`, `combinaison` (avec `maintenu`).
 
 Démarrage automatique : voir la section 6 de [docs/TESTS-ETAPE-3.md](docs/TESTS-ETAPE-3.md). Arrêt immédiat : `systemctl --user stop cds-daemon`.

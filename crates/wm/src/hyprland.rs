@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use config::Action;
+use config::{Action, Cycle};
 use serde::Deserialize;
 
 use crate::{detect, Environment, SessionEnv, WmError};
@@ -39,18 +39,22 @@ impl Syntax {
     }
 }
 
-fn workspace_selector(action: &Action) -> String {
+fn workspace_selector(action: &Action, cycle: Cycle) -> String {
+    let prefix = match cycle {
+        Cycle::Ecran => "m",
+        Cycle::Tous => "e",
+    };
     match action {
-        Action::BureauSuivant => "e+1".into(),
-        Action::BureauPrecedent => "e-1".into(),
+        Action::BureauSuivant => format!("{prefix}+1"),
+        Action::BureauPrecedent => format!("{prefix}-1"),
         Action::BureauRetour => "previous".into(),
         Action::Bureau(n) => n.to_string(),
     }
 }
 
 /// Requête complète envoyée au socket pour une action.
-pub fn dispatch_command(action: &Action, syntax: Syntax) -> String {
-    let ws = workspace_selector(action);
+pub fn dispatch_command(action: &Action, syntax: Syntax, cycle: Cycle) -> String {
+    let ws = workspace_selector(action, cycle);
     match syntax {
         Syntax::Legacy => format!("dispatch workspace {ws}"),
         Syntax::Lua => format!("dispatch hl.dsp.focus({{ workspace = \"{ws}\" }})"),
@@ -90,6 +94,7 @@ struct VersionJson {
 pub struct HyprlandClient {
     socket: PathBuf,
     timeout: Duration,
+    cycle: Cycle,
     /// Syntaxe qui a fonctionné en dernier (apprise à l'usage).
     syntax: Cell<Option<Syntax>>,
 }
@@ -98,7 +103,13 @@ impl HyprlandClient {
     pub const TIMEOUT: Duration = Duration::from_millis(500);
 
     pub fn new(socket: PathBuf, timeout: Duration) -> Self {
-        Self { socket, timeout, syntax: Cell::new(None) }
+        Self { socket, timeout, cycle: Cycle::default(), syntax: Cell::new(None) }
+    }
+
+    /// Parcours des bureaux pour « suivant / précédent ».
+    pub fn with_cycle(mut self, cycle: Cycle) -> Self {
+        self.cycle = cycle;
+        self
     }
 
     pub fn discover(env: &SessionEnv) -> Result<Self, WmError> {
@@ -187,7 +198,7 @@ impl HyprlandClient {
         let first = self.preferred_syntax();
         let mut last_refusal = None;
         for syntax in [first, first.other()] {
-            let req = dispatch_command(action, syntax);
+            let req = dispatch_command(action, syntax, self.cycle);
             let response = self.request(&req)?;
             if response.trim() == "ok" {
                 self.syntax.set(Some(syntax));
@@ -255,12 +266,16 @@ mod tests {
 
     #[test]
     fn commands_for_each_action() {
-        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Legacy), "dispatch workspace e+1");
-        assert_eq!(dispatch_command(&Action::BureauPrecedent, Syntax::Legacy), "dispatch workspace e-1");
-        assert_eq!(dispatch_command(&Action::BureauRetour, Syntax::Legacy), "dispatch workspace previous");
-        assert_eq!(dispatch_command(&Action::Bureau(4), Syntax::Legacy), "dispatch workspace 4");
-        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Lua), "dispatch hl.dsp.focus({ workspace = \"e+1\" })");
-        assert_eq!(dispatch_command(&Action::Bureau(4), Syntax::Lua), "dispatch hl.dsp.focus({ workspace = \"4\" })");
+        use Cycle::{Ecran, Tous};
+        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Legacy, Ecran), "dispatch workspace m+1");
+        assert_eq!(dispatch_command(&Action::BureauPrecedent, Syntax::Legacy, Ecran), "dispatch workspace m-1");
+        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Legacy, Tous), "dispatch workspace e+1");
+        assert_eq!(dispatch_command(&Action::BureauPrecedent, Syntax::Legacy, Tous), "dispatch workspace e-1");
+        assert_eq!(dispatch_command(&Action::BureauRetour, Syntax::Legacy, Ecran), "dispatch workspace previous");
+        assert_eq!(dispatch_command(&Action::Bureau(4), Syntax::Legacy, Ecran), "dispatch workspace 4");
+        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Lua, Ecran), "dispatch hl.dsp.focus({ workspace = \"m+1\" })");
+        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Lua, Tous), "dispatch hl.dsp.focus({ workspace = \"e+1\" })");
+        assert_eq!(dispatch_command(&Action::Bureau(4), Syntax::Lua, Tous), "dispatch hl.dsp.focus({ workspace = \"4\" })");
     }
 
     #[test]
@@ -297,7 +312,7 @@ mod tests {
         });
         let c = fake.client();
         assert_eq!(c.execute(&Action::BureauSuivant).unwrap(), Syntax::Legacy);
-        assert_eq!(fake.requests(), vec!["j/version".to_string(), "dispatch workspace e+1".to_string()]);
+        assert_eq!(fake.requests(), vec!["j/version".to_string(), "dispatch workspace m+1".to_string()]);
     }
 
     #[test]
