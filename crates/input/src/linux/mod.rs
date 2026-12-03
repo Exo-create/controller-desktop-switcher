@@ -2,6 +2,7 @@
 
 mod decode;
 mod device;
+mod hotplug;
 pub mod sysfs;
 
 use std::fs;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 pub use decode::{decode_events, RawEvent, EVENT_SIZE};
 pub use device::{monotonic_ms, wait_readable, AbsInfo, PassiveDevice};
+pub use hotplug::HotplugWatcher;
 pub use sysfs::{SysfsInfo, UsbInfo};
 
 use crate::codes;

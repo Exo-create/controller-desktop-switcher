@@ -1,0 +1,208 @@
+//! File d'actions : le fil de lecture des manettes n'attend jamais Hyprland.
+//!
+//! Les actions passent par une file bornée vers un fil dédié. Si la file est
+//! pleine, l'action est abandonnée et journalisée : la lecture continue.
+
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Instant;
+
+use config::{Action, Mode};
+use wm::{HyprlandClient, SessionEnv, WmError};
+
+pub type LogFn = Arc<dyn Fn(&str) + Send + Sync>;
+
+pub const QUEUE_CAPACITY: usize = 16;
+
+/// Exécute une action ; renvoie un compte rendu lisible.
+pub trait Executor {
+    fn run(&mut self, action: &Action) -> Result<String, String>;
+}
+
+/// Exécuteur réel : Hyprland, retrouvé à la demande (il peut démarrer après le service).
+pub struct HyprExecutor {
+    env: SessionEnv,
+    client: Option<HyprlandClient>,
+}
+
+impl HyprExecutor {
+    pub fn new(env: SessionEnv) -> Self {
+        Self { env, client: None }
+    }
+}
+
+impl Executor for HyprExecutor {
+    fn run(&mut self, action: &Action) -> Result<String, String> {
+        if self.client.is_none() {
+            self.client = Some(HyprlandClient::discover(&self.env).map_err(|e| e.to_string())?);
+        }
+        let client = self.client.as_ref().expect("client présent");
+        let before = client.active_workspace().ok().map(|w| w.id);
+        let start = Instant::now();
+        match client.execute(action) {
+            Ok(syntax) => {
+                let after = client.active_workspace().ok().map(|w| w.id);
+                let show = |w: Option<i64>| w.map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+                Ok(format!(
+                    "bureau {} → {} ({} ms, syntaxe {})",
+                    show(before),
+                    show(after),
+                    start.elapsed().as_millis(),
+                    syntax.name()
+                ))
+            }
+            Err(e) => {
+                if matches!(e, WmError::NotFound(_)) {
+                    self.client = None;
+                }
+                Err(e.to_string())
+            }
+        }
+    }
+}
+
+/// Demande d'action, avec son origine pour le journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub action: Action,
+    pub origin: String,
+}
+
+pub struct ActionQueue {
+    tx: SyncSender<Request>,
+    log: LogFn,
+}
+
+fn worker(rx: Receiver<Request>, mode: Mode, mut executor: Box<dyn Executor + Send>, log: LogFn) {
+    for req in rx {
+        let what = format!("{} → {}", req.origin, req.action.describe());
+        match mode {
+            Mode::Test => log(&format!("[TEST]  {what} : non exécuté (mode test)")),
+            Mode::Actif => match executor.run(&req.action) {
+                Ok(report) => log(&format!("[OK]    {what} : {report}")),
+                Err(e) => log(&format!("[ÉCHEC] {what} : {e}")),
+            },
+        }
+    }
+}
+
+impl ActionQueue {
+    pub fn start(mode: Mode, executor: Box<dyn Executor + Send>, log: LogFn) -> (Self, JoinHandle<()>) {
+        let (tx, rx) = sync_channel(QUEUE_CAPACITY);
+        let worker_log = Arc::clone(&log);
+        let handle = thread::Builder::new()
+            .name("cds-actions".into())
+            .spawn(move || worker(rx, mode, executor, worker_log))
+            .expect("création du fil d'actions");
+        (Self { tx, log }, handle)
+    }
+
+    /// Ne bloque jamais. Renvoie faux si l'action a été abandonnée.
+    pub fn submit(&self, req: Request) -> bool {
+        match self.tx.try_send(req) {
+            Ok(()) => true,
+            Err(TrySendError::Full(req)) => {
+                (self.log)(&format!("[!]     file d'actions pleine : « {} » abandonné", req.action.describe()));
+                false
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                (self.log)("[!]     fil d'actions arrêté : action abandonnée");
+                false
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    struct Recorder {
+        calls: Arc<Mutex<Vec<Action>>>,
+        delay: Duration,
+    }
+
+    impl Executor for Recorder {
+        fn run(&mut self, action: &Action) -> Result<String, String> {
+            thread::sleep(self.delay);
+            self.calls.lock().unwrap().push(*action);
+            Ok("fait".into())
+        }
+    }
+
+    fn collector() -> (LogFn, Arc<Mutex<Vec<String>>>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&lines);
+        (Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string())), lines)
+    }
+
+    fn req(action: Action) -> Request {
+        Request { action, origin: "double clic BTN_THUMBR".into() }
+    }
+
+    #[test]
+    fn test_mode_never_calls_the_executor() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (log, lines) = collector();
+        let (q, handle) = ActionQueue::start(Mode::Test, Box::new(Recorder { calls: Arc::clone(&calls), delay: Duration::ZERO }), log);
+        assert!(q.submit(req(Action::BureauSuivant)));
+        drop(q);
+        handle.join().unwrap();
+        assert!(calls.lock().unwrap().is_empty());
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("[TEST]") && lines[0].contains("non exécuté"), "{}", lines[0]);
+    }
+
+    #[test]
+    fn active_mode_executes_in_order() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (log, lines) = collector();
+        let (q, handle) = ActionQueue::start(Mode::Actif, Box::new(Recorder { calls: Arc::clone(&calls), delay: Duration::ZERO }), log);
+        q.submit(req(Action::BureauSuivant));
+        q.submit(req(Action::Bureau(3)));
+        drop(q);
+        handle.join().unwrap();
+        assert_eq!(*calls.lock().unwrap(), vec![Action::BureauSuivant, Action::Bureau(3)]);
+        assert!(lines.lock().unwrap().iter().all(|l| l.starts_with("[OK]")));
+    }
+
+    #[test]
+    fn full_queue_drops_without_blocking() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (log, lines) = collector();
+        let slow = Recorder { calls: Arc::clone(&calls), delay: Duration::from_millis(100) };
+        let (q, handle) = ActionQueue::start(Mode::Actif, Box::new(slow), log);
+        let start = Instant::now();
+        let accepted = (0..40).filter(|_| q.submit(req(Action::BureauSuivant))).count();
+        assert!(start.elapsed() < Duration::from_millis(50), "submit ne doit jamais attendre : {:?}", start.elapsed());
+        assert!(accepted <= QUEUE_CAPACITY + 1, "{accepted}");
+        assert!(accepted < 40);
+        assert!(lines.lock().unwrap().iter().any(|l| l.contains("file d'actions pleine")));
+        drop(q);
+        handle.join().unwrap();
+        assert_eq!(calls.lock().unwrap().len(), accepted);
+    }
+
+    #[test]
+    fn failures_are_logged_not_fatal() {
+        struct Failing;
+        impl Executor for Failing {
+            fn run(&mut self, _: &Action) -> Result<String, String> {
+                Err("Hyprland introuvable : test".into())
+            }
+        }
+        let (log, lines) = collector();
+        let (q, handle) = ActionQueue::start(Mode::Actif, Box::new(Failing), log);
+        q.submit(req(Action::BureauRetour));
+        q.submit(req(Action::BureauRetour));
+        drop(q);
+        handle.join().unwrap();
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("[ÉCHEC]") && lines[0].contains("introuvable"));
+    }
+}

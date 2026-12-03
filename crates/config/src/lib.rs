@@ -140,6 +140,20 @@ impl Target {
         }
     }
 
+    /// Ce que le jeu reçoit : la pression arrive toujours au jeu (lecture passive),
+    /// mais certains boutons sont rarement utilisés en jeu.
+    pub fn game_exposure(self) -> &'static str {
+        match self {
+            Target::Key(167) | Target::Key(0x13c) => {
+                "rarement utilisé par les jeux (Steam ou la Game Bar peuvent l'utiliser)"
+            }
+            Target::Key(c) if (0x2c0..=0x2e7).contains(&c) => {
+                "bouton supplémentaire : souvent ignoré par les jeux, à vérifier dans le tien"
+            }
+            _ => "utilisé par la plupart des jeux : le jeu recevra AUSSI cette pression",
+        }
+    }
+
     /// Le périphérique annonce-t-il ce code ?
     pub fn available(self, keys: &[u16], abs: &[u16]) -> bool {
         match self {
@@ -490,6 +504,13 @@ mod tests {
         let c = Config::from_toml("[manettes]\nuniquement = [\"045e:028e\"]\nignorer_virtuelles = false").unwrap();
         assert_eq!(c.only, vec![(0x045e, 0x028e)]);
         assert!(c.allows_device(0x045e, 0x028e, true));
+    }
+
+    #[test]
+    fn game_exposure_messages() {
+        assert!(Target::Key(0x13e).game_exposure().contains("AUSSI"));
+        assert!(Target::Key(167).game_exposure().contains("rarement"));
+        assert!(Target::Key(0x2c4).game_exposure().contains("supplémentaire"));
     }
 
     #[test]

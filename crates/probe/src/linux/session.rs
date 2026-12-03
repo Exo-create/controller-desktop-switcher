@@ -16,16 +16,9 @@ pub fn label(t: Target) -> String {
     }
 }
 
-/// Ce que le jeu reçoit de ce bouton : toujours la pression, mais certains boutons
-/// sont rarement utilisés en jeu.
+/// Ce que le jeu reçoit de ce bouton (message partagé avec le service).
 pub fn game_exposure(t: Target) -> &'static str {
-    match t {
-        Target::Key(167) | Target::Key(0x13c) => "rarement utilisé par les jeux (Steam ou la Game Bar peuvent l'utiliser)",
-        Target::Key(c) if (0x2c0..=0x2e7).contains(&c) => {
-            "bouton supplémentaire : souvent ignoré par les jeux, à vérifier dans le tien"
-        }
-        _ => "utilisé par la plupart des jeux : le jeu recevra AUSSI cette pression",
-    }
+    t.game_exposure()
 }
 
 pub fn describe(spec: GestureSpec) -> String {

@@ -1,0 +1,19 @@
+[Unit]
+Description=Controller Desktop Switcher (bureaux virtuels à la manette)
+Documentation=https://github.com/Exo-create/controller-desktop-switcher
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/cds-daemon
+Restart=on-failure
+RestartSec=2
+# Protection du jeu : priorité basse, CPU et mémoire plafonnés.
+Nice=5
+CPUQuota=5%
+MemoryMax=64M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target
