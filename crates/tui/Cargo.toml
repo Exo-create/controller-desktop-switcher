@@ -16,4 +16,4 @@ cds-gestures = { path = "../gestures" }
 cds-input = { path = "../input" }
 cds-wm = { path = "../wm" }
 cds-platform = { path = "../platform" }
-ratatui = "0.29"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
