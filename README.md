@@ -14,11 +14,21 @@ Analyse technique et décisions : [document d'architecture](https://claude.ai/ar
 
 ## Installation sur Omarchy (Arch Linux)
 
+Le dépôt est privé : il faut d'abord te connecter à GitHub (une seule fois).
+
 ```bash
-sudo pacman -S --needed rust git evtest
-cd ~/Téléchargements            # ou le dossier où tu as mis l'archive
-tar xzf controller-desktop-switcher-etape2.tar.gz
+sudo pacman -S --needed rust git github-cli evtest
+gh auth login                    # choisir GitHub.com, HTTPS, puis se connecter via le navigateur
+gh repo clone Exo-create/controller-desktop-switcher
 cd controller-desktop-switcher
+cargo build --release
+```
+
+Pour récupérer les nouvelles versions ensuite :
+
+```bash
+cd controller-desktop-switcher
+git pull
 cargo build --release
 ```
 
