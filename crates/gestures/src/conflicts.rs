@@ -9,21 +9,21 @@ pub enum Issue {
 }
 
 impl Issue {
-    /// Message destiné à l'utilisateur.
-    pub fn message_fr(&self) -> String {
+    /// Message destiné à l'utilisateur (numéros de raccourcis à partir de 1).
+    pub fn message(&self) -> String {
         match *self {
             Issue::Duplicate { first, second } => format!(
-                "Les raccourcis {} et {} utilisent le même geste : seul le premier sera pris en compte.",
-                first.0, second.0
+                "shortcuts #{} and #{} use the same gesture: only #{} is used",
+                first.0 + 1,
+                second.0 + 1,
+                first.0 + 1
             ),
-            Issue::OverlapsEmergency { binding } => format!(
-                "Le raccourci {} utilise les boutons de la combinaison d'urgence : choisis d'autres boutons.",
-                binding.0
-            ),
-            Issue::SingleDelayedByDouble { single, double, .. } => format!(
-                "Le simple clic {} attendra la fin du délai de double clic ({}) avant de se déclencher.",
-                single.0, double.0
-            ),
+            Issue::OverlapsEmergency { binding } => {
+                format!("shortcut #{} uses the emergency buttons: pick other buttons", binding.0 + 1)
+            }
+            Issue::SingleDelayedByDouble { single, .. } => {
+                format!("shortcut #{} (single click) waits for the double-click delay before firing", single.0 + 1)
+            }
         }
     }
 }

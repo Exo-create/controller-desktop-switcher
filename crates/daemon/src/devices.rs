@@ -12,17 +12,17 @@ use input::linux::{DeviceInfo, PassiveDevice};
 /// Pourquoi une manette n'est pas suivie (`None` = elle doit l'être).
 pub fn exclusion(d: &DeviceInfo, cfg: &Config) -> Option<String> {
     if !d.is_gamepad {
-        return Some("pas une manette".into());
+        return Some("not a controller".into());
     }
     if !cfg.allows_device(d.sysfs.vendor, d.sysfs.product, d.is_virtual) {
         return Some(if d.is_virtual && cfg.ignore_virtual {
-            "manette virtuelle (Steam Input…) ignorée".into()
+            "virtual controller (Steam Input...) ignored".into()
         } else {
-            "absente de [manettes] uniquement".into()
+            "not in [controllers] only".into()
         });
     }
     if !d.readable {
-        return Some("illisible : droits insuffisants (voir « cds-probe info »)".into());
+        return Some("unreadable: missing permissions (see \"cds-probe info\")".into());
     }
     None
 }
@@ -65,7 +65,7 @@ pub struct Slot {
 impl Slot {
     /// Ouvre la manette et prépare son moteur. Renvoie aussi les remarques à journaliser.
     pub fn open(info: &DeviceInfo, cfg: &Config) -> Result<(Slot, Vec<String>), String> {
-        let dev = PassiveDevice::open(&info.path).map_err(|e| format!("ouverture impossible : {e}"))?;
+        let dev = PassiveDevice::open(&info.path).map_err(|e| format!("cannot open: {e}"))?;
         Self::build(info, dev, cfg)
     }
 
@@ -73,21 +73,21 @@ impl Slot {
     pub fn build(info: &DeviceInfo, dev: PassiveDevice, cfg: &Config) -> Result<(Slot, Vec<String>), String> {
         match dev.is_read_only() {
             Ok(true) => {}
-            _ => return Err("descripteur non vérifié en lecture seule : manette ignorée par sécurité".into()),
+            _ => return Err("could not confirm read-only access: controller skipped for safety".into()),
         }
         let mut notes = Vec::new();
         let keys = &info.sysfs.keys;
         let abs = &info.sysfs.abs;
         for s in &cfg.shortcuts {
             if !s.gesture.targets().iter().all(|t| t.available(keys, abs)) {
-                notes.push(format!("raccourci indisponible sur cette manette : {} (code non annoncé)", s.gesture.describe()));
+                notes.push(format!("shortcut not available on this controller: {} (button not reported)", s.gesture.describe()));
             }
         }
         let (e1, e2) = cfg.emergency;
         let emergency = if e1.available(keys, abs) && e2.available(keys, abs) {
             Some(cfg.emergency_ids())
         } else {
-            notes.push(format!("combinaison d'urgence indisponible sur cette manette ({} + {})", e1.name(), e2.name()));
+            notes.push(format!("emergency combo not available on this controller ({} + {})", e1.name(), e2.name()));
             None
         };
         let axes: Vec<(u16, Option<(i32, i32)>)> = cfg
@@ -96,7 +96,7 @@ impl Slot {
             .map(|c| (c, info.abs_info.iter().find(|a| a.code == c).map(|a| (a.min, a.max))))
             .collect();
         let engine = Engine::new(cfg.engine.clone(), &cfg.bindings(), emergency);
-        notes.insert(0, format!("connexion {}, pilote {}", bus_name(info.sysfs.bustype), info.sysfs.driver.as_deref().unwrap_or("?")));
+        notes.insert(0, format!("{} connection, {} driver", bus_name(info.sysfs.bustype), info.sysfs.driver.as_deref().unwrap_or("?")));
         Ok((Slot { info: info.clone(), dev, adapter: EvdevAdapter::new(&axes), engine }, notes))
     }
 
@@ -158,16 +158,16 @@ mod tests {
         let (to_open, skipped) = plan_rescan(&open, &found, &cfg);
         assert_eq!(to_open.iter().map(|d| d.path.clone()).collect::<Vec<_>>(), vec![PathBuf::from("/dev/input/event19")]);
         let reasons: Vec<&str> = skipped.iter().map(|(_, r)| r.as_str()).collect();
-        assert_eq!(skipped.len(), 2, "le clavier n'est pas listé : {reasons:?}");
-        assert!(reasons[0].contains("virtuelle"));
-        assert!(reasons[1].contains("droits"));
+        assert_eq!(skipped.len(), 2, "the keyboard is not listed: {reasons:?}");
+        assert!(reasons[0].contains("virtual"));
+        assert!(reasons[1].contains("permissions"));
     }
 
     #[test]
     fn only_list_restricts_devices() {
-        let cfg = Config::from_toml("[manettes]\nuniquement = [\"045e:0b12\"]").unwrap();
+        let cfg = Config::from_toml("[controllers]\nonly = [\"045e:0b12\"]").unwrap();
         let mamba = device(19, 0x045e, 0x028e, true, false, true);
-        assert!(exclusion(&mamba, &cfg).unwrap().contains("uniquement"));
+        assert!(exclusion(&mamba, &cfg).unwrap().contains("only"));
         let xbox = device(20, 0x045e, 0x0b12, true, false, true);
         assert_eq!(exclusion(&xbox, &cfg), None);
     }
@@ -197,12 +197,12 @@ mod tests {
         use std::io::Write;
         use std::sync::{Arc, Mutex};
 
-        let cfg = Config::from_toml(config::DEFAULT_TOML).unwrap();
+        let cfg = config::Config::defaults();
         let mut info = device(20, 0x045e, 0x0b12, true, false, true);
         info.sysfs.keys = vec![0x13a, 0x13b, 0x13d, 0x13e, 167];
         let (r, mut w) = pipe();
         let (mut slot, notes) = Slot::build(&info, PassiveDevice::from_file(r, info.path.clone()), &cfg).unwrap();
-        assert!(notes.iter().all(|n| !n.contains("indisponible")), "{notes:?}");
+        assert!(notes.iter().all(|n| !n.contains("not available")), "{notes:?}");
 
         // Double clic R3 réel : appui, relâchement 60 ms plus tard, second appui à 150 ms, relâchement à 210 ms.
         for (ms, v) in [(0, 1), (60, 0), (150, 1), (210, 0)] {
@@ -215,17 +215,17 @@ mod tests {
         struct Never;
         impl Executor for Never {
             fn run(&mut self, _: &config::Action) -> Result<String, String> {
-                panic!("le mode test ne doit rien exécuter");
+                panic!("dry-run must not execute anything");
             }
         }
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let sink = Arc::clone(&lines);
-        let (q, handle) = ActionQueue::start(cfg.mode, Box::new(Never), Arc::new(move |l: &str| sink.lock().unwrap().push(l.into())));
+        let (q, handle) = ActionQueue::start(config::Mode::DryRun, Box::new(Never), Arc::new(move |l: &str| sink.lock().unwrap().push(l.into())));
         let s = cfg.shortcuts[0];
         q.submit(Request { action: s.action, origin: format!("{} (Xbox)", s.gesture.describe()) });
         drop(q);
         handle.join().unwrap();
-        assert_eq!(*lines.lock().unwrap(), vec!["[TEST]  double clic BTN_THUMBR (Xbox) → bureau suivant : non exécuté (mode test)".to_string()]);
+        assert_eq!(*lines.lock().unwrap(), vec!["[DRY-RUN] double click BTN_THUMBR (Xbox) → next workspace: not executed".to_string()]);
 
         // Débranchement : la lecture le signale, les gestes en cours sont annulés.
         w.write_all(&event_bytes(9_000, 1, 0x13e, 1)).unwrap();

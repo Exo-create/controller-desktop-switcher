@@ -1,8 +1,8 @@
 //! Configuration de Controller Desktop Switcher.
 //!
-//! Le fichier est en TOML, avec des clés en français. Toute erreur est
-//! signalée en français avec le numéro du raccourci concerné ; une
-//! configuration invalide n'est jamais appliquée.
+//! Le fichier est facultatif : sans lui, les valeurs intégrées (DEFAULT_TOML)
+//! s'appliquent. Toute erreur est signalée avec le numéro du raccourci
+//! concerné ; une configuration invalide n'est jamais appliquée.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -12,62 +12,58 @@ use gestures::{Binding, BindingId, ButtonId, EngineConfig, Gesture};
 use input::codes::{abs_name, key_name, parse_abs_code, parse_key_code};
 use serde::Deserialize;
 
-/// Configuration créée au premier lancement.
-pub const DEFAULT_TOML: &str = r#"# Controller Desktop Switcher — configuration
+/// Valeurs intégrées, utilisées quand aucun fichier n'existe. Aussi écrites par `cds-daemon init-config`.
+pub const DEFAULT_TOML: &str = r#"# Controller Desktop Switcher configuration.
 #
-# mode = "test"  : les gestes sont reconnus et écrits dans le journal, RIEN n'est exécuté.
-# mode = "actif" : les actions sont exécutées.
-# Après une modification : systemctl --user restart cds-daemon (ou relance cds-daemon).
-mode = "test"
+# This file is optional: without it, the same built-in defaults are used.
+# After editing: systemctl --user restart cds-daemon
 
-[gestes]
-delai_double_clic_ms = 300     # 150 à 600
-duree_max_appui_ms = 250       # au-delà, c'est un maintien, jamais un clic
-repos_ms = 800                 # pause minimale entre deux actions
-anti_rebond_ms = 8
-actions_max_par_minute = 20    # protection contre les boucles
+[gestures]
+double_click_ms = 300          # 150 to 600
+max_press_ms = 250             # longer presses are holds, never clicks
+cooldown_ms = 800              # minimum pause between two actions
+debounce_ms = 8
+max_actions_per_minute = 20    # protection against trigger loops
 
-[urgence]
-# Maintenir ces deux boutons active ou désactive tous les raccourcis.
-boutons = ["BTN_SELECT", "BTN_START"]   # View + Menu
-maintien_ms = 3000
+[emergency]
+# Hold both buttons to turn all shortcuts off or back on.
+buttons = ["BTN_SELECT", "BTN_START"]   # View + Menu
+hold_ms = 3000
 
-[bureaux]
-# "ecran" : bureau suivant / précédent sans quitter l'écran courant.
-# "tous"  : parcourt les bureaux ouverts de tous les écrans.
-parcours = "ecran"
+[workspaces]
+cycle = "monitor"              # "monitor": stay on the current screen; "all": every screen
 
-[manettes]
-ignorer_virtuelles = true      # manettes créées par Steam Input & co : ignorées
-# Limiter à certaines manettes (VID:PID, voir « cds-probe list »). Vide = toutes.
-uniquement = []
+[controllers]
+ignore_virtual = true          # ignore virtual pads created by Steam Input & co
+only = []                      # restrict to some controllers ("vid:pid", see cds-probe list); empty = all
 
-# Raccourcis. geste = "simple_clic", "double_clic" ou "combinaison" (avec « maintenu »).
-# action = "bureau_suivant", "bureau_precedent", "bureau_retour" ou "bureau" (avec « numero »).
-# Codes des boutons : « cds-probe identify ». Tous ces boutons sont AUSSI reçus par le jeu.
+# Shortcuts.
+# gesture: "single_click", "double_click" or "combo" (with "hold").
+# action: "next_workspace", "previous_workspace", "last_workspace" or "workspace" (with "number").
+# Button codes: run "cds-probe identify". The game ALSO receives every button press.
 
-[[raccourcis]]
-geste = "double_clic"
-bouton = "BTN_THUMBR"          # R3
-action = "bureau_suivant"
+[[shortcuts]]
+gesture = "double_click"
+button = "BTN_THUMBR"          # R3
+action = "next_workspace"
 
-[[raccourcis]]
-geste = "double_clic"
-bouton = "BTN_THUMBL"          # L3
-action = "bureau_precedent"
+[[shortcuts]]
+gesture = "double_click"
+button = "BTN_THUMBL"          # L3
+action = "previous_workspace"
 
-[[raccourcis]]
-geste = "simple_clic"
-bouton = "KEY_RECORD"          # Share (Xbox Series ; absent sur la Mamba)
-action = "bureau_retour"
+[[shortcuts]]
+gesture = "single_click"
+button = "KEY_RECORD"          # Share (Xbox Series; not available on every controller)
+action = "last_workspace"
 
-# Exemples désactivés :
-# [[raccourcis]]
-# geste = "combinaison"
-# maintenu = "BTN_SELECT"      # View maintenu…
-# bouton = "BTN_THUMBR"        # …puis R3
-# action = "bureau"
-# numero = 1
+# Example (disabled):
+# [[shortcuts]]
+# gesture = "combo"
+# hold = "BTN_SELECT"          # hold View...
+# button = "BTN_THUMBR"        # ...then press R3
+# action = "workspace"
+# number = 1
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,10 +83,10 @@ fn err<T>(msg: impl Into<String>) -> Result<T, ConfigError> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Reconnaître et journaliser, sans rien exécuter.
-    Test,
-    /// Exécuter les actions.
-    Actif,
+    /// Exécuter les actions (par défaut).
+    Active,
+    /// Reconnaître et journaliser seulement (`--dry-run`).
+    DryRun,
 }
 
 /// Comment « bureau suivant / précédent » parcourt les bureaux.
@@ -98,37 +94,55 @@ pub enum Mode {
 pub enum Cycle {
     /// Bureaux ouverts de l'écran courant (Hyprland `m+1`).
     #[default]
-    Ecran,
+    Monitor,
     /// Bureaux ouverts de tous les écrans (Hyprland `e+1`).
-    Tous,
+    All,
 }
 
 impl Cycle {
     pub fn describe(self) -> &'static str {
         match self {
-            Cycle::Ecran => "écran courant seulement",
-            Cycle::Tous => "tous les écrans",
+            Cycle::Monitor => "current screen only",
+            Cycle::All => "all screens",
         }
     }
 }
 
-/// Action sur les bureaux virtuels (étape 3).
+/// Action sur les bureaux virtuels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    BureauSuivant,
-    BureauPrecedent,
+    NextWorkspace,
+    PreviousWorkspace,
     /// Retour au bureau précédemment affiché.
-    BureauRetour,
-    Bureau(u32),
+    LastWorkspace,
+    Workspace(u32),
 }
 
 impl Action {
     pub fn describe(&self) -> String {
         match self {
-            Action::BureauSuivant => "bureau suivant".into(),
-            Action::BureauPrecedent => "bureau précédent".into(),
-            Action::BureauRetour => "retour au bureau précédent".into(),
-            Action::Bureau(n) => format!("bureau {n}"),
+            Action::NextWorkspace => "next workspace".into(),
+            Action::PreviousWorkspace => "previous workspace".into(),
+            Action::LastWorkspace => "last workspace".into(),
+            Action::Workspace(n) => format!("workspace {n}"),
+        }
+    }
+
+    /// Nom utilisé dans la configuration et en ligne de commande.
+    pub fn parse(name: &str, number: Option<u32>) -> Result<Action, String> {
+        match (name, number) {
+            ("next_workspace", None) => Ok(Action::NextWorkspace),
+            ("previous_workspace", None) => Ok(Action::PreviousWorkspace),
+            ("last_workspace", None) => Ok(Action::LastWorkspace),
+            ("workspace", Some(n)) if (1..=99).contains(&n) => Ok(Action::Workspace(n)),
+            ("workspace", Some(n)) => Err(format!("workspace number {n} out of range (1 to 99)")),
+            ("workspace", None) => Err("action \"workspace\" needs a number".into()),
+            (a @ ("next_workspace" | "previous_workspace" | "last_workspace"), Some(_)) => {
+                Err(format!("\"number\" is not used with action \"{a}\""))
+            }
+            (other, _) => Err(format!(
+                "unknown action \"{other}\" (next_workspace, previous_workspace, last_workspace, workspace)"
+            )),
         }
     }
 }
@@ -168,13 +182,9 @@ impl Target {
     /// mais certains boutons sont rarement utilisés en jeu.
     pub fn game_exposure(self) -> &'static str {
         match self {
-            Target::Key(167) | Target::Key(0x13c) => {
-                "rarement utilisé par les jeux (Steam ou la Game Bar peuvent l'utiliser)"
-            }
-            Target::Key(c) if (0x2c0..=0x2e7).contains(&c) => {
-                "bouton supplémentaire : souvent ignoré par les jeux, à vérifier dans le tien"
-            }
-            _ => "utilisé par la plupart des jeux : le jeu recevra AUSSI cette pression",
+            Target::Key(167) | Target::Key(0x13c) => "rarely used by games (Steam or the Game Bar may use it)",
+            Target::Key(c) if (0x2c0..=0x2e7).contains(&c) => "extra button: often ignored by games, check yours",
+            _ => "used by most games: the game ALSO receives this press",
         }
     }
 
@@ -189,34 +199,32 @@ impl Target {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GestureSpec {
-    Simple(Target),
+    Single(Target),
     Double(Target),
-    Combo { maintenu: Target, bouton: Target },
+    Combo { hold: Target, button: Target },
 }
 
 impl GestureSpec {
     pub fn targets(self) -> Vec<Target> {
         match self {
-            GestureSpec::Simple(t) | GestureSpec::Double(t) => vec![t],
-            GestureSpec::Combo { maintenu, bouton } => vec![maintenu, bouton],
+            GestureSpec::Single(t) | GestureSpec::Double(t) => vec![t],
+            GestureSpec::Combo { hold, button } => vec![hold, button],
         }
     }
 
     pub fn gesture(self) -> Gesture {
         match self {
-            GestureSpec::Simple(t) => Gesture::SingleClick(t.button_id()),
+            GestureSpec::Single(t) => Gesture::SingleClick(t.button_id()),
             GestureSpec::Double(t) => Gesture::DoubleClick(t.button_id()),
-            GestureSpec::Combo { maintenu, bouton } => {
-                Gesture::HoldCombo { modifier: maintenu.button_id(), button: bouton.button_id() }
-            }
+            GestureSpec::Combo { hold, button } => Gesture::HoldCombo { modifier: hold.button_id(), button: button.button_id() },
         }
     }
 
     pub fn describe(self) -> String {
         match self {
-            GestureSpec::Simple(t) => format!("simple clic {}", t.name()),
-            GestureSpec::Double(t) => format!("double clic {}", t.name()),
-            GestureSpec::Combo { maintenu, bouton } => format!("{} maintenu + {}", maintenu.name(), bouton.name()),
+            GestureSpec::Single(t) => format!("single click {}", t.name()),
+            GestureSpec::Double(t) => format!("double click {}", t.name()),
+            GestureSpec::Combo { hold, button } => format!("hold {} + {}", hold.name(), button.name()),
         }
     }
 }
@@ -241,64 +249,63 @@ pub struct Config {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct RawGestes {
-    delai_double_clic_ms: Option<u64>,
-    duree_max_appui_ms: Option<u64>,
-    repos_ms: Option<u64>,
-    anti_rebond_ms: Option<u64>,
-    actions_max_par_minute: Option<u32>,
+struct RawGestures {
+    double_click_ms: Option<u64>,
+    max_press_ms: Option<u64>,
+    cooldown_ms: Option<u64>,
+    debounce_ms: Option<u64>,
+    max_actions_per_minute: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct RawUrgence {
-    boutons: Option<Vec<String>>,
-    maintien_ms: Option<u64>,
+struct RawEmergency {
+    buttons: Option<Vec<String>>,
+    hold_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct RawBureaux {
-    parcours: Option<String>,
+struct RawWorkspaces {
+    cycle: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct RawManettes {
-    ignorer_virtuelles: Option<bool>,
+struct RawControllers {
+    ignore_virtual: Option<bool>,
     #[serde(default)]
-    uniquement: Vec<String>,
+    only: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawShortcut {
-    geste: String,
-    bouton: String,
-    maintenu: Option<String>,
+    gesture: String,
+    button: String,
+    hold: Option<String>,
     action: String,
-    numero: Option<u32>,
+    number: Option<u32>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
-    mode: Option<String>,
     #[serde(default)]
-    gestes: RawGestes,
+    gestures: RawGestures,
     #[serde(default)]
-    urgence: RawUrgence,
+    emergency: RawEmergency,
     #[serde(default)]
-    bureaux: RawBureaux,
+    workspaces: RawWorkspaces,
     #[serde(default)]
-    manettes: RawManettes,
+    controllers: RawControllers,
     #[serde(default)]
-    raccourcis: Vec<RawShortcut>,
+    shortcuts: Vec<RawShortcut>,
 }
 
 fn parse_target(s: &str, ctx: &str) -> Result<Target, ConfigError> {
     Target::parse(s).ok_or_else(|| {
-        ConfigError(format!("{ctx} : bouton inconnu « {s} ». Utilise un code donné par « cds-probe identify » (ex. BTN_THUMBR, ABS_Z)."))
+        ConfigError(format!("{ctx}: unknown button \"{s}\". Use a code shown by \"cds-probe identify\" (e.g. BTN_THUMBR, ABS_Z)."))
     })
 }
 
@@ -307,100 +314,86 @@ fn parse_vid_pid(s: &str) -> Option<(u16, u16)> {
     Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
 }
 
-impl Config {
-    pub fn from_toml(text: &str) -> Result<Config, ConfigError> {
-        let raw: RawConfig = toml::from_str(text).map_err(|e| ConfigError(format!("fichier de configuration illisible : {e}")))?;
+/// Ancien fichier (étape 3, clés en français) : reconnu pour être mis de côté automatiquement.
+pub fn is_legacy_french(text: &str) -> bool {
+    ["[[raccourcis]]", "[gestes]", "[urgence]", "[manettes]", "[bureaux]", "mode = \"test\"", "mode = \"actif\""]
+        .iter()
+        .any(|marker| text.contains(marker))
+}
 
-        let mode = match raw.mode.as_deref().unwrap_or("test") {
-            "test" => Mode::Test,
-            "actif" => Mode::Actif,
-            other => return err(format!("mode « {other} » inconnu : choisis \"test\" ou \"actif\".")),
-        };
+impl Config {
+    /// Valeurs intégrées.
+    pub fn defaults() -> Config {
+        Config::from_toml(DEFAULT_TOML).expect("built-in defaults are valid")
+    }
+
+    pub fn from_toml(text: &str) -> Result<Config, ConfigError> {
+        let raw: RawConfig = toml::from_str(text).map_err(|e| ConfigError(format!("unreadable configuration file: {e}")))?;
 
         let d = EngineConfig::default();
-        let g = raw.gestes;
-        let mut engine = EngineConfig {
-            double_click_window_ms: g.delai_double_clic_ms.unwrap_or(d.double_click_window_ms),
-            max_press_ms: g.duree_max_appui_ms.unwrap_or(d.max_press_ms),
-            cooldown_ms: g.repos_ms.unwrap_or(d.cooldown_ms),
-            debounce_ms: g.anti_rebond_ms.unwrap_or(d.debounce_ms),
-            emergency_hold_ms: d.emergency_hold_ms,
-            max_actions_per_minute: g.actions_max_par_minute.unwrap_or(d.max_actions_per_minute),
+        let g = raw.gestures;
+        let engine = EngineConfig {
+            double_click_window_ms: g.double_click_ms.unwrap_or(d.double_click_window_ms),
+            max_press_ms: g.max_press_ms.unwrap_or(d.max_press_ms),
+            cooldown_ms: g.cooldown_ms.unwrap_or(d.cooldown_ms),
+            debounce_ms: g.debounce_ms.unwrap_or(d.debounce_ms),
+            emergency_hold_ms: raw.emergency.hold_ms.unwrap_or(d.emergency_hold_ms),
+            max_actions_per_minute: g.max_actions_per_minute.unwrap_or(d.max_actions_per_minute),
         };
-        if let Some(hold) = raw.urgence.maintien_ms {
-            engine.emergency_hold_ms = hold;
-        }
-        engine.validate().map_err(|e| ConfigError(format!("[gestes] / [urgence] : {e}")))?;
+        engine.validate().map_err(|e| ConfigError(format!("[gestures] / [emergency]: {e}")))?;
 
-        let urgence = raw.urgence.boutons.unwrap_or_else(|| vec!["BTN_SELECT".into(), "BTN_START".into()]);
-        let emergency = match urgence.as_slice() {
-            [a, b] => (parse_target(a, "[urgence]")?, parse_target(b, "[urgence]")?),
-            _ => return err("[urgence] : « boutons » doit contenir exactement deux boutons."),
+        let buttons = raw.emergency.buttons.unwrap_or_else(|| vec!["BTN_SELECT".into(), "BTN_START".into()]);
+        let emergency = match buttons.as_slice() {
+            [a, b] => (parse_target(a, "[emergency]")?, parse_target(b, "[emergency]")?),
+            _ => return err("[emergency]: \"buttons\" must contain exactly two buttons."),
         };
         if emergency.0 == emergency.1 {
-            return err("[urgence] : les deux boutons doivent être différents.");
+            return err("[emergency]: the two buttons must be different.");
         }
 
-        let cycle = match raw.bureaux.parcours.as_deref() {
-            None | Some("ecran") => Cycle::Ecran,
-            Some("tous") => Cycle::Tous,
-            Some(other) => return err(format!("[bureaux] : parcours « {other} » inconnu : choisis \"ecran\" ou \"tous\".")),
+        let cycle = match raw.workspaces.cycle.as_deref() {
+            None | Some("monitor") => Cycle::Monitor,
+            Some("all") => Cycle::All,
+            Some(other) => return err(format!("[workspaces]: unknown cycle \"{other}\" (use \"monitor\" or \"all\").")),
         };
 
         let mut only = Vec::new();
-        for s in &raw.manettes.uniquement {
-            only.push(parse_vid_pid(s).ok_or_else(|| ConfigError(format!("[manettes] : « {s} » n'est pas un VID:PID (ex. 045e:0b12)."))
-            )?);
+        for s in &raw.controllers.only {
+            only.push(parse_vid_pid(s).ok_or_else(|| ConfigError(format!("[controllers]: \"{s}\" is not a vid:pid (e.g. 045e:0b12).")))?);
         }
 
         let mut shortcuts = Vec::new();
-        for (i, r) in raw.raccourcis.iter().enumerate() {
-            let ctx = format!("raccourci n°{}", i + 1);
-            let bouton = parse_target(&r.bouton, &ctx)?;
-            let gesture = match r.geste.as_str() {
-                "simple_clic" => GestureSpec::Simple(bouton),
-                "double_clic" => GestureSpec::Double(bouton),
-                "combinaison" => {
-                    let Some(m) = &r.maintenu else {
-                        return err(format!("{ctx} : une combinaison demande « maintenu = \"…\" »."));
+        for (i, r) in raw.shortcuts.iter().enumerate() {
+            let ctx = format!("shortcut #{}", i + 1);
+            let button = parse_target(&r.button, &ctx)?;
+            let gesture = match r.gesture.as_str() {
+                "single_click" => GestureSpec::Single(button),
+                "double_click" => GestureSpec::Double(button),
+                "combo" => {
+                    let Some(h) = &r.hold else {
+                        return err(format!("{ctx}: a combo needs hold = \"...\"."));
                     };
-                    let maintenu = parse_target(m, &ctx)?;
-                    if maintenu == bouton {
-                        return err(format!("{ctx} : « maintenu » et « bouton » doivent être différents."));
+                    let hold = parse_target(h, &ctx)?;
+                    if hold == button {
+                        return err(format!("{ctx}: \"hold\" and \"button\" must be different."));
                     }
-                    GestureSpec::Combo { maintenu, bouton }
+                    GestureSpec::Combo { hold, button }
                 }
-                other => {
-                    return err(format!("{ctx} : geste « {other} » inconnu (simple_clic, double_clic ou combinaison)."))
-                }
+                other => return err(format!("{ctx}: unknown gesture \"{other}\" (single_click, double_click or combo).")),
             };
-            if r.maintenu.is_some() && !matches!(gesture, GestureSpec::Combo { .. }) {
-                return err(format!("{ctx} : « maintenu » ne sert qu'avec geste = \"combinaison\"."));
+            if r.hold.is_some() && !matches!(gesture, GestureSpec::Combo { .. }) {
+                return err(format!("{ctx}: \"hold\" is only used with gesture = \"combo\"."));
             }
-            let action = match (r.action.as_str(), r.numero) {
-                ("bureau_suivant", None) => Action::BureauSuivant,
-                ("bureau_precedent", None) => Action::BureauPrecedent,
-                ("bureau_retour", None) => Action::BureauRetour,
-                ("bureau", Some(n)) if (1..=99).contains(&n) => Action::Bureau(n),
-                ("bureau", Some(n)) => return err(format!("{ctx} : numéro de bureau {n} hors limites (1 à 99).")),
-                ("bureau", None) => return err(format!("{ctx} : l'action « bureau » demande « numero = N »."))
-                ,
-                (a @ ("bureau_suivant" | "bureau_precedent" | "bureau_retour"), Some(_)) => {
-                    return err(format!("{ctx} : « numero » ne sert pas avec l'action « {a} »."))
-                }
-                (other, _) => return err(format!(
-                    "{ctx} : action « {other} » inconnue (bureau_suivant, bureau_precedent, bureau_retour, bureau)."
-                )),
-            };
+            let action = Action::parse(&r.action, r.number).map_err(|e| ConfigError(format!("{ctx}: {e}.")))?;
             shortcuts.push(Shortcut { gesture, action });
         }
 
         Ok(Config {
-            mode,
+            mode: Mode::Active,
             engine,
             emergency,
             cycle,
-            ignore_virtual: raw.manettes.ignorer_virtuelles.unwrap_or(true),
+            ignore_virtual: raw.controllers.ignore_virtual.unwrap_or(true),
             only,
             shortcuts,
         })
@@ -458,19 +451,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_file_is_valid_and_safe() {
-        let c = Config::from_toml(DEFAULT_TOML).unwrap();
-        assert_eq!(c.mode, Mode::Test, "le mode par défaut ne doit rien exécuter");
+    fn defaults_are_valid_active_and_conflict_free() {
+        let c = Config::defaults();
+        assert_eq!(c.mode, Mode::Active, "turnkey: actions run by default");
         assert_eq!(c.engine, EngineConfig::default());
         assert_eq!(c.emergency, (Target::Key(0x13a), Target::Key(0x13b)));
         assert!(c.ignore_virtual);
-        assert_eq!(c.cycle, Cycle::Ecran, "par défaut : rester sur l'écran courant");
+        assert_eq!(c.cycle, Cycle::Monitor);
         assert_eq!(
             c.shortcuts,
             vec![
-                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13e)), action: Action::BureauSuivant },
-                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13d)), action: Action::BureauPrecedent },
-                Shortcut { gesture: GestureSpec::Simple(Target::Key(167)), action: Action::BureauRetour },
+                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13e)), action: Action::NextWorkspace },
+                Shortcut { gesture: GestureSpec::Double(Target::Key(0x13d)), action: Action::PreviousWorkspace },
+                Shortcut { gesture: GestureSpec::Single(Target::Key(167)), action: Action::LastWorkspace },
             ]
         );
         let issues = gestures::find_issues(&c.bindings(), Some(c.emergency_ids()));
@@ -478,9 +471,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_file_gives_test_mode_and_no_shortcut() {
+    fn empty_file_has_no_shortcut() {
         let c = Config::from_toml("").unwrap();
-        assert_eq!(c.mode, Mode::Test);
+        assert_eq!(c.mode, Mode::Active);
         assert!(c.shortcuts.is_empty());
     }
 
@@ -488,23 +481,21 @@ mod tests {
     fn combo_number_and_trigger() {
         let c = Config::from_toml(
             r#"
-            mode = "actif"
-            [[raccourcis]]
-            geste = "combinaison"
-            maintenu = "BTN_SELECT"
-            bouton = "BTN_THUMBR"
-            action = "bureau"
-            numero = 3
-            [[raccourcis]]
-            geste = "double_clic"
-            bouton = "ABS_RZ"
-            action = "bureau_retour"
+            [[shortcuts]]
+            gesture = "combo"
+            hold = "BTN_SELECT"
+            button = "BTN_THUMBR"
+            action = "workspace"
+            number = 3
+            [[shortcuts]]
+            gesture = "double_click"
+            button = "ABS_RZ"
+            action = "last_workspace"
             "#,
         )
         .unwrap();
-        assert_eq!(c.mode, Mode::Actif);
-        assert_eq!(c.shortcuts[0].gesture, GestureSpec::Combo { maintenu: Target::Key(0x13a), bouton: Target::Key(0x13e) });
-        assert_eq!(c.shortcuts[0].action, Action::Bureau(3));
+        assert_eq!(c.shortcuts[0].gesture, GestureSpec::Combo { hold: Target::Key(0x13a), button: Target::Key(0x13e) });
+        assert_eq!(c.shortcuts[0].action, Action::Workspace(3));
         assert_eq!(c.trigger_axes(), vec![5]);
         assert_eq!(c.bindings()[1].id, BindingId(1));
     }
@@ -515,50 +506,56 @@ mod tests {
 
     #[test]
     fn unknown_button_is_rejected_with_index() {
-        let e = error_of("[[raccourcis]]\ngeste = \"double_clic\"\nbouton = \"BTN_THUMBR\"\naction = \"bureau_suivant\"\n[[raccourcis]]\ngeste = \"double_clic\"\nbouton = \"R3\"\naction = \"bureau_suivant\"\n");
-        assert!(e.contains("raccourci n°2") && e.contains("« R3 »"), "{e}");
+        let e = error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_THUMBR\"\naction = \"next_workspace\"\n[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"R3\"\naction = \"next_workspace\"\n");
+        assert!(e.contains("shortcut #2") && e.contains("\"R3\""), "{e}");
     }
 
     #[test]
-    fn invalid_values_are_rejected_in_french() {
-        assert!(error_of("mode = \"turbo\"").contains("mode « turbo »"));
-        assert!(error_of("[gestes]\ndelai_double_clic_ms = 2000").contains("hors limites"));
-        assert!(error_of("[urgence]\nboutons = [\"BTN_SELECT\"]").contains("exactement deux"));
-        assert!(error_of("[urgence]\nboutons = [\"BTN_SELECT\", \"BTN_SELECT\"]").contains("différents"));
-        assert!(error_of("[manettes]\nuniquement = [\"xbox\"]").contains("VID:PID"));
-        assert!(error_of("[[raccourcis]]\ngeste = \"triple\"\nbouton = \"BTN_A\"\naction = \"bureau_suivant\"").contains("geste « triple »"));
-        assert!(error_of("[[raccourcis]]\ngeste = \"combinaison\"\nbouton = \"BTN_A\"\naction = \"bureau_suivant\"").contains("maintenu"));
-        assert!(error_of("[[raccourcis]]\ngeste = \"double_clic\"\nbouton = \"BTN_A\"\naction = \"bureau\"").contains("numero"));
-        assert!(error_of("[[raccourcis]]\ngeste = \"double_clic\"\nbouton = \"BTN_A\"\naction = \"bureau\"\nnumero = 0").contains("hors limites"));
-        assert!(error_of("[[raccourcis]]\ngeste = \"double_clic\"\nbouton = \"BTN_A\"\naction = \"voler\"").contains("action « voler »"));
-        assert!(error_of("faute = 1").contains("illisible"));
-        assert!(error_of("[gestes]\ndelai = 300").contains("illisible"));
+    fn invalid_values_are_rejected_in_english() {
+        assert!(error_of("[gestures]\ndouble_click_ms = 2000").contains("out of range"));
+        assert!(error_of("[emergency]\nbuttons = [\"BTN_SELECT\"]").contains("exactly two"));
+        assert!(error_of("[emergency]\nbuttons = [\"BTN_SELECT\", \"BTN_SELECT\"]").contains("different"));
+        assert!(error_of("[controllers]\nonly = [\"xbox\"]").contains("vid:pid"));
+        assert!(error_of("[workspaces]\ncycle = \"everywhere\"").contains("unknown cycle"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"triple\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"").contains("unknown gesture"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"combo\"\nbutton = \"BTN_A\"\naction = \"next_workspace\"").contains("hold"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"workspace\"").contains("needs a number"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"workspace\"\nnumber = 0").contains("out of range"));
+        assert!(error_of("[[shortcuts]]\ngesture = \"double_click\"\nbutton = \"BTN_A\"\naction = \"fly\"").contains("unknown action"));
+        assert!(error_of("typo = 1").contains("unreadable"));
+    }
+
+    #[test]
+    fn legacy_french_file_is_recognised() {
+        assert!(is_legacy_french("mode = \"test\"\n[[raccourcis]]\ngeste = \"double_clic\""));
+        assert!(!is_legacy_french(DEFAULT_TOML));
+        assert!(Config::from_toml("mode = \"actif\"\n[gestes]\n").is_err(), "the old format is not silently accepted");
+    }
+
+    #[test]
+    fn action_names() {
+        assert_eq!(Action::parse("next_workspace", None), Ok(Action::NextWorkspace));
+        assert_eq!(Action::parse("workspace", Some(4)), Ok(Action::Workspace(4)));
+        assert!(Action::parse("next_workspace", Some(2)).is_err());
     }
 
     #[test]
     fn device_filtering() {
         let mut c = Config::from_toml("").unwrap();
         assert!(c.allows_device(0x045e, 0x0b12, false));
-        assert!(!c.allows_device(0x045e, 0x0b12, true), "manette virtuelle ignorée");
+        assert!(!c.allows_device(0x045e, 0x0b12, true), "virtual pad ignored");
         c.only = vec![(0x045e, 0x0b12)];
         assert!(!c.allows_device(0x045e, 0x028e, false));
-        let c = Config::from_toml("[manettes]\nuniquement = [\"045e:028e\"]\nignorer_virtuelles = false").unwrap();
+        let c = Config::from_toml("[controllers]\nonly = [\"045e:028e\"]\nignore_virtual = false").unwrap();
         assert_eq!(c.only, vec![(0x045e, 0x028e)]);
         assert!(c.allows_device(0x045e, 0x028e, true));
     }
 
     #[test]
-    fn cycle_setting() {
-        assert_eq!(Config::from_toml("").unwrap().cycle, Cycle::Ecran);
-        assert_eq!(Config::from_toml("[bureaux]\nparcours = \"tous\"").unwrap().cycle, Cycle::Tous);
-        assert!(error_of("[bureaux]\nparcours = \"partout\"").contains("parcours « partout »"));
-    }
-
-    #[test]
     fn game_exposure_messages() {
-        assert!(Target::Key(0x13e).game_exposure().contains("AUSSI"));
-        assert!(Target::Key(167).game_exposure().contains("rarement"));
-        assert!(Target::Key(0x2c4).game_exposure().contains("supplémentaire"));
+        assert!(Target::Key(0x13e).game_exposure().contains("ALSO"));
+        assert!(Target::Key(167).game_exposure().contains("rarely"));
+        assert!(Target::Key(0x2c4).game_exposure().contains("extra"));
     }
 
     #[test]
@@ -571,10 +568,6 @@ mod tests {
             default_path(Some(Path::new("/x")), Some(Path::new("/home/a"))),
             Some(PathBuf::from("/x/controller-desktop-switcher/config.toml"))
         );
-        assert_eq!(
-            default_path(Some(Path::new("relatif")), Some(Path::new("/home/a"))),
-            Some(PathBuf::from("/home/a/.config/controller-desktop-switcher/config.toml"))
-        );
-        assert_eq!(default_path(None, None), None);
+        assert_eq!(default_path(Some(Path::new("relatif")), None), None);
     }
 }

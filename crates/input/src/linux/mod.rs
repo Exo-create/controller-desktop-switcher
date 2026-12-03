@@ -33,7 +33,7 @@ pub struct DeviceInfo {
 
 impl DeviceInfo {
     pub fn display_name(&self) -> String {
-        self.sysfs.name.clone().unwrap_or_else(|| "(sans nom)".into())
+        self.sysfs.name.clone().unwrap_or_else(|| "(unnamed)".into())
     }
 
     /// Identité stable pour retrouver la même manette après un débranchement.

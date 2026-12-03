@@ -31,13 +31,13 @@ pub enum WmError {
 impl fmt::Display for WmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WmError::NotFound(why) => write!(f, "Hyprland introuvable : {why}"),
-            WmError::Timeout => write!(f, "Hyprland n'a pas répondu dans le délai (500 ms) ; commande abandonnée"),
-            WmError::Io(e) => write!(f, "communication avec Hyprland impossible : {e}"),
+            WmError::NotFound(why) => write!(f, "Hyprland not found: {why}"),
+            WmError::Timeout => write!(f, "Hyprland did not answer in time (500 ms); command dropped"),
+            WmError::Io(e) => write!(f, "cannot talk to Hyprland: {e}"),
             WmError::Refused { request, response } => {
-                write!(f, "Hyprland a refusé « {request} » : {}", response.trim())
+                write!(f, "Hyprland refused \"{request}\": {}", response.trim())
             }
-            WmError::Parse(e) => write!(f, "réponse de Hyprland illisible : {e}"),
+            WmError::Parse(e) => write!(f, "unreadable answer from Hyprland: {e}"),
         }
     }
 }

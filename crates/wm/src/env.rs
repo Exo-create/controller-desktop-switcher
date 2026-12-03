@@ -30,10 +30,10 @@ impl SessionEnv {
     /// Résumé lisible pour le diagnostic.
     pub fn summary(&self) -> String {
         format!(
-            "session {} · bureau {} · Hyprland {}",
-            self.session_type.as_deref().unwrap_or("inconnue"),
-            self.current_desktop.as_deref().unwrap_or("inconnu"),
-            if self.hyprland_signature.is_some() { "signalé par la variable d'environnement" } else { "non signalé" }
+            "{} session · desktop {} · Hyprland {}",
+            self.session_type.as_deref().unwrap_or("unknown"),
+            self.current_desktop.as_deref().unwrap_or("unknown"),
+            if self.hyprland_signature.is_some() { "announced by the environment" } else { "not announced by the environment" }
         )
     }
 }
@@ -90,14 +90,14 @@ pub fn detect(env: &SessionEnv) -> Environment {
     if let Some(socket) = candidate_sockets(env).into_iter().find(|p| p.exists()) {
         return Environment::Hyprland { socket };
     }
-    let desktop = env.current_desktop.clone().unwrap_or_else(|| "inconnu".into());
+    let desktop = env.current_desktop.clone().unwrap_or_else(|| "unknown".into());
     let reason = match env.session_type.as_deref() {
-        Some("x11") => format!("session X11 ({desktop}) : pas encore prise en charge (prévu plus tard)."),
+        Some("x11") => format!("X11 session ({desktop}): not supported yet (planned later)."),
         Some("wayland") => format!(
-            "session Wayland sans Hyprland ({desktop}) : sous Wayland, seul le compositeur peut changer de bureau, \
-             et celui-ci n'est pas encore pris en charge."
+            "Wayland session without Hyprland ({desktop}): on Wayland only the compositor can switch workspaces, \
+             and this one is not supported yet."
         ),
-        _ => "aucune session graphique détectée (lance le service depuis ta session Hyprland).".into(),
+        _ => "no graphical session found (start the service from your Hyprland session).".into(),
     };
     Environment::Unsupported { reason }
 }
@@ -144,7 +144,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         let env = SessionEnv { session_type: Some("wayland".into()), current_desktop: Some("GNOME".into()), ..Default::default() };
-        assert!(matches!(detect(&env), Environment::Unsupported { reason } if reason.contains("compositeur")));
+        assert!(matches!(detect(&env), Environment::Unsupported { reason } if reason.contains("compositor")));
         assert!(matches!(detect(&SessionEnv::default()), Environment::Unsupported { .. }));
     }
 }

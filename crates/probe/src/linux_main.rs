@@ -20,30 +20,30 @@ mod session;
 use input::linux::{enumerate, inspect, resolve_device_arg, DeviceInfo};
 
 const USAGE: &str = "\
-cds-probe — diagnostic des manettes (lecture seule, aucune action exécutée)
+cds-probe — controller diagnostics (read-only, nothing is executed)
 
-UTILISATION
-  cds-probe list [--tout]            Liste les manettes (--tout : tous les périphériques d'entrée)
-  cds-probe info <manette>           Détails : nom, fabricant, VID/PID, pilote, connexion, boutons
-  cds-probe monitor <manette>        Affiche les événements en direct (Ctrl+C pour quitter)
-  cds-probe passive-check <manette> [--secondes N]
-                                     Vérifie que la lecture est partagée et non exclusive
-  cds-probe identify <manette> [--sortie fichier.toml]
-                                     Assistant : appuie sur chaque bouton pour l'identifier
-  cds-probe gestures <manette> [options]
-                                     Mode test : reconnaît les gestes sans rien exécuter
-  cds-probe report [--sortie fichier.txt]
-                                     Rapport complet à me transmettre
+USAGE
+  cds-probe list [--all]             List controllers (--all: every input device)
+  cds-probe info <device>            Details: name, maker, VID/PID, driver, connection, buttons
+  cds-probe monitor <device>         Show events live (Ctrl+C to quit)
+  cds-probe passive-check <device> [--seconds N]
+                                     Check that reading is shared, never exclusive
+  cds-probe identify <device> [--output file.toml]
+                                     Wizard: press each button to identify it
+  cds-probe gestures <device> [options]
+                                     Test mode: recognise gestures without executing anything
+  cds-probe report [--output file.txt]
+                                     Full report to send for troubleshooting
 
-<manette> : numéro (5), nom de nœud (event5) ou chemin (/dev/input/event5).
+<device>: a number (5), a node name (event5) or a path (/dev/input/event5).
 
-OPTIONS DE gestures
-  --double CODE          double clic (ex. BTN_THUMBR, ABS_Z, 0x13e)
-  --simple CODE          simple clic
-  --combo MOD+CODE       MOD maintenu puis CODE (ex. BTN_SELECT+BTN_THUMBR)
-  --urgence A+B          combinaison d'urgence (défaut : BTN_SELECT+BTN_START si présents)
-  --delai MS             délai de double clic, 150 à 600 (défaut 300)
-Sans --double/--simple/--combo, des raccourcis de test par défaut sont utilisés.
+OPTIONS FOR gestures
+  --double CODE          double click (e.g. BTN_THUMBR, ABS_Z, 0x13e)
+  --single CODE          single click
+  --combo HOLD+CODE      hold HOLD, then press CODE (e.g. BTN_SELECT+BTN_THUMBR)
+  --emergency A+B        emergency combo (default: BTN_SELECT+BTN_START when available)
+  --delay MS             double-click delay, 150 to 600 (default 300)
+Without --double/--single/--combo, default test shortcuts are used.
 ";
 
 pub fn run(args: Vec<String>) -> i32 {
@@ -54,28 +54,28 @@ pub fn run(args: Vec<String>) -> i32 {
     let rest = &args[1..];
     let result = match cmd {
         "list" => {
-            describe::print_list(&enumerate(), rest.iter().any(|a| a == "--tout"));
+            describe::print_list(&enumerate(), rest.iter().any(|a| a == "--all"));
             Ok(())
         }
         "info" => device(rest).map(|d| describe::print_info(&d)),
         "monitor" => device(rest).and_then(|d| monitor::run(&d)),
         "passive-check" => device(rest).and_then(|d| {
-            let secs = flag_value(rest, "--secondes").and_then(|v| v.parse().ok()).unwrap_or(15);
+            let secs = flag_value(rest, "--seconds").and_then(|v| v.parse().ok()).unwrap_or(15);
             check::run(&d, secs)
         }),
-        "identify" => device(rest).and_then(|d| identify::run(&d, flag_value(rest, "--sortie"))),
+        "identify" => device(rest).and_then(|d| identify::run(&d, flag_value(rest, "--output"))),
         "gestures" => device(rest).and_then(|d| gestures_cmd::run(&d, rest)),
-        "report" => report::run(flag_value(rest, "--sortie")),
-        "-h" | "--help" | "help" | "aide" => {
+        "report" => report::run(flag_value(rest, "--output")),
+        "-h" | "--help" | "help" => {
             print!("{USAGE}");
             return 0;
         }
-        other => Err(format!("commande inconnue « {other} ».\n\n{USAGE}")),
+        other => Err(format!("unknown command \"{other}\".\n\n{USAGE}")),
     };
     match result {
         Ok(()) => 0,
         Err(msg) => {
-            eprintln!("Erreur : {msg}");
+            eprintln!("Error: {msg}");
             1
         }
     }
@@ -94,17 +94,17 @@ fn device(args: &[String]) -> Result<DeviceInfo, String> {
             return false;
         }
         if a.starts_with("--") {
-            skip_next = a != &"--tout";
+            skip_next = a != &"--all";
             return false;
         }
         true
     });
     let Some(arg) = arg else {
-        return Err("indique la manette (voir « cds-probe list »).".into());
+        return Err("which controller? (see \"cds-probe list\")".into());
     };
     let path = resolve_device_arg(arg);
     if !path.exists() {
-        return Err(format!("{} n'existe pas. Lance « cds-probe list » pour voir les manettes.", path.display()));
+        return Err(format!("{} does not exist. Run \"cds-probe list\" to see the controllers.", path.display()));
     }
     Ok(inspect(&path))
 }
@@ -119,9 +119,9 @@ mod tests {
 
     #[test]
     fn flag_values() {
-        let a = s(&["5", "--secondes", "20"]);
-        assert_eq!(flag_value(&a, "--secondes"), Some("20"));
-        assert_eq!(flag_value(&a, "--sortie"), None);
+        let a = s(&["5", "--seconds", "20"]);
+        assert_eq!(flag_value(&a, "--seconds"), Some("20"));
+        assert_eq!(flag_value(&a, "--output"), None);
     }
 
     #[test]
@@ -129,13 +129,13 @@ mod tests {
         let a = s(&["--double", "BTN_THUMBR", "/dev/input/event_absent"]);
         let err = device(&a).unwrap_err();
         assert!(err.contains("event_absent"), "{err}");
-        assert!(device(&s(&["--delai", "300"])).is_err());
+        assert!(device(&s(&["--delay", "300"])).is_err());
     }
 
     #[test]
     fn unknown_command_is_an_error() {
-        assert_eq!(run(s(&["nimporte"])), 1);
-        assert_eq!(run(s(&["aide"])), 0);
+        assert_eq!(run(s(&["whatever"])), 1);
+        assert_eq!(run(s(&["help"])), 0);
         assert_eq!(run(vec![]), 2);
     }
 }

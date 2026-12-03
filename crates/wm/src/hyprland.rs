@@ -33,7 +33,7 @@ impl Syntax {
 
     pub fn name(self) -> &'static str {
         match self {
-            Syntax::Legacy => "classique",
+            Syntax::Legacy => "classic",
             Syntax::Lua => "Lua (0.55+)",
         }
     }
@@ -41,14 +41,14 @@ impl Syntax {
 
 fn workspace_selector(action: &Action, cycle: Cycle) -> String {
     let prefix = match cycle {
-        Cycle::Ecran => "m",
-        Cycle::Tous => "e",
+        Cycle::Monitor => "m",
+        Cycle::All => "e",
     };
     match action {
-        Action::BureauSuivant => format!("{prefix}+1"),
-        Action::BureauPrecedent => format!("{prefix}-1"),
-        Action::BureauRetour => "previous".into(),
-        Action::Bureau(n) => n.to_string(),
+        Action::NextWorkspace => format!("{prefix}+1"),
+        Action::PreviousWorkspace => format!("{prefix}-1"),
+        Action::LastWorkspace => "previous".into(),
+        Action::Workspace(n) => n.to_string(),
     }
 }
 
@@ -131,9 +131,9 @@ impl HyprlandClient {
     pub fn request(&self, req: &str) -> Result<String, WmError> {
         let start = Instant::now();
         let mut stream = UnixStream::connect(&self.socket).map_err(|e| match e.kind() {
-            ErrorKind::NotFound => WmError::NotFound(format!("socket {} absent", self.socket.display())),
+            ErrorKind::NotFound => WmError::NotFound(format!("socket {} is missing", self.socket.display())),
             ErrorKind::ConnectionRefused => {
-                WmError::NotFound(format!("socket {} sans Hyprland derrière (session fermée ?)", self.socket.display()))
+                WmError::NotFound(format!("nothing listens on {} (session closed?)", self.socket.display()))
             }
             _ => WmError::Io(e.to_string()),
         })?;
@@ -161,7 +161,7 @@ impl HyprlandClient {
 
     fn json<T: for<'de> Deserialize<'de>>(&self, req: &str) -> Result<T, WmError> {
         let text = self.request(req)?;
-        serde_json::from_str(&text).map_err(|e| WmError::Parse(format!("{e} (réponse : {})", text.chars().take(120).collect::<String>())))
+        serde_json::from_str(&text).map_err(|e| WmError::Parse(format!("{e} (answer: {})", text.chars().take(120).collect::<String>())))
     }
 
     /// Version de Hyprland, par exemple « v0.55.2 ».
@@ -206,7 +206,7 @@ impl HyprlandClient {
             }
             last_refusal = Some(WmError::Refused { request: req, response });
         }
-        Err(last_refusal.expect("deux essais effectués"))
+        Err(last_refusal.expect("two attempts were made"))
     }
 }
 
@@ -266,16 +266,16 @@ mod tests {
 
     #[test]
     fn commands_for_each_action() {
-        use Cycle::{Ecran, Tous};
-        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Legacy, Ecran), "dispatch workspace m+1");
-        assert_eq!(dispatch_command(&Action::BureauPrecedent, Syntax::Legacy, Ecran), "dispatch workspace m-1");
-        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Legacy, Tous), "dispatch workspace e+1");
-        assert_eq!(dispatch_command(&Action::BureauPrecedent, Syntax::Legacy, Tous), "dispatch workspace e-1");
-        assert_eq!(dispatch_command(&Action::BureauRetour, Syntax::Legacy, Ecran), "dispatch workspace previous");
-        assert_eq!(dispatch_command(&Action::Bureau(4), Syntax::Legacy, Ecran), "dispatch workspace 4");
-        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Lua, Ecran), "dispatch hl.dsp.focus({ workspace = \"m+1\" })");
-        assert_eq!(dispatch_command(&Action::BureauSuivant, Syntax::Lua, Tous), "dispatch hl.dsp.focus({ workspace = \"e+1\" })");
-        assert_eq!(dispatch_command(&Action::Bureau(4), Syntax::Lua, Tous), "dispatch hl.dsp.focus({ workspace = \"4\" })");
+        use Cycle::{All, Monitor};
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Legacy, Monitor), "dispatch workspace m+1");
+        assert_eq!(dispatch_command(&Action::PreviousWorkspace, Syntax::Legacy, Monitor), "dispatch workspace m-1");
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Legacy, All), "dispatch workspace e+1");
+        assert_eq!(dispatch_command(&Action::PreviousWorkspace, Syntax::Legacy, All), "dispatch workspace e-1");
+        assert_eq!(dispatch_command(&Action::LastWorkspace, Syntax::Legacy, Monitor), "dispatch workspace previous");
+        assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Legacy, Monitor), "dispatch workspace 4");
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, Monitor), "dispatch hl.dsp.focus({ workspace = \"m+1\" })");
+        assert_eq!(dispatch_command(&Action::NextWorkspace, Syntax::Lua, All), "dispatch hl.dsp.focus({ workspace = \"e+1\" })");
+        assert_eq!(dispatch_command(&Action::Workspace(4), Syntax::Lua, All), "dispatch hl.dsp.focus({ workspace = \"4\" })");
     }
 
     #[test]
@@ -311,7 +311,7 @@ mod tests {
             Some(if req == "j/version" { version_json("v0.54.1") } else if req.starts_with("dispatch workspace") { "ok".into() } else { "Invalid dispatcher".into() })
         });
         let c = fake.client();
-        assert_eq!(c.execute(&Action::BureauSuivant).unwrap(), Syntax::Legacy);
+        assert_eq!(c.execute(&Action::NextWorkspace).unwrap(), Syntax::Legacy);
         assert_eq!(fake.requests(), vec!["j/version".to_string(), "dispatch workspace m+1".to_string()]);
     }
 
@@ -321,8 +321,8 @@ mod tests {
             Some(if req == "j/version" { version_json("v0.55.2") } else if req.starts_with("dispatch hl.dsp.focus") { "ok".into() } else { "error: lua".into() })
         });
         let c = fake.client();
-        assert_eq!(c.execute(&Action::Bureau(2)).unwrap(), Syntax::Lua);
-        assert_eq!(c.execute(&Action::BureauRetour).unwrap(), Syntax::Lua);
+        assert_eq!(c.execute(&Action::Workspace(2)).unwrap(), Syntax::Lua);
+        assert_eq!(c.execute(&Action::LastWorkspace).unwrap(), Syntax::Lua);
         let reqs = fake.requests();
         assert_eq!(reqs.iter().filter(|r| *r == "j/version").count(), 1, "version demandée une seule fois : {reqs:?}");
         assert_eq!(reqs.last().unwrap(), "dispatch hl.dsp.focus({ workspace = \"previous\" })");
@@ -341,7 +341,7 @@ mod tests {
             })
         });
         let c = fake.client();
-        assert_eq!(c.execute(&Action::BureauSuivant).unwrap(), Syntax::Legacy);
+        assert_eq!(c.execute(&Action::NextWorkspace).unwrap(), Syntax::Legacy);
         assert_eq!(c.known_syntax(), Some(Syntax::Legacy));
         let dispatches: Vec<String> = fake.requests().into_iter().filter(|r| r.starts_with("dispatch")).collect();
         assert_eq!(dispatches.len(), 2, "un essai par syntaxe, pas plus : {dispatches:?}");
@@ -352,9 +352,9 @@ mod tests {
         let fake = FakeHyprland::start("refused", |req| {
             Some(if req == "j/version" { version_json("v0.54.0") } else { "workspace invalide".into() })
         });
-        let err = fake.client().execute(&Action::Bureau(7)).unwrap_err();
+        let err = fake.client().execute(&Action::Workspace(7)).unwrap_err();
         assert!(matches!(&err, WmError::Refused { response, .. } if response == "workspace invalide"), "{err:?}");
-        assert!(err.to_string().contains("a refusé"));
+        assert!(err.to_string().contains("refused"));
     }
 
     #[test]
@@ -380,7 +380,7 @@ mod tests {
         drop(UnixListener::bind(&path).unwrap());
         let start = Instant::now();
         let err = HyprlandClient::new(path, HyprlandClient::TIMEOUT).request("j/version").unwrap_err();
-        assert!(matches!(&err, WmError::NotFound(m) if m.contains("sans Hyprland")), "{err:?}");
+        assert!(matches!(&err, WmError::NotFound(m) if m.contains("nothing listens")), "{err:?}");
         assert!(start.elapsed() < Duration::from_millis(200));
     }
 }

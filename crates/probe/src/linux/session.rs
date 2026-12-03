@@ -12,20 +12,15 @@ use super::describe::key_label;
 pub fn label(t: Target) -> String {
     match t {
         Target::Key(c) => key_label(c),
-        Target::Axis(c) => format!("{} (gâchette, seuil 60 %)", abs_name(c)),
+        Target::Axis(c) => format!("{} (trigger, 60 % threshold)", abs_name(c)),
     }
-}
-
-/// Ce que le jeu reçoit de ce bouton (message partagé avec le service).
-pub fn game_exposure(t: Target) -> &'static str {
-    t.game_exposure()
 }
 
 pub fn describe(spec: GestureSpec) -> String {
     match spec {
-        GestureSpec::Simple(t) => format!("Simple clic {}", label(t)),
-        GestureSpec::Double(t) => format!("Double clic {}", label(t)),
-        GestureSpec::Combo { maintenu, bouton } => format!("{} maintenu + {}", label(maintenu), label(bouton)),
+        GestureSpec::Single(t) => format!("Single click {}", label(t)),
+        GestureSpec::Double(t) => format!("Double click {}", label(t)),
+        GestureSpec::Combo { hold, button } => format!("Hold {} + {}", label(hold), label(button)),
     }
 }
 
@@ -48,27 +43,27 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
-        let value = || args.get(i + 1).map(String::as_str).ok_or(format!("valeur manquante après {flag}"));
+        let value = || args.get(i + 1).map(String::as_str).ok_or(format!("missing value after {flag}"));
         match flag {
-            "--double" | "--simple" => {
+            "--double" | "--single" => {
                 let v = value()?;
-                let t = Target::parse(v).ok_or(format!("code inconnu « {v} »"))?;
-                o.specs.push(if flag == "--double" { GestureSpec::Double(t) } else { GestureSpec::Simple(t) });
+                let t = Target::parse(v).ok_or(format!("unknown code \"{v}\""))?;
+                o.specs.push(if flag == "--double" { GestureSpec::Double(t) } else { GestureSpec::Single(t) });
                 i += 2;
             }
-            "--combo" | "--urgence" => {
+            "--combo" | "--emergency" => {
                 let v = value()?;
-                let (a, b) = parse_pair(v).ok_or(format!("combinaison invalide « {v} » (forme attendue : A+B)"))?;
+                let (a, b) = parse_pair(v).ok_or(format!("invalid combo \"{v}\" (expected form: A+B)"))?;
                 if flag == "--combo" {
-                    o.specs.push(GestureSpec::Combo { maintenu: a, bouton: b });
+                    o.specs.push(GestureSpec::Combo { hold: a, button: b });
                 } else {
                     o.emergency = Some((a, b));
                 }
                 i += 2;
             }
-            "--delai" => {
+            "--delay" => {
                 let v = value()?;
-                o.window_ms = Some(v.parse().map_err(|_| format!("délai invalide « {v} »"))?);
+                o.window_ms = Some(v.parse().map_err(|_| format!("invalid delay \"{v}\""))?);
                 i += 2;
             }
             _ => i += 1,
@@ -83,9 +78,9 @@ pub fn default_specs() -> Vec<GestureSpec> {
     vec![
         GestureSpec::Double(Target::Key(BTN_THUMBR)),
         GestureSpec::Double(Target::Key(BTN_THUMBL)),
-        GestureSpec::Combo { maintenu: Target::Key(BTN_SELECT), bouton: Target::Key(BTN_THUMBR) },
-        GestureSpec::Combo { maintenu: Target::Key(BTN_SELECT), bouton: Target::Key(BTN_THUMBL) },
-        GestureSpec::Simple(Target::Key(KEY_RECORD)),
+        GestureSpec::Combo { hold: Target::Key(BTN_SELECT), button: Target::Key(BTN_THUMBR) },
+        GestureSpec::Combo { hold: Target::Key(BTN_SELECT), button: Target::Key(BTN_THUMBL) },
+        GestureSpec::Single(Target::Key(KEY_RECORD)),
     ]
 }
 
@@ -129,12 +124,12 @@ impl Session {
             .map(|issue| {
                 let name = |id: BindingId| self.specs.get(id.0 as usize).map(|s| describe(*s)).unwrap_or_default();
                 match *issue {
-                    gestures::Issue::Duplicate { first, .. } => format!("Doublon : « {} » est configuré deux fois.", name(first)),
+                    gestures::Issue::Duplicate { first, .. } => format!("Duplicate: \"{}\" is set twice.", name(first)),
                     gestures::Issue::OverlapsEmergency { binding } => {
-                        format!("« {} » utilise les boutons de la combinaison d'urgence.", name(binding))
+                        format!("\"{}\" uses the emergency combo buttons.", name(binding))
                     }
                     gestures::Issue::SingleDelayedByDouble { single, .. } => {
-                        format!("« {} » attendra la fin du délai de double clic avant de se déclencher.", name(single))
+                        format!("\"{}\" waits for the double-click delay before firing.", name(single))
                     }
                 }
             })
@@ -154,22 +149,22 @@ impl Session {
             .into_iter()
             .map(|o| match o {
                 Output::Gesture { binding, t_ms } => format!(
-                    "{} RECONNU  {} — mode test : aucune action exécutée",
+                    "{} RECOGNISED  {} — test mode: nothing executed",
                     self.stamp(t_ms),
                     describe(self.specs[binding.0 as usize])
                 ),
                 Output::Suppressed { binding, t_ms, reason } => format!(
-                    "{} IGNORÉ   {} ({})",
+                    "{} IGNORED     {} ({})",
                     self.stamp(t_ms),
                     describe(self.specs[binding.0 as usize]),
                     match reason {
-                        SuppressReason::Cooldown => "temps de repos après l'action précédente",
-                        SuppressReason::RateLimit => "trop d'actions en une minute",
-                        SuppressReason::Disabled => "raccourcis désactivés par la combinaison d'urgence",
+                        SuppressReason::Cooldown => "cooldown after the previous action",
+                        SuppressReason::RateLimit => "too many actions in one minute",
+                        SuppressReason::Disabled => "shortcuts turned off with the emergency combo",
                     }
                 ),
                 Output::EmergencyToggled { enabled, t_ms } => {
-                    format!("{} URGENCE  raccourcis {}", self.stamp(t_ms), if enabled { "RÉACTIVÉS" } else { "DÉSACTIVÉS" })
+                    format!("{} EMERGENCY   shortcuts {}", self.stamp(t_ms), if enabled { "back ON" } else { "OFF" })
                 }
             })
             .collect()
@@ -181,7 +176,7 @@ impl Session {
         let mut notes = Vec::new();
         for input in self.adapter.convert(&to_evdev(events), now) {
             if let Input::Disconnect { t_ms } = input {
-                notes.push(format!("{} [!] événements perdus par le noyau : gestes en cours annulés", self.stamp(t_ms)));
+                notes.push(format!("{} [!] events dropped by the kernel: gestures in progress cancelled", self.stamp(t_ms)));
             }
             outputs.extend(self.engine.feed(input));
         }
@@ -230,14 +225,14 @@ mod tests {
     #[test]
     fn parse_cli_options() {
         let o = parse_options(&s(&[
-            "5", "--double", "BTN_THUMBR", "--combo", "BTN_SELECT+BTN_THUMBL", "--urgence", "BTN_SELECT+BTN_START", "--delai", "350",
+            "5", "--double", "BTN_THUMBR", "--combo", "BTN_SELECT+BTN_THUMBL", "--emergency", "BTN_SELECT+BTN_START", "--delay", "350",
         ]))
         .unwrap();
         assert_eq!(
             o.specs,
             vec![
                 GestureSpec::Double(Target::Key(0x13e)),
-                GestureSpec::Combo { maintenu: Target::Key(0x13a), bouton: Target::Key(0x13d) }
+                GestureSpec::Combo { hold: Target::Key(0x13a), button: Target::Key(0x13d) }
             ]
         );
         assert_eq!(o.emergency, Some((Target::Key(0x13a), Target::Key(0x13b))));
@@ -249,9 +244,9 @@ mod tests {
 
     #[test]
     fn exposure_warnings() {
-        assert!(game_exposure(Target::Key(BTN_THUMBR)).contains("AUSSI"));
-        assert!(game_exposure(Target::Key(167)).contains("rarement"));
-        assert!(game_exposure(Target::Key(0x2c4)).contains("supplémentaire"));
+        assert!(Target::Key(BTN_THUMBR).game_exposure().contains("ALSO"));
+        assert!(Target::Key(167).game_exposure().contains("rarely"));
+        assert!(Target::Key(0x2c4).game_exposure().contains("extra"));
     }
 
     #[test]
@@ -263,7 +258,7 @@ mod tests {
         assert!(session.handle(&[key(BTN_THUMBR, 1)], 1_150).is_empty());
         let lines = session.handle(&[key(BTN_THUMBR, 0)], 1_210);
         assert_eq!(lines.len(), 1);
-        assert!(lines[0].contains("RECONNU") && lines[0].contains("aucune action exécutée"), "{}", lines[0]);
+        assert!(lines[0].contains("RECOGNISED") && lines[0].contains("nothing executed"), "{}", lines[0]);
     }
 
     #[test]
@@ -282,7 +277,7 @@ mod tests {
         assert!(session.handle(&[key(BTN_SELECT, 1)], 1_000).is_empty());
         let lines = session.handle(&[key(BTN_THUMBR, 1)], 1_400);
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("maintenu") && lines[0].contains("BTN_THUMBR"), "{}", lines[0]);
+        assert!(lines[0].contains("Hold") && lines[0].contains("BTN_THUMBR"), "{}", lines[0]);
         assert!(session.handle(&[key(BTN_THUMBR, 0)], 1_450).is_empty());
         assert!(session.handle(&[key(BTN_SELECT, 0)], 1_500).is_empty());
         assert!(session.tick(5_000).is_empty());
@@ -307,18 +302,18 @@ mod tests {
         session.handle(&[key(BTN_SELECT, 1), key(BTN_START, 1)], 100);
         assert_eq!(session.next_deadline(), Some(3_100));
         let lines = session.tick(3_100);
-        assert!(lines[0].contains("DÉSACTIVÉS"), "{lines:?}");
+        assert!(lines[0].contains("OFF"), "{lines:?}");
         let lines = session.handle(&[RawEvent { sec: 0, usec: 0, type_: EV_SYN, code: SYN_DROPPED, value: 0 }], 4_000);
-        assert!(lines[0].contains("perdus"));
+        assert!(lines[0].contains("dropped"));
     }
 
     #[test]
     fn issues_are_described() {
-        let specs = vec![GestureSpec::Simple(Target::Key(BTN_THUMBR)), GestureSpec::Double(Target::Key(BTN_THUMBR))];
+        let specs = vec![GestureSpec::Single(Target::Key(BTN_THUMBR)), GestureSpec::Double(Target::Key(BTN_THUMBR))];
         let session = Session::new(EngineConfig::default(), specs, None, &[], 0);
         let issues = session.issues(None);
         assert_eq!(issues.len(), 1);
-        assert!(issues[0].contains("attendra"));
+        assert!(issues[0].contains("waits"));
     }
 
     #[test]

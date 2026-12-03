@@ -188,11 +188,11 @@ pub fn bus_name(bustype: u16) -> &'static str {
     match bustype {
         0x03 => "USB",
         0x05 => "Bluetooth",
-        0x06 => "virtuel",
+        0x06 => "virtual",
         0x11 => "i8042",
         0x18 => "I2C",
-        0x19 => "intégré",
-        _ => "autre",
+        0x19 => "built-in",
+        _ => "other",
     }
 }
 

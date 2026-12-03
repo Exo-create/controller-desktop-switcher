@@ -41,25 +41,25 @@ fn read_into(dev: &mut PassiveDevice, into: &mut Vec<Ev>) -> Result<(), String> 
             keep(evs, into);
             Ok(())
         }
-        Err(e) if is_unplugged(&e) => Err("manette débranchée pendant la vérification.".into()),
-        Err(e) => Err(format!("lecture impossible : {e}")),
+        Err(e) if is_unplugged(&e) => Err("controller unplugged during the check.".into()),
+        Err(e) => Err(format!("cannot read: {e}")),
     }
 }
 
 pub fn verdict_text(v: &Verdict) -> String {
     match v {
-        Verdict::NoEvents => "AUCUN ÉVÉNEMENT reçu.\n\
-            - Si tu n'as pas touché la manette : relance et appuie sur des boutons pendant le test.\n\
-            - Si tu as appuyé : un autre programme capture peut-être la manette en exclusivité\n\
-              (certains outils de remappage le font). Regarde la liste des programmes ci-dessous."
+        Verdict::NoEvents => "NO EVENT received.\n\
+            - If you did not touch the controller: run it again and press buttons during the check.\n\
+            - If you did press buttons: another program may be grabbing the controller exclusively\n\
+              (some remapping tools do). See the list of programs below."
             .into(),
         Verdict::Identical { count, presses } => format!(
-            "RÉUSSI : les deux lecteurs indépendants ont reçu les mêmes {count} événements ({presses} appuis).\n\
-             La lecture est partagée : aucun lecteur ne prive l'autre des événements."
+            "PASSED: both independent readers received the same {count} events ({presses} presses).\n\
+             Reading is shared: no reader takes events away from the other."
         ),
         Verdict::Different { first, second } => format!(
-            "ÉCHEC : les deux lecteurs n'ont pas reçu les mêmes événements ({first} contre {second}).\n\
-             Relance le test ; si l'écart persiste, envoie-moi le rapport (cds-probe report)."
+            "FAILED: the two readers did not receive the same events ({first} vs {second}).\n\
+             Run it again; if the difference remains, send me the report (cds-probe report)."
         ),
     }
 }
@@ -68,11 +68,11 @@ pub fn run(d: &DeviceInfo, seconds: u64) -> Result<(), String> {
     let seconds = seconds.clamp(3, 120);
     let mut a = open_checked(d)?;
     let mut b = open_checked(d)?;
-    println!("Vérification de la lecture passive : {} ({})", d.display_name(), d.path.display());
-    println!("  Lecteur 1 : lecture seule vérifiée par le noyau (fcntl) : oui");
-    println!("  Lecteur 2 : lecture seule vérifiée par le noyau (fcntl) : oui");
-    println!("  Capture exclusive : jamais utilisée (vérifié par un test automatique du code)\n");
-    println!("Pendant {seconds} secondes, appuie sur plusieurs boutons (A, B, R3, L3, gâchettes)…");
+    println!("Passive reading check: {} ({})", d.display_name(), d.path.display());
+    println!("  Reader 1: read-only confirmed by the kernel (fcntl): yes");
+    println!("  Reader 2: read-only confirmed by the kernel (fcntl): yes");
+    println!("  Exclusive grab: never used (checked by an automatic test of the code)\n");
+    println!("For {seconds} seconds, press several buttons (A, B, R3, L3, triggers)...");
 
     let (mut sa, mut sb) = (Vec::new(), Vec::new());
     let end = monotonic_ms() + seconds * 1000;
@@ -99,14 +99,14 @@ pub fn run(d: &DeviceInfo, seconds: u64) -> Result<(), String> {
     let holders = procfs::holders(&d.path);
     println!();
     if holders.is_empty() {
-        println!("Autres programmes qui lisent cette manette : aucun visible.");
+        println!("Other programs reading this controller: none visible.");
     } else {
-        println!("Autres programmes qui ont aussi ouvert cette manette (ton jeu, Steam…) :");
+        println!("Other programs that also opened this controller (your game, Steam...):");
         for h in holders {
             println!("  - {} (pid {})", h.command, h.pid);
         }
     }
-    println!("\nPour le vérifier avec un outil indépendant : lance « evtest {} » dans un autre terminal pendant le test.", d.path.display());
+    println!("\nTo check with an independent tool: run \"evtest {}\" in another terminal during the check.", d.path.display());
     Ok(())
 }
 
@@ -137,9 +137,9 @@ mod tests {
     }
 
     #[test]
-    fn texts_are_french() {
-        assert!(verdict_text(&Verdict::NoEvents).contains("AUCUN"));
-        assert!(verdict_text(&Verdict::Identical { count: 4, presses: 2 }).starts_with("RÉUSSI"));
-        assert!(verdict_text(&Verdict::Different { first: 1, second: 2 }).starts_with("ÉCHEC"));
+    fn verdict_texts() {
+        assert!(verdict_text(&Verdict::NoEvents).contains("NO EVENT"));
+        assert!(verdict_text(&Verdict::Identical { count: 4, presses: 2 }).starts_with("PASSED"));
+        assert!(verdict_text(&Verdict::Different { first: 1, second: 2 }).starts_with("FAILED"));
     }
 }

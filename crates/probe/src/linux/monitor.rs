@@ -13,16 +13,16 @@ use super::describe::key_label;
 pub fn open_checked(d: &DeviceInfo) -> Result<PassiveDevice, String> {
     let dev = PassiveDevice::open(&d.path).map_err(|e| match e.kind() {
         io::ErrorKind::PermissionDenied => format!(
-            "permission refusée sur {}. Lance « cds-probe info {} » pour le diagnostic des droits.",
+            "permission denied on {}. Run \"cds-probe info {}\" to diagnose permissions.",
             d.path.display(),
             d.path.display()
         ),
-        _ => format!("impossible d'ouvrir {} : {e}", d.path.display()),
+        _ => format!("cannot open {}: {e}", d.path.display()),
     })?;
     match dev.is_read_only() {
         Ok(true) => Ok(dev),
-        Ok(false) => Err("le descripteur n'est pas en lecture seule : arrêt par sécurité.".into()),
-        Err(e) => Err(format!("vérification du mode d'ouverture impossible : {e}")),
+        Ok(false) => Err("the device is not opened read-only: stopping for safety.".into()),
+        Err(e) => Err(format!("cannot check how the device was opened: {e}")),
     }
 }
 
@@ -49,11 +49,11 @@ pub fn format_event(e: &RawEvent, ranges: &[AbsInfo]) -> Option<String> {
     match e.type_ {
         EV_KEY => {
             let what = match e.value {
-                0 => "relâché",
-                1 => "APPUI",
-                _ => "répétition",
+                0 => "released",
+                1 => "PRESSED",
+                _ => "repeat",
             };
-            Some(format!("bouton {:<42} {what}", key_label(e.code)))
+            Some(format!("button {:<42} {what}", key_label(e.code)))
         }
         EV_ABS => {
             let pct = ranges
@@ -62,11 +62,9 @@ pub fn format_event(e: &RawEvent, ranges: &[AbsInfo]) -> Option<String> {
                 .filter(|r| r.max > r.min)
                 .map(|r| format!(" ({:>3} %)", ((i64::from(e.value) - i64::from(r.min)) * 100 / (i64::from(r.max) - i64::from(r.min)))))
                 .unwrap_or_default();
-            Some(format!("axe    {:<42} {}{pct}", abs_name(e.code), e.value))
+            Some(format!("axis   {:<42} {}{pct}", abs_name(e.code), e.value))
         }
-        EV_SYN if e.code == SYN_DROPPED => {
-            Some("[!] événements perdus par le noyau (tampon plein) : état resynchronisé".into())
-        }
+        EV_SYN if e.code == SYN_DROPPED => Some("[!] events dropped by the kernel (buffer full): state resynchronised".into()),
         _ => None,
     }
 }
@@ -74,8 +72,8 @@ pub fn format_event(e: &RawEvent, ranges: &[AbsInfo]) -> Option<String> {
 pub fn run(d: &DeviceInfo) -> Result<(), String> {
     let mut info = d.clone();
     let mut dev = open_checked(&info)?;
-    println!("Lecture de {} — {} (lecture seule vérifiée, aucune capture).", info.path.display(), info.display_name());
-    println!("Appuie sur les boutons. Ctrl+C pour quitter.\n");
+    println!("Reading {} — {} (read-only confirmed, never grabbed).", info.path.display(), info.display_name());
+    println!("Press some buttons. Ctrl+C to quit.\n");
     let t0 = monotonic_ms();
     loop {
         wait_readable(&[dev.fd()], -1).map_err(|e| e.to_string())?;
@@ -89,12 +87,12 @@ pub fn run(d: &DeviceInfo) -> Result<(), String> {
                 }
             }
             Err(e) if is_unplugged(&e) => {
-                println!("\n[!] Manette déconnectée. En attente de reconnexion (Ctrl+C pour quitter)…");
+                println!("\n[!] Controller disconnected. Waiting for it to come back (Ctrl+C to quit)...");
                 let identity = info.identity();
                 (info, dev) = wait_reconnect(&identity);
-                println!("[ok] Manette reconnectée : {}\n", info.path.display());
+                println!("[ok] Controller reconnected: {}\n", info.path.display());
             }
-            Err(e) => return Err(format!("lecture impossible : {e}")),
+            Err(e) => return Err(format!("cannot read: {e}")),
         }
     }
 }
@@ -111,11 +109,11 @@ mod tests {
     fn formats_buttons_axes_and_drops() {
         let ranges = [AbsInfo { code: 5, value: 0, min: 0, max: 255, fuzz: 0, flat: 0, resolution: 0 }];
         let l = format_event(&ev(EV_KEY, 0x13e, 1), &ranges).unwrap();
-        assert!(l.contains("BTN_THUMBR") && l.contains("APPUI"), "{l}");
+        assert!(l.contains("BTN_THUMBR") && l.contains("PRESSED"), "{l}");
         let l = format_event(&ev(EV_ABS, 5, 255), &ranges).unwrap();
         assert!(l.contains("ABS_RZ") && l.contains("100 %"), "{l}");
         assert!(format_event(&ev(EV_SYN, 0, 0), &ranges).is_none());
-        assert!(format_event(&ev(EV_SYN, SYN_DROPPED, 0), &ranges).unwrap().contains("perdus"));
+        assert!(format_event(&ev(EV_SYN, SYN_DROPPED, 0), &ranges).unwrap().contains("dropped"));
         assert!(format_event(&ev(4, 4, 9), &ranges).is_none());
     }
 

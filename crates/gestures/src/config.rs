@@ -43,7 +43,7 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "réglage « {} » = {} hors limites (autorisé : {} à {})",
+            "setting \"{}\" = {} out of range (allowed: {} to {})",
             self.field, self.value, self.min, self.max
         )
     }
@@ -108,10 +108,10 @@ mod tests {
     }
 
     #[test]
-    fn error_message_is_french() {
+    fn error_message_is_english() {
         let c = EngineConfig { debounce_ms: 99, ..Default::default() };
         let msg = c.validate().unwrap_err().to_string();
-        assert!(msg.contains("hors limites"), "{msg}");
-        assert!(msg.contains("0 à 50"), "{msg}");
+        assert!(msg.contains("out of range"), "{msg}");
+        assert!(msg.contains("0 to 50"), "{msg}");
     }
 }

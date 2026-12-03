@@ -1,12 +1,11 @@
 //! `cds-probe gestures` : mode test des gestes, sans aucune action.
 
+use config::{GestureSpec, Target};
 use gestures::EngineConfig;
 use input::linux::{monotonic_ms, wait_readable, DeviceInfo};
 
 use super::monitor::{is_unplugged, open_checked, wait_reconnect};
-use config::{GestureSpec, Target};
-
-use super::session::{default_specs, describe, game_exposure, label, parse_options, Options, Session};
+use super::session::{default_specs, describe, label, parse_options, Options, Session};
 
 pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
     let Options { mut specs, emergency: emergency_arg, window_ms: window } = parse_options(args)?;
@@ -26,7 +25,7 @@ pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
     });
     if let Some((a, b)) = emergency {
         if !a.available(keys, abs) || !b.available(keys, abs) {
-            return Err("la combinaison d'urgence utilise un code que cette manette n'annonce pas.".into());
+            return Err("the emergency combo uses a button this controller does not report.".into());
         }
     }
 
@@ -36,40 +35,45 @@ pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
     }
     cfg.validate().map_err(|e| e.to_string())?;
 
-    println!("MODE TEST — {} ({})", d.display_name(), d.path.display());
-    println!("Aucune action n'est exécutée : les gestes reconnus sont seulement affichés.");
-    println!("Délai de double clic : {} ms. Repos après une action : {} ms.\n", cfg.double_click_window_ms, cfg.cooldown_ms);
-    println!("Rappel : chaque bouton utilisé ici est aussi reçu par le jeu.\n");
+    println!("TEST MODE — {} ({})", d.display_name(), d.path.display());
+    println!("Nothing is executed: recognised gestures are only displayed.");
+    println!("Double-click delay: {} ms. Cooldown after an action: {} ms.\n", cfg.double_click_window_ms, cfg.cooldown_ms);
+    println!("Reminder: the game also receives every button used here.\n");
 
     if available.is_empty() {
-        return Err("aucun raccourci utilisable : la manette n'annonce aucun des codes demandés. Lance « cds-probe identify » pour connaître ses codes.".into());
+        return Err("no usable shortcut: the controller reports none of the requested buttons. Run \"cds-probe identify\" to see its buttons.".into());
     }
-    println!("Raccourcis testés :");
+    println!("Shortcuts under test:");
     for s in &available {
         println!("  - {}", describe(*s));
         for t in s.targets() {
-            println!("      {} : {}", label(t), game_exposure(t));
+            println!("      {}: {}", label(t), t.game_exposure());
         }
     }
     for s in &missing {
-        let note = if user_specs { "IGNORÉ" } else { "non testé" };
-        println!("  - {note} : {} (la manette n'annonce pas ce code)", describe(*s));
+        let note = if user_specs { "IGNORED" } else { "not tested" };
+        println!("  - {note}: {} (the controller does not report this button)", describe(*s));
     }
     match emergency {
-        Some((a, b)) => println!("\nUrgence : maintenir {} + {} pendant {} s active ou désactive les raccourcis.", label(a), label(b), cfg.emergency_hold_ms / 1000),
-        None => println!("\nUrgence : aucune (View/Select et Menu/Start non annoncés). Utilise --urgence A+B."),
+        Some((a, b)) => println!(
+            "\nEmergency: hold {} + {} for {} s to turn shortcuts off / on.",
+            label(a),
+            label(b),
+            cfg.emergency_hold_ms / 1000
+        ),
+        None => println!("\nEmergency: none (View/Select and Menu/Start not reported). Use --emergency A+B."),
     }
 
     let t0 = monotonic_ms();
     let mut session = Session::new(cfg, available, emergency, &d.abs_info, t0);
     let issues = session.issues(emergency);
     if !issues.is_empty() {
-        println!("\nPoints d'attention :");
+        println!("\nWatch out:");
         for i in issues {
             println!("  - {i}");
         }
     }
-    println!("\nÀ toi : fais tes gestes. Ctrl+C pour quitter.\n");
+    println!("\nYour turn: make your gestures. Ctrl+C to quit.\n");
 
     let mut info = d.clone();
     let mut dev = open_checked(&info)?;
@@ -90,12 +94,12 @@ pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
                     for line in session.disconnect(monotonic_ms()) {
                         println!("{line}");
                     }
-                    println!("[!] Manette déconnectée : gestes en cours annulés. En attente de reconnexion…");
+                    println!("[!] Controller disconnected: gestures in progress cancelled. Waiting for it to come back...");
                     let identity = info.identity();
                     (info, dev) = wait_reconnect(&identity);
-                    println!("[ok] Manette reconnectée : {}", info.path.display());
+                    println!("[ok] Controller reconnected: {}", info.path.display());
                 }
-                Err(e) => return Err(format!("lecture impossible : {e}")),
+                Err(e) => return Err(format!("cannot read: {e}")),
             }
         }
         for line in session.tick(monotonic_ms()) {

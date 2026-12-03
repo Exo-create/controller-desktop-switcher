@@ -16,6 +16,7 @@ use wm::{detect, Environment, SessionEnv};
 
 use crate::devices::{plan_rescan, short_name, Slot};
 use crate::queue::{ActionQueue, HyprExecutor, LogFn, Request};
+use crate::Loaded;
 
 pub fn stdout_log() -> LogFn {
     let t0 = monotonic_ms();
@@ -30,13 +31,13 @@ pub fn single_instance_lock() -> Result<File, String> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let path = dir.join("cds-daemon.lock");
     if !path.exists() {
-        fs::write(&path, b"").map_err(|e| format!("création du verrou {} impossible : {e}", path.display()))?;
+        fs::write(&path, b"").map_err(|e| format!("cannot create the lock file {}: {e}", path.display()))?;
     }
-    let file = File::open(&path).map_err(|e| format!("ouverture du verrou {} impossible : {e}", path.display()))?;
+    let file = File::open(&path).map_err(|e| format!("cannot open the lock file {}: {e}", path.display()))?;
     // SAFETY: flock sur un descripteur valide ; le verrou est libéré à la fermeture du fichier.
     let r = unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX | libc::LOCK_NB) };
     if r != 0 {
-        return Err("cds-daemon tourne déjà (une seule instance à la fois). Arrête l'autre : systemctl --user stop cds-daemon".into());
+        return Err("cds-daemon is already running (one instance at a time). Stop it with: systemctl --user stop cds-daemon".into());
     }
     Ok(file)
 }
@@ -50,41 +51,51 @@ fn render(out: Output, cfg: &Config, device: &str, queue: &ActionQueue, log: &Lo
         Output::Suppressed { binding, reason, .. } => {
             let s = cfg.shortcuts[binding.0 as usize];
             let why = match reason {
-                SuppressReason::Cooldown => "temps de repos",
-                SuppressReason::RateLimit => "trop d'actions en une minute (protection contre les boucles)",
-                SuppressReason::Disabled => "raccourcis désactivés par la combinaison d'urgence",
+                SuppressReason::Cooldown => "cooldown",
+                SuppressReason::RateLimit => "too many actions in one minute (loop protection)",
+                SuppressReason::Disabled => "shortcuts turned off with the emergency combo",
             };
-            log(&format!("[IGNORÉ] {} ({device}) : {why}", s.gesture.describe()));
+            log(&format!("[IGNORED] {} ({device}): {why}", s.gesture.describe()));
         }
         Output::EmergencyToggled { enabled, .. } => log(&format!(
-            "[URGENCE] raccourcis {} ({device})",
-            if enabled { "RÉACTIVÉS" } else { "DÉSACTIVÉS — maintiens à nouveau la combinaison pour les réactiver" }
+            "[EMERGENCY] shortcuts {} ({device})",
+            if enabled { "back ON" } else { "OFF — hold the combo again to turn them back on" }
         )),
     }
 }
 
 const RESCAN_DELAYS_MS: [u64; 2] = [300, 1500];
 
-pub fn run(cfg: Config, cfg_path: &std::path::Path) -> Result<(), String> {
+pub fn run(loaded: Loaded) -> Result<(), String> {
     let _lock = single_instance_lock()?;
+    let cfg = loaded.config;
     let log = stdout_log();
-    log(&format!("cds-daemon {} — configuration {}", env!("CARGO_PKG_VERSION"), cfg_path.display()));
+    log(&format!("cds-daemon {} — configuration: {}", env!("CARGO_PKG_VERSION"), loaded.source));
+    if let Some(note) = &loaded.note {
+        log(&format!("note: {note}"));
+    }
     match cfg.mode {
-        Mode::Test => log("MODE TEST : les gestes sont reconnus et journalisés, aucune action n'est exécutée."),
-        Mode::Actif => log("MODE ACTIF : les actions sont exécutées."),
+        Mode::Active => log("Shortcuts are active."),
+        Mode::DryRun => log("DRY RUN: gestures are recognised and logged, nothing is executed."),
     }
     let env = SessionEnv::from_process();
     match detect(&env) {
-        Environment::Hyprland { socket } => log(&format!("Hyprland : socket {}", socket.display())),
-        Environment::Unsupported { reason } => log(&format!("[!] {reason} Les actions échoueront tant que Hyprland n'est pas joignable.")),
+        Environment::Hyprland { socket } => log(&format!("Hyprland socket: {}", socket.display())),
+        Environment::Unsupported { reason } => log(&format!("[!] {reason} Actions will fail until Hyprland is reachable.")),
     }
-    log(&format!("bureau suivant / précédent : {}", cfg.cycle.describe()));
+    log(&format!("next / previous workspace: {}", cfg.cycle.describe()));
     for (i, s) in cfg.shortcuts.iter().enumerate() {
-        log(&format!("raccourci {} : {} → {}", i + 1, s.gesture.describe(), s.action.describe()));
+        log(&format!("shortcut #{}: {} → {}", i + 1, s.gesture.describe(), s.action.describe()));
     }
+    log(&format!(
+        "emergency: hold {} + {} for {} s to turn shortcuts off / on",
+        cfg.emergency.0.name(),
+        cfg.emergency.1.name(),
+        cfg.engine.emergency_hold_ms / 1000
+    ));
 
     let (queue, _worker) = ActionQueue::start(cfg.mode, Box::new(HyprExecutor::new(env, cfg.cycle)), Arc::clone(&log));
-    let mut watcher = HotplugWatcher::new().map_err(|e| format!("surveillance de /dev/input impossible : {e}"))?;
+    let mut watcher = HotplugWatcher::new().map_err(|e| format!("cannot watch /dev/input: {e}"))?;
     let mut slots: Vec<Slot> = Vec::new();
     let mut rescans: Vec<u64> = vec![monotonic_ms()];
     let mut reported: HashMap<PathBuf, String> = HashMap::new();
@@ -99,14 +110,14 @@ pub fn run(cfg: Config, cfg_path: &std::path::Path) -> Result<(), String> {
             let (to_open, skipped) = plan_rescan(&open, &found, &cfg);
             for (d, why) in skipped {
                 if reported.get(&d.path) != Some(&why) {
-                    log(&format!("manette ignorée : {} — {why}", short_name(d)));
+                    log(&format!("controller ignored: {} — {why}", short_name(d)));
                     reported.insert(d.path.clone(), why);
                 }
             }
             for d in to_open {
                 match Slot::open(d, &cfg) {
                     Ok((slot, notes)) => {
-                        log(&format!("[+] manette suivie (lecture seule) : {}", short_name(d)));
+                        log(&format!("[+] controller connected (read-only): {}", short_name(d)));
                         for n in notes {
                             log(&format!("    {n}"));
                         }
@@ -115,7 +126,7 @@ pub fn run(cfg: Config, cfg_path: &std::path::Path) -> Result<(), String> {
                     }
                     Err(why) => {
                         if reported.get(&d.path) != Some(&why) {
-                            log(&format!("manette non ouverte : {} — {why}", short_name(d)));
+                            log(&format!("controller not opened: {} — {why}", short_name(d)));
                             reported.insert(d.path.clone(), why);
                         }
                     }
@@ -123,7 +134,7 @@ pub fn run(cfg: Config, cfg_path: &std::path::Path) -> Result<(), String> {
             }
             let waiting = slots.is_empty();
             if waiting && !waiting_announced {
-                log("aucune manette suivie pour l'instant : en attente d'un branchement…");
+                log("no controller yet: waiting for one to be plugged in...");
             }
             waiting_announced = waiting;
         }
@@ -135,7 +146,7 @@ pub fn run(cfg: Config, cfg_path: &std::path::Path) -> Result<(), String> {
         };
         let mut fds = vec![watcher.fd()];
         fds.extend(slots.iter().map(|s| s.dev.fd()));
-        let ready = wait_readable(&fds, timeout).map_err(|e| format!("attente des événements impossible : {e}"))?;
+        let ready = wait_readable(&fds, timeout).map_err(|e| format!("cannot wait for events: {e}"))?;
 
         if ready[0] && watcher.drain() {
             let t = monotonic_ms();
@@ -153,9 +164,9 @@ pub fn run(cfg: Config, cfg_path: &std::path::Path) -> Result<(), String> {
             match slot.read(now) {
                 Ok(outs) => outs.into_iter().for_each(|o| render(o, &cfg, &name, &queue, &log)),
                 Err(e) => {
-                    let why = if e.raw_os_error() == Some(libc::ENODEV) { "débranchée".to_string() } else { e.to_string() };
+                    let why = if e.raw_os_error() == Some(libc::ENODEV) { "unplugged".to_string() } else { e.to_string() };
                     slot.disconnect(now).into_iter().for_each(|o| render(o, &cfg, &name, &queue, &log));
-                    log(&format!("[-] manette perdue ({why}) : {name} — gestes en cours annulés"));
+                    log(&format!("[-] controller lost ({why}): {name} — gestures in progress cancelled"));
                     gone.push(i);
                 }
             }

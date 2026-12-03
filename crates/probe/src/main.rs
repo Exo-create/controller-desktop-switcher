@@ -13,6 +13,6 @@ fn main() {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("cds-probe : la version Windows est prévue après la version Linux (étape Windows).");
+    eprintln!("cds-probe: the Windows version comes after the Linux version.");
     std::process::exit(1);
 }
