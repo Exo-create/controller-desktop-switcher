@@ -221,6 +221,8 @@ pub struct App {
     pub shortcut_sel: usize,
     pub setting_sel: usize,
     pub wizard: Option<Wizard>,
+    /// Action déjà choisie (raccourci ajouté depuis l'onglet Apps) : l'assistant saute l'étape « action ».
+    pub wizard_preset: Option<Action>,
     pub windows: Vec<OpenWindow>,
     pub app_sel: usize,
     pub app_form: Option<AppForm>,
@@ -261,6 +263,7 @@ impl App {
             shortcut_sel: 0,
             setting_sel: 0,
             wizard: None,
+            wizard_preset: None,
             windows: Vec::new(),
             app_sel: 0,
             app_form: None,
@@ -336,7 +339,7 @@ impl App {
         let mut keys = match self.tab {
             Tab::Dashboard => vec![("t", "start/stop service"), ("r", "restart")],
             Tab::Shortcuts => vec![("a", "add"), ("d", "delete")],
-            Tab::Apps => vec![("a", "add"), ("n", "rename"), ("l", "launch"), ("f", "again"), ("d", "delete")],
+            Tab::Apps => vec![("Enter", "add shortcut"), ("a", "add app"), ("n", "rename"), ("l", "launch"), ("f", "again"), ("d", "delete")],
             Tab::Settings => vec![("↑/↓", "choose"), ("Enter", "change")],
         };
         keys.extend([("s", "save"), ("←/→", "tabs"), ("?", "help"), ("q", "quit")]);
@@ -360,7 +363,7 @@ impl App {
                 if target == button {
                     self.notify(Level::Warning, "The button to hold must be different: press another one.");
                 } else {
-                    self.wizard = Some(Wizard::Action { gesture: GestureSpec::Combo { hold: target, button }, sel: 0 });
+                    self.gesture_chosen(GestureSpec::Combo { hold: target, button });
                 }
             }
             _ => {}
@@ -439,7 +442,22 @@ impl App {
         Ok(())
     }
 
+    /// Geste choisi : action prédéfinie (depuis Apps) ou étape « que faire ? ».
+    fn gesture_chosen(&mut self, gesture: GestureSpec) {
+        match self.wizard_preset.take() {
+            Some(action) => self.finish(gesture, action),
+            None => self.wizard = Some(Wizard::Action { gesture, sel: 0 }),
+        }
+    }
+
+    /// Ouvre l'assistant pour donner un raccourci à l'application `index`.
+    pub fn start_app_shortcut(&mut self, index: usize) {
+        self.wizard_preset = Some(Action::FocusApp(index));
+        self.wizard = Some(Wizard::Button);
+    }
+
     fn finish(&mut self, gesture: GestureSpec, action: Action) {
+        self.wizard_preset = None;
         match self.add_shortcut(gesture, action) {
             Ok(()) => self.wizard = None,
             Err(e) => {
@@ -453,6 +471,7 @@ impl App {
         let Some(w) = self.wizard.clone() else { return };
         if key == Key::Esc {
             self.wizard = None;
+            self.wizard_preset = None;
             self.notify(Level::Info, "Cancelled.");
             return;
         }
@@ -465,11 +484,11 @@ impl App {
             Wizard::Button | Wizard::Hold { .. } => {}
             Wizard::Gesture { button, sel } => {
                 if key == Key::Enter {
-                    self.wizard = Some(match sel {
-                        0 => Wizard::Action { gesture: GestureSpec::Double(button), sel: 0 },
-                        1 => Wizard::Action { gesture: GestureSpec::Single(button), sel: 0 },
-                        _ => Wizard::Hold { button },
-                    });
+                    match sel {
+                        0 => self.gesture_chosen(GestureSpec::Double(button)),
+                        1 => self.gesture_chosen(GestureSpec::Single(button)),
+                        _ => self.wizard = Some(Wizard::Hold { button }),
+                    }
                 } else {
                     self.wizard = Some(Wizard::Gesture { button, sel: up_down(sel, GESTURE_CHOICES.len()) });
                 }
@@ -549,8 +568,8 @@ impl App {
         self.config.apps.push(AppSpec { name: name.clone(), class: w.class.clone(), launch: w.launch.clone(), if_focused: IfFocused::Back });
         self.app_sel = self.config.apps.len() - 1;
         let text = match &w.launch {
-            Some(_) => format!("Added {name}. Next: give it a shortcut in the Shortcuts tab."),
-            None => format!("Added {name}. Press l to set a launch command (optional), then add a shortcut."),
+            Some(_) => format!("Added {name}. Press Enter to give it a controller shortcut."),
+            None => format!("Added {name}. Press Enter to give it a shortcut (l: launch command, optional)."),
         };
         self.notify(Level::Success, text);
     }
@@ -635,7 +654,12 @@ impl App {
                     self.app_form = Some(AppForm::Edit { index: i, field: Field::Launch, text });
                 }
             }
-            Key::Char('f') | Key::Enter => {
+            Key::Enter | Key::Char('k') => {
+                if let Some(i) = selected {
+                    self.start_app_shortcut(i);
+                }
+            }
+            Key::Char('f') => {
                 if let Some(i) = selected {
                     let app = &mut self.config.apps[i];
                     app.if_focused = match app.if_focused {
@@ -794,7 +818,10 @@ impl App {
                         self.shortcut_sel = (self.shortcut_sel + 1).min(self.config.shortcuts.len() - 1)
                     }
                 }
-                Key::Char('a') => self.wizard = Some(Wizard::Button),
+                Key::Char('a') => {
+                    self.wizard_preset = None;
+                    self.wizard = Some(Wizard::Button);
+                }
                 Key::Char('d') | Key::Delete if self.shortcut_sel < self.config.shortcuts.len() => {
                     self.confirm = Some(Confirm::DeleteShortcut(self.shortcut_sel));
                 }
@@ -893,6 +920,7 @@ impl App {
                 ("", "The game also receives every press: prefer buttons your game does not use"),
             ],
             Tab::Apps => vec![
+                ("Enter", "give the selected app a controller shortcut (press the button, pick the gesture)"),
                 ("a", "add an app: open it first, then pick its window"),
                 ("n", "rename the selected app"),
                 ("l", "command that starts the app when it is closed (empty = never)"),
@@ -1359,6 +1387,34 @@ mod tests {
         }
         a.on_key(Key::Enter);
         assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Single(R3), action: Action::BackToGame });
+    }
+
+    #[test]
+    fn shortcut_from_the_apps_tab() {
+        let mut a = with_windows("appshortcut");
+        a.add_app_from_window(1);
+        assert!(a.status().contains("Press Enter"), "{}", a.status());
+        a.on_key(Key::Enter);
+        assert_eq!(a.wizard, Some(Wizard::Button));
+        a.on_press(A, "Xbox");
+        a.on_key(Key::Enter); // double click : pas d'étape « action »
+        assert!(a.wizard.is_none());
+        assert_eq!(a.config.shortcuts.last().unwrap(), &Shortcut { gesture: GestureSpec::Double(A), action: Action::FocusApp(0) });
+        assert_eq!(a.shortcuts_of_app(0), vec![GestureSpec::Double(A)]);
+        assert_eq!(a.tab, Tab::Apps);
+        // Combo depuis Apps, puis annulation : la prochaine fois depuis Shortcuts, l'action est redemandée.
+        a.on_key(Key::Char('k'));
+        a.on_press(A, "Xbox");
+        a.on_key(Key::Down);
+        a.on_key(Key::Down);
+        a.on_key(Key::Enter);
+        a.on_key(Key::Esc);
+        assert!(a.wizard_preset.is_none());
+        a.tab = Tab::Shortcuts;
+        a.on_key(Key::Char('a'));
+        a.on_press(A, "Xbox");
+        a.on_key(Key::Enter);
+        assert!(matches!(a.wizard, Some(Wizard::Action { .. })));
     }
 
     #[test]

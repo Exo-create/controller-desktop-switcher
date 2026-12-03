@@ -26,18 +26,17 @@ fn th() -> &'static Theme {
     theme::get()
 }
 
-/// Largeur maximale : sur un très grand terminal, l'interface reste un bloc compact centré.
-const MAX_WIDTH: u16 = 140;
-const MAX_HEIGHT: u16 = 46;
+/// En dessous de cette largeur, le détail passe sous la liste au lieu d'être à côté.
+const NARROW: u16 = 110;
 
-/// Hauteur utile du contenu d'un onglet (sans en-tête ni pied de page).
-fn body_height(app: &App) -> u16 {
-    let n = |len: usize| len as u16;
-    match app.tab {
-        Tab::Dashboard => MAX_HEIGHT,
-        Tab::Shortcuts => (2 * n(app.config.shortcuts.len()) + 1).max(10) + 3,
-        Tab::Apps => (2 * n(app.config.apps.len()) + 1).max(10) + 3 + 5,
-        Tab::Settings => n(crate::app::SETTINGS_COUNT) + 2 + 6,
+/// Liste et détail : côte à côte si la place le permet, sinon l'un sous l'autre.
+fn list_and_detail(area: Rect, detail_height: u16) -> (Rect, Rect) {
+    if area.width < NARROW {
+        let [list, detail] = Layout::vertical([Constraint::Min(5), Constraint::Length(detail_height)]).areas(area);
+        (list, detail)
+    } else {
+        let [list, detail] = Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)]).areas(area);
+        (list, detail)
     }
 }
 
@@ -75,11 +74,11 @@ fn border_type() -> BorderType {
 
 pub fn draw(f: &mut Frame, app: &App) {
     ROUNDED.store(app.shape().0 == Shape::Rounded, Ordering::Relaxed);
+    // Toute la fenêtre du terminal, avec une petite marge sur les côtés.
     let full = f.area();
-    let width = full.width.min(MAX_WIDTH);
-    let height = (3 + body_height(app) + 4).min(full.height);
-    let frame = Rect { x: full.x + (full.width - width) / 2, y: full.y, width, height };
-    let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(8), Constraint::Length(4)]).areas(frame);
+    let margin = if full.width >= 80 { 1 } else { 0 };
+    let frame = Rect { x: full.x + margin, width: full.width - 2 * margin, ..full };
+    let [header, body, footer] = Layout::vertical([Constraint::Length(4), Constraint::Min(8), Constraint::Length(4)]).areas(frame);
     draw_header(f, app, header);
     match app.tab {
         Tab::Dashboard => dashboard(f, app, body),
@@ -89,8 +88,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
     draw_footer(f, app, footer);
 
-    // Fenêtres surgissantes centrées sur le bloc de l'interface (au moins 24 lignes de haut).
-    let over = Rect { height: frame.height.max(24).min(full.height), ..frame };
+    let over = frame;
     if let Some(w) = &app.wizard {
         wizard(f, over, app, w);
     }
@@ -110,6 +108,25 @@ pub fn draw(f: &mut Frame, app: &App) {
 /// Bouton de manette affiché comme une touche arrondie : (R3).
 fn cap(t: Target) -> Vec<Span<'static>> {
     pill(short_name(t), th().keycap)
+}
+
+/// Bouton dans une liste : texte ambre en gras, sans fond. Une pastille pleine
+/// occupe toute la hauteur de la ligne : sur deux lignes voisines, elles se
+/// toucheraient (un terminal ne sait pas faire d'interligne).
+fn cap_outline(t: Target) -> Vec<Span<'static>> {
+    vec![Span::styled(short_name(t), th().warn.add_modifier(ratatui::style::Modifier::BOLD))]
+}
+
+fn caps_outline(g: GestureSpec) -> Vec<Span<'static>> {
+    match g {
+        GestureSpec::Single(t) | GestureSpec::Double(t) => cap_outline(t),
+        GestureSpec::Combo { hold, button } => {
+            let mut v = cap_outline(hold);
+            v.push(Span::raw(" + "));
+            v.extend(cap_outline(button));
+            v
+        }
+    }
 }
 
 fn caps(g: GestureSpec) -> Vec<Span<'static>> {
@@ -181,14 +198,22 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let rule = Block::default().borders(Borders::BOTTOM).border_style(t.border);
     let inner = rule.inner(area);
     f.render_widget(rule, area);
-    let [name_row, tabs_row] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(inner);
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(" ◆ Controller Desktop Switcher", t.title),
-            muted(format!("  v{}", env!("CARGO_PKG_VERSION"))),
-        ])),
-        name_row,
-    );
+    // Identité : manette (Nerd Font) ou losange, nom court « cds », nom complet, version.
+    let [name_row, _, tabs_row] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
+    let logo = if rounded() { "\u{f11b}" } else { "◆" };
+    let mut identity = vec![
+        Span::styled(format!(" {logo} "), t.warn.add_modifier(ratatui::style::Modifier::BOLD)),
+        Span::raw(""),
+    ];
+    identity.extend(pill("cds", t.badge(Badge::Accent)));
+    identity.extend([
+        Span::styled("  Controller Desktop Switcher", Style::new().add_modifier(ratatui::style::Modifier::BOLD)),
+        muted(format!("  v{}", env!("CARGO_PKG_VERSION"))),
+    ]);
+    if name_row.width >= 100 {
+        identity.push(muted("   ·   switch workspaces and apps from your controller, the game never notices"));
+    }
+    f.render_widget(Paragraph::new(Line::from(identity)), name_row);
     let mut badges = service_badge(app);
     badges.push(Span::raw("  "));
     badges.extend(config_badge(app));
@@ -239,9 +264,6 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
         Level::Success | Level::Info => spans.push(Span::styled(format!("  · {} ", n.age_text(now)), on(t.muted))),
         Level::Warning | Level::Error => spans.push(Span::styled("  · any key to dismiss ", on(t.muted))),
         Level::Pending => spans.push(Span::styled(" ", on(Style::new()))),
-    }
-    if let (Some(c), true) = (bg, rounded()) {
-        spans.push(Span::styled(CAP_RIGHT, Style::new().fg(c)));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -311,7 +333,7 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
     let pads = app.controllers.len().max(1) as u16;
     let shortcuts = app.config.shortcuts.len().max(1) as u16;
-    let top_h = 3.max(2 * shortcuts - 1).min(11) + 2;
+    let top_h = 3.max(shortcuts).min(10) + 2;
     let [top, controllers, bottom] =
         Layout::vertical([Constraint::Length(top_h), Constraint::Length(pads + 2), Constraint::Min(5)]).areas(area);
 
@@ -331,12 +353,8 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
         vec![Line::from(Span::styled("No shortcut yet: add one in the Shortcuts tab.", t.warn))]
     } else {
         let mut lines = Vec::new();
-        for (i, s) in app.config.shortcuts.iter().enumerate() {
-            // Une ligne vide entre deux raccourcis : les pastilles ne se touchent pas.
-            if i > 0 {
-                lines.push(Line::from(""));
-            }
-            let mut spans = caps(s.gesture);
+        for s in &app.config.shortcuts {
+            let mut spans = caps_outline(s.gesture);
             spans.push(muted(format!("  {}", gesture_word(s.gesture))));
             spans.push(Span::raw("  →  "));
             spans.push(Span::styled(app.config.describe_action(&s.action), t.ok));
@@ -381,26 +399,13 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(block("Last buttons")), presses);
 }
 
-/// Une ligne vide entre deux lignes du tableau (les pastilles ne se touchent pas) ;
-/// la bande de sélection reste sur une seule ligne. Indice affiché = 2 × indice.
-fn spaced(rows: Vec<Row<'static>>) -> Vec<Row<'static>> {
-    let mut out = Vec::with_capacity(rows.len() * 2);
-    for (i, r) in rows.into_iter().enumerate() {
-        if i > 0 {
-            out.push(Row::new(vec![Cell::from("")]));
-        }
-        out.push(r);
-    }
-    out
-}
-
 fn header_row(cols: &[&'static str]) -> Row<'static> {
     Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted))).collect::<Vec<_>>()).bottom_margin(1)
 }
 
 fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let [list, detail] = Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)]).areas(area);
+    let (list, detail) = list_and_detail(area, 9);
     if app.config.shortcuts.is_empty() {
         f.render_widget(
             Paragraph::new(Line::from(vec![Span::raw("No shortcut yet. Press "), Span::styled("a", t.accent), Span::raw(" to add one.")]))
@@ -415,18 +420,18 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             .enumerate()
             .map(|(i, s)| {
                 Row::new(vec![
-                    Cell::from(Line::from(caps(s.gesture))),
+                    Cell::from(Line::from(caps_outline(s.gesture))),
                     Cell::from(muted(gesture_word(s.gesture))),
                     Cell::from(Span::styled(app.config.describe_action(&s.action), t.ok)),
                 ])
                 .style(if i == app.shortcut_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(spaced(rows), [Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
+        let table = Table::new(rows, [Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
             .header(header_row(&["BUTTON", "GESTURE", "ACTION"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(focus_block("Shortcuts"));
-        let mut state = TableState::default().with_selected(Some(2 * app.shortcut_sel));
+        let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
     }
 
@@ -473,8 +478,8 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
 
 fn apps(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let [top, how, _] = Layout::vertical([Constraint::Length((app.config.apps.len() as u16).max(8) + 3), Constraint::Length(5), Constraint::Min(0)]).areas(area);
-    let [list, detail] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(top);
+    let [top, how] = Layout::vertical([Constraint::Min(8), Constraint::Length(5)]).areas(area);
+    let (list, detail) = list_and_detail(top, 9);
 
     if app.config.apps.is_empty() {
         f.render_widget(
@@ -498,7 +503,7 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                 let gestures = app.shortcuts_of_app(i);
                 let shortcut = match gestures.first() {
                     Some(g) => {
-                        let mut spans = caps(*g);
+                        let mut spans = caps_outline(*g);
                         if matches!(g, GestureSpec::Double(_)) {
                             spans.push(muted(" ×2"));
                         }
@@ -517,11 +522,11 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                 .style(if i == app.app_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(spaced(rows), [Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
+        let table = Table::new(rows, [Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
             .header(header_row(&["", "APP", "SHORTCUT"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(focus_block("Your apps"));
-        let mut state = TableState::default().with_selected(Some(2 * app.app_sel.min(app.config.apps.len() - 1)));
+        let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
         f.render_stateful_widget(table, list, &mut state);
         app_detail(f, app, detail);
     }
@@ -531,9 +536,9 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
             Line::from(vec![Span::styled("1", t.accent), Span::raw(" Open the app, press "), Span::styled("a", t.accent), Span::raw(" here and pick its window.")]),
             Line::from(vec![
                 Span::styled("2", t.accent),
-                Span::raw(" In Shortcuts, press "),
-                Span::styled("a", t.accent),
-                Span::raw(" and choose \"show an app...\". Then "),
+                Span::raw(" Select it, press "),
+                Span::styled("Enter", t.accent),
+                Span::raw(", then the controller button you want. "),
                 Span::styled("s", t.accent),
                 Span::raw(" to save."),
             ]),
@@ -557,7 +562,13 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     }];
     let gestures = app.shortcuts_of_app(i);
     if gestures.is_empty() {
-        lines.push(Line::from(vec![label("Shortcut"), Span::styled("none: add one in Shortcuts (\"show an app...\")", t.bad)]));
+        lines.push(Line::from(vec![
+            label("Shortcut"),
+            Span::styled("none yet", t.bad),
+            muted("  · press "),
+            Span::styled("Enter", t.accent),
+            muted(" to add one"),
+        ]));
     } else {
         for g in gestures {
             let mut spans = vec![label("Shortcut")];
@@ -818,7 +829,7 @@ mod tests {
     #[test]
     fn dashboard_shows_badges_shortcuts_and_activity() {
         let s = screen(&app());
-        for needle in ["SERVICE ON", "SAVED", "Your shortcuts", " R3 ", "next workspace", "v0.56.2", "built-in defaults", "Xbox Series", "Activity", "Last buttons"] {
+        for needle in ["SERVICE ON", "SAVED", "Your shortcuts", "R3", "next workspace", "v0.56.2", "built-in defaults", "Xbox Series", "Activity", "Last buttons"] {
             assert!(s.contains(needle), "missing {needle:?}\n{s}");
         }
     }
@@ -903,6 +914,21 @@ mod tests {
         assert!(s.contains(CAP_LEFT) && s.contains(CAP_RIGHT) && s.contains("╭"), "Nerd Font: pills and rounded corners\n{s}");
         a.config.look = config::Look::Square;
         assert!(!screen(&a).contains(CAP_LEFT), "Settings can force square");
+    }
+
+    #[test]
+    fn narrow_terminal_stacks_the_detail_under_the_list() {
+        let mut a = app();
+        a.on_key(Key::Char('2'));
+        let mut term = Terminal::new(TestBackend::new(90, 40)).unwrap();
+        term.draw(|f| draw(f, &a)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let row_of = |needle: &str| {
+            (0..buf.area.height).find(|&y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().contains(needle))
+        };
+        let list = row_of("Shortcuts ─").expect("list title");
+        let detail = row_of("Selected shortcut").expect("detail title");
+        assert!(detail > list + 3, "detail below the list on a narrow terminal");
     }
 
     #[test]

@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "cds-config"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "cds-gestures",
  "cds-input",
@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "cds-daemon"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -52,18 +52,18 @@ dependencies = [
 
 [[package]]
 name = "cds-gestures"
-version = "0.6.1"
+version = "0.7.0"
 
 [[package]]
 name = "cds-input"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "cds-probe"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "cds-tui"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "cds-wm"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "cds-config",
  "serde",

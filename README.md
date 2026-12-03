@@ -25,7 +25,7 @@ Run `cds` in a terminal. The top bar always shows whether the service runs and w
 
 - **Dashboard**: service status, Hyprland, your shortcuts at a glance, connected controllers, activity log (service actions and messages of this window), last buttons pressed. `t` starts / stops the service, `r` restarts it.
 - **Shortcuts**: `a` adds a shortcut — press the button on your controller, choose the gesture (double click, single click, combo), choose the action (workspace, "show an app...", "back to the game"). `d` deletes.
-- **Apps**: open the app (Discord, browser...), press `a` and pick its window. `n` renames, `l` sets the command that starts it when it is closed (filled in for you when possible), `f` chooses what a second press does (go back to the game, or stay), `d` deletes.
+- **Apps**: open the app (Discord, browser...), press `a` and pick its window. Then `Enter` on it and press the controller button you want: that is its shortcut. `n` renames, `l` sets the command that starts it when it is closed (filled in for you when possible), `f` chooses what a second press does (go back to the game, or stay), `d` deletes.
 - **Settings**: look (rounded or square, see below), double-click delay, pause between actions, current screen or all screens, emergency hold time... `Enter` to change a value with `←` / `→`, `Enter` again when done.
 - `←` / `→` (or `Tab`, `1`-`4`) switch tabs everywhere. `s` saves and applies: "Saved and applied" only appears once the service is seen running with the new settings. `q` quits (asks first if something is not saved). Deleting always asks for confirmation.
 
@@ -46,7 +46,7 @@ Run `cds` in a terminal. The top bar always shows whether the service runs and w
 ### Showing an app and going back to the game
 
 1. Open Discord, then in `cds` → **Apps**: `a`, pick the Discord window.
-2. **Shortcuts**: `a`, press a button (for example View + R3 as a combo), action "show an app..." → Discord. `s` to save.
+2. Still in **Apps**, `Enter` on Discord, press a controller button and pick the gesture (for example View + R3 as a combo). `s` to save.
 
 In game, the shortcut brings Discord to the front (Hyprland switches to its workspace, or opens it from a special workspace). If Discord is closed, it is started. Pressing the same shortcut again goes back to the window you were on (the game). A "back to the game" shortcut does the same from anywhere; without a remembered window it picks a Steam game window (`steam_app_*`), then a fullscreen window, then the previous workspace.
 

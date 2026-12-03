@@ -26,7 +26,7 @@ cds
 - [ ] 2.3b `systemctl --user stop cds-daemon`, then `s` in cds: no "applied", a warning says the service is stopped.
 - [ ] 2.3c `←` / `→` move between all four tabs, including out of Settings. `?` shows the help of the current tab.
 - [ ] 2.4 Apps tab (Discord open): `a` lists the open windows, Enter on Discord adds it with a launch command; `l` shows that command.
-- [ ] 2.5 Shortcuts tab: add a shortcut with "show an app..." → Discord; the list shows "show Discord".
+- [ ] 2.5 Apps tab: `Enter` on Discord, press a button, pick a gesture: the app shows its shortcut; Shortcuts lists "show Discord".
 - [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks "save and quit / quit / stay".
 
 ## 3. Shortcuts (watch the dashboard log or `journalctl --user -u cds-daemon -f`)
