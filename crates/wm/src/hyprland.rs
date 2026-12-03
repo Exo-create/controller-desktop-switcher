@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use config::{Action, Cycle};
 use serde::Deserialize;
 
-use crate::focus::Client;
+use crate::focus::{Client, Desktop};
 use crate::{detect, Environment, SessionEnv, WmError};
 
 /// Syntaxe des commandes `dispatch`.
@@ -279,6 +279,46 @@ impl HyprlandClient {
             last_refusal = Some(WmError::Refused { request: req, response });
         }
         Err(last_refusal.expect("two attempts were made"))
+    }
+}
+
+impl Desktop for HyprlandClient {
+    fn clients(&self) -> Result<Vec<crate::focus::Client>, WmError> {
+        HyprlandClient::clients(self)
+    }
+
+    fn active_window(&self) -> Result<Option<crate::focus::Client>, WmError> {
+        HyprlandClient::active_window(self)
+    }
+
+    /// Focus d'une fenêtre ; si elle est dans un espace spécial fermé, on l'ouvre puis on réessaie.
+    fn focus(&self, target: &crate::focus::Client) -> Result<String, WmError> {
+        self.send(&Command::focus_window(&target.address))?;
+        if let Some(special) = target.special_workspace() {
+            let now = HyprlandClient::active_window(self)?;
+            if now.as_ref().map(|c| c.address.as_str()) != Some(target.address.as_str()) {
+                self.send(&Command::toggle_special(special))?;
+                self.send(&Command::focus_window(&target.address))?;
+            }
+        }
+        Ok(String::new())
+    }
+
+    fn launch(&self, command: &str) -> Result<(), WmError> {
+        self.send(&Command::launch(command)).map(|_| ())
+    }
+
+    fn workspace(&self, action: &Action) -> Result<String, WmError> {
+        let before = self.active_workspace().ok().map(|w| w.id);
+        self.execute(action)?;
+        let after = self.active_workspace().ok().map(|w| w.id);
+        let show = |w: Option<i64>| w.map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+        Ok(format!("workspace {} → {}", show(before), show(after)))
+    }
+
+    fn no_game_known(&self) -> Result<String, WmError> {
+        self.execute(&Action::LastWorkspace)?;
+        Ok("no game window known: previous workspace".into())
     }
 }
 

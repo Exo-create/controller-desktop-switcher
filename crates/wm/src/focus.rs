@@ -9,7 +9,6 @@ use std::cell::RefCell;
 use config::{Action, AppSpec, IfFocused};
 use serde::{Deserialize, Deserializer};
 
-use crate::hyprland::{Command, HyprlandClient};
 use crate::WmError;
 
 /// Bureau d'une fenêtre.
@@ -167,21 +166,37 @@ pub fn plan_back(remembered: Option<&str>, apps: &[AppSpec], clients: &[Client],
     BackPlan::PreviousWorkspace
 }
 
+/// Ce qu'un système de fenêtres doit savoir faire (Hyprland, Windows).
+pub trait Desktop {
+    /// Fenêtres ouvertes.
+    fn clients(&self) -> Result<Vec<Client>, WmError>;
+    /// Fenêtre active, `None` s'il n'y en a pas.
+    fn active_window(&self) -> Result<Option<Client>, WmError>;
+    /// Met la fenêtre au premier plan. Renvoie une précision pour le journal (vide si rien à dire).
+    fn focus(&self, target: &Client) -> Result<String, WmError>;
+    /// Lance une commande (application fermée).
+    fn launch(&self, command: &str) -> Result<(), WmError>;
+    /// Action de bureau (suivant, précédent, numéro) ; compte rendu lisible.
+    fn workspace(&self, action: &Action) -> Result<String, WmError>;
+    /// Retour au jeu sans fenêtre de jeu connue.
+    fn no_game_known(&self) -> Result<String, WmError>;
+}
+
 /// Exécute toutes les actions, avec la mémoire de la fenêtre « jeu ».
 #[derive(Debug)]
-pub struct Focuser {
-    client: HyprlandClient,
+pub struct Focuser<D: Desktop> {
+    desktop: D,
     apps: Vec<AppSpec>,
     game: RefCell<Option<String>>,
 }
 
-impl Focuser {
-    pub fn new(client: HyprlandClient, apps: Vec<AppSpec>) -> Self {
-        Self { client, apps, game: RefCell::new(None) }
+impl<D: Desktop> Focuser<D> {
+    pub fn new(desktop: D, apps: Vec<AppSpec>) -> Self {
+        Self { desktop, apps, game: RefCell::new(None) }
     }
 
-    pub fn client(&self) -> &HyprlandClient {
-        &self.client
+    pub fn desktop(&self) -> &D {
+        &self.desktop
     }
 
     /// Fenêtre mémorisée comme « jeu », s'il y en a une.
@@ -190,11 +205,11 @@ impl Focuser {
     }
 
     pub fn clients(&self) -> Result<Vec<Client>, WmError> {
-        self.client.clients()
+        self.desktop.clients()
     }
 
     pub fn active_window(&self) -> Result<Option<Client>, WmError> {
-        self.client.active_window()
+        self.desktop.active_window()
     }
 
     /// Exécute une action et renvoie un compte rendu lisible.
@@ -205,13 +220,7 @@ impl Focuser {
                 self.focus_app(app)
             }
             Action::BackToGame => self.back_to_game(),
-            _ => {
-                let before = self.client.active_workspace().ok().map(|w| w.id);
-                self.client.execute(action)?;
-                let after = self.client.active_workspace().ok().map(|w| w.id);
-                let show = |w: Option<i64>| w.map(|i| i.to_string()).unwrap_or_else(|| "?".into());
-                Ok(format!("workspace {} → {}", show(before), show(after)))
-            }
+            _ => self.desktop.workspace(action),
         }
     }
 
@@ -223,8 +232,8 @@ impl Focuser {
                 if let Some(addr) = remember {
                     *self.game.borrow_mut() = Some(addr);
                 }
-                self.show(&target)?;
-                Ok(format!("{} shown", target.label()))
+                let how = self.desktop.focus(&target)?;
+                Ok(format!("{} shown{}", target.label(), how))
             }
             FocusPlan::Back => {
                 let report = self.back_to_game()?;
@@ -235,7 +244,7 @@ impl Focuser {
                 if let Some(a) = active.filter(|a| !a.is_any_app(&self.apps)) {
                     *self.game.borrow_mut() = Some(a.address);
                 }
-                self.client.send(&Command::launch(&cmd))?;
+                self.desktop.launch(&cmd)?;
                 Ok(format!("{} was not open: started \"{cmd}\"", app.name))
             }
             FocusPlan::NotRunning => Ok(format!("{} is not open and has no launch command", app.name)),
@@ -248,28 +257,12 @@ impl Focuser {
         let remembered = self.remembered();
         match plan_back(remembered.as_deref(), &self.apps, &clients, active.as_ref()) {
             BackPlan::Focus { target, why } => {
-                self.show(&target)?;
-                Ok(format!("back to {} ({why})", target.label()))
+                let how = self.desktop.focus(&target)?;
+                Ok(format!("back to {} ({why}){how}", target.label()))
             }
             BackPlan::AlreadyThere => Ok("the game already has the focus".into()),
-            BackPlan::PreviousWorkspace => {
-                self.client.execute(&Action::LastWorkspace)?;
-                Ok("no game window known: previous workspace".into())
-            }
+            BackPlan::PreviousWorkspace => self.desktop.no_game_known(),
         }
-    }
-
-    /// Focus d'une fenêtre ; si elle est dans un espace spécial fermé, on l'ouvre puis on réessaie.
-    fn show(&self, target: &Client) -> Result<(), WmError> {
-        self.client.send(&Command::focus_window(&target.address))?;
-        if let Some(special) = target.special_workspace() {
-            let now = self.active_window()?;
-            if now.as_ref().map(|c| c.address.as_str()) != Some(target.address.as_str()) {
-                self.client.send(&Command::toggle_special(special))?;
-                self.client.send(&Command::focus_window(&target.address))?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -387,6 +380,7 @@ mod tests {
     }
 
     /// Faux Hyprland avec état : la fenêtre active suit les `focus` reçus.
+    #[cfg(unix)]
     fn fake(name: &str, start_active: &str, clients_json: &'static str) -> crate::hyprland::tests::FakeHyprland {
         use std::sync::{Arc, Mutex};
         let active = Arc::new(Mutex::new(start_active.to_string()));
@@ -413,10 +407,12 @@ mod tests {
         })
     }
 
+    #[cfg(unix)]
     const CLIENTS: &str = r#"[{"address":"0xgame","class":"steam_app_42","title":"Game","workspace":{"id":1,"name":"1"},"focusHistoryID":0},
         {"address":"0xd1","class":"discord","title":"Discord","workspace":{"id":2,"name":"2"},"focusHistoryID":1}]"#;
 
     #[test]
+    #[cfg(unix)]
     fn focus_then_back_against_fake_hyprland() {
         let hypr = fake("focus", "0xgame", CLIENTS);
         let f = Focuser::new(hypr.client(), apps());
@@ -432,6 +428,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn launch_against_fake_hyprland() {
         let hypr = fake("launch", "0xgame", r#"[{"address":"0xgame","class":"steam_app_42","title":"Game"}]"#);
         let f = Focuser::new(hypr.client(), apps());

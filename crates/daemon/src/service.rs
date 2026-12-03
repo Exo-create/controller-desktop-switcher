@@ -9,13 +9,13 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use config::{Config, Mode};
-use gestures::{Output, SuppressReason};
+use config::Mode;
 use input::linux::{enumerate, monotonic_ms, wait_readable, HotplugWatcher};
 use wm::{detect, Environment, SessionEnv};
 
 use crate::devices::{plan_rescan, short_name, Slot};
-use crate::queue::{ActionQueue, HyprExecutor, LogFn, Request};
+use crate::outputs::render;
+use crate::queue::{ActionQueue, HyprExecutor, LogFn};
 use crate::Loaded;
 
 pub fn stdout_log() -> LogFn {
@@ -40,28 +40,6 @@ pub fn single_instance_lock() -> Result<File, String> {
         return Err("cds-daemon is already running (one instance at a time). Stop it with: systemctl --user stop cds-daemon".into());
     }
     Ok(file)
-}
-
-fn render(out: Output, cfg: &Config, device: &str, queue: &ActionQueue, log: &LogFn) {
-    match out {
-        Output::Gesture { binding, .. } => {
-            let s = cfg.shortcuts[binding.0 as usize];
-            queue.submit(Request { action: s.action, label: cfg.describe_action(&s.action), origin: format!("{} ({device})", s.gesture.describe()) });
-        }
-        Output::Suppressed { binding, reason, .. } => {
-            let s = cfg.shortcuts[binding.0 as usize];
-            let why = match reason {
-                SuppressReason::Cooldown => "cooldown",
-                SuppressReason::RateLimit => "too many actions in one minute (loop protection)",
-                SuppressReason::Disabled => "shortcuts turned off with the emergency combo",
-            };
-            log(&format!("[IGNORED] {} ({device}): {why}", s.gesture.describe()));
-        }
-        Output::EmergencyToggled { enabled, .. } => log(&format!(
-            "[EMERGENCY] shortcuts {} ({device})",
-            if enabled { "back ON" } else { "OFF — hold the combo again to turn them back on" }
-        )),
-    }
 }
 
 const RESCAN_DELAYS_MS: [u64; 2] = [300, 1500];

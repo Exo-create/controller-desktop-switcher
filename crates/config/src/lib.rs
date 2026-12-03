@@ -437,6 +437,18 @@ pub fn is_legacy_french(text: &str) -> bool {
 
 impl Config {
     /// Valeurs intégrées.
+    /// Réglages par défaut du système courant : sous Windows, pas de bureaux virtuels,
+    /// donc un seul raccourci par défaut (double clic R3 → retour au jeu).
+    pub fn platform_defaults() -> Config {
+        if cfg!(windows) {
+            let mut c = Config::defaults();
+            c.shortcuts = vec![Shortcut { gesture: GestureSpec::Double(Target::Key(0x13e)), action: Action::BackToGame, enabled: true }];
+            c
+        } else {
+            Config::defaults()
+        }
+    }
+
     pub fn defaults() -> Config {
         Config::from_toml(DEFAULT_TOML).expect("built-in defaults are valid")
     }
@@ -745,14 +757,14 @@ pub struct Loaded {
 /// français : mis de côté automatiquement, valeurs intégrées utilisées.
 pub fn load(path: &Path) -> Result<Loaded, String> {
     if !path.exists() {
-        return Ok(Loaded { config: Config::defaults(), source: "built-in defaults".into(), note: None });
+        return Ok(Loaded { config: Config::platform_defaults(), source: "built-in defaults".into(), note: None });
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if is_legacy_french(&text) {
         let old = path.with_extension("toml.old-french");
         std::fs::rename(path, &old).map_err(|e| format!("cannot move the old configuration aside: {e}"))?;
         return Ok(Loaded {
-            config: Config::defaults(),
+            config: Config::platform_defaults(),
             source: "built-in defaults".into(),
             note: Some(format!("old configuration format moved to {} (built-in defaults are used now)", old.display())),
         });
@@ -780,6 +792,18 @@ pub fn save(config: &Config, path: &Path) -> Result<(), String> {
 }
 
 /// `$XDG_CONFIG_HOME/controller-desktop-switcher/config.toml`, sinon `~/.config/…`.
+/// Fichier de configuration du système courant, d'après l'environnement :
+/// `%APPDATA%\controller-desktop-switcher\config.toml` sous Windows,
+/// `$XDG_CONFIG_HOME` (ou `~/.config`) `/controller-desktop-switcher/config.toml` ailleurs.
+pub fn platform_path() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    if cfg!(windows) {
+        Some(var("APPDATA")?.join("controller-desktop-switcher").join("config.toml"))
+    } else {
+        default_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref())
+    }
+}
+
 pub fn default_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     let base = match xdg_config_home.filter(|p| p.is_absolute()) {
         Some(p) => p.to_path_buf(),
@@ -924,7 +948,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cds-config-io-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("sub/config.toml");
-        assert_eq!(load(&path).unwrap().config, Config::defaults());
+        assert_eq!(load(&path).unwrap().config, Config::platform_defaults());
         assert!(!path.exists());
         let mut c = Config::defaults();
         c.cycle = Cycle::All;
@@ -940,6 +964,18 @@ mod tests {
         std::fs::write(&path, "[workspaces]\ncycle = \"x\"").unwrap();
         assert!(load(&path).unwrap_err().contains("not applied"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_defaults_only_use_what_windows_can_do() {
+        let c = Config::platform_defaults();
+        if cfg!(windows) {
+            assert_eq!(c.shortcuts.len(), 1);
+            assert_eq!(c.shortcuts[0].action, Action::BackToGame);
+        } else {
+            assert_eq!(c, Config::defaults());
+        }
+        assert_eq!(Config::from_toml(&c.to_toml()).unwrap(), c, "round trip");
     }
 
     #[test]

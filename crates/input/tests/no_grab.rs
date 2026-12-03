@@ -19,7 +19,18 @@ const FORBIDDEN: &[(&str, &str)] = &[
     ("SendInput", "injection d'entrées Windows"),
     ("keybd_event", "injection clavier Windows"),
     ("RIDEV_NOLEGACY", "blocage des entrées Windows"),
+    ("XInputSetState", "écriture vers une manette XInput (vibration)"),
+    ("XInputEnable", "coupure des manettes XInput pour les autres programmes"),
+    ("SetWindowsHookEx", "crochet global Windows"),
+    ("BlockInput", "blocage des entrées Windows"),
+    ("mouse_event", "injection souris Windows"),
+    ("SPI_SETFOREGROUNDLOCKTIMEOUT", "modification d'un réglage système de Windows"),
+    ("LockSetForegroundWindow", "verrouillage du premier plan pour les autres programmes"),
 ];
+
+/// Exception explicite, sur la ligne même : écriture dans un fichier qui n'est pas un
+/// périphérique (journal du service). Chaque usage reste visible à la relecture.
+const ALLOWED_MARK: &str = "no_grab: allowed";
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
@@ -43,7 +54,7 @@ fn production_code(src: &str) -> String {
     body.lines()
         .filter(|l| {
             let t = l.trim_start();
-            !(t.starts_with("//") || t.starts_with("///") || t.starts_with("//!"))
+            !(t.starts_with("//") || t.starts_with("///") || t.starts_with("//!") || l.contains(ALLOWED_MARK))
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -77,4 +88,6 @@ fn the_guard_itself_detects_violations() {
     let ok = "/// EVIOCGRAB est interdit\nfn f() {}\n#[cfg(test)]\nmod t { const X: &str = \"O_RDWR\"; }";
     assert!(!production_code(ok).contains("EVIOCGRAB"));
     assert!(!production_code(ok).contains("O_RDWR"));
+    let marked = "let f = o.append(true).open(p); // no_grab: allowed (log file, not a device)\nfn g() { x.append(true); }";
+    assert_eq!(production_code(marked).matches(".append(true)").count(), 1, "only the marked line is exempt");
 }

@@ -1,0 +1,15 @@
+[package]
+name = "cds-platform"
+description = "Controller Desktop Switcher: service control on Windows (single instance, stop, autostart, log file)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "platform"
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading"] }

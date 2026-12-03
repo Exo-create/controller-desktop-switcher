@@ -1,17 +1,24 @@
-//! Pilotage des bureaux virtuels.
+//! Pilotage des fenêtres et des bureaux : Hyprland (Linux), Windows (focus seulement).
 //!
 //! Étape 3 : Hyprland, par son socket de commandes officiel. Chaque requête
 //! ouvre une connexion, écrit, lit la réponse avec un délai maximal, puis
 //! ferme : Hyprland traite ce socket de façon synchrone, une connexion
 //! laissée ouverte pourrait le figer.
 
+#[cfg(unix)]
 mod env;
 mod focus;
+#[cfg(unix)]
 mod hyprland;
+pub mod windows;
 
+#[cfg(unix)]
 pub use env::{candidate_sockets, detect, Environment, SessionEnv};
-pub use focus::{plan_back, plan_focus, BackPlan, Client, FocusPlan, Focuser, WorkspaceRef};
+pub use focus::{plan_back, plan_focus, BackPlan, Client, Desktop, FocusPlan, Focuser, WorkspaceRef};
+#[cfg(unix)]
 pub use hyprland::{dispatch_command, lua_string, parse_version, Command, HyprlandClient, Syntax, Workspace};
+#[cfg(windows)]
+pub use windows::WinDesktop;
 
 use std::fmt;
 
@@ -28,6 +35,10 @@ pub enum WmError {
     Refused { request: String, response: String },
     /// Réponse illisible.
     Parse(String),
+    /// Impossible sur ce système (par exemple les bureaux virtuels sous Windows).
+    Unsupported(String),
+    /// Le système a refusé (par exemple Windows qui bloque le passage au premier plan).
+    Denied(String),
 }
 
 impl fmt::Display for WmError {
@@ -40,6 +51,8 @@ impl fmt::Display for WmError {
                 write!(f, "Hyprland refused \"{request}\": {}", response.trim())
             }
             WmError::Parse(e) => write!(f, "unreadable answer from Hyprland: {e}"),
+            WmError::Unsupported(e) => write!(f, "not available here: {e}"),
+            WmError::Denied(e) => write!(f, "{e}"),
         }
     }
 }

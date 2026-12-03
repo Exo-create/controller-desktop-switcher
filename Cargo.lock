@@ -46,6 +46,7 @@ dependencies = [
  "cds-config",
  "cds-gestures",
  "cds-input",
+ "cds-platform",
  "cds-wm",
  "libc",
 ]
@@ -59,6 +60,14 @@ name = "cds-input"
 version = "0.8.0"
 dependencies = [
  "libc",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "cds-platform"
+version = "0.8.0"
+dependencies = [
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -69,6 +78,7 @@ dependencies = [
  "cds-gestures",
  "cds-input",
  "libc",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -89,6 +99,7 @@ dependencies = [
  "cds-config",
  "serde",
  "serde_json",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

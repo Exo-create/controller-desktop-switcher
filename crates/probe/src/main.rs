@@ -11,8 +11,16 @@ fn main() {
     std::process::exit(linux_main::run(std::env::args().skip(1).collect()));
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod windows_main;
+
+#[cfg(windows)]
 fn main() {
-    eprintln!("cds-probe: the Windows version comes after the Linux version.");
+    std::process::exit(windows_main::run(std::env::args().skip(1).collect()));
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn main() {
+    eprintln!("cds-probe: this system is not supported (Linux or Windows).");
     std::process::exit(1);
 }

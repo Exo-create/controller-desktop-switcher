@@ -7,7 +7,10 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
-use config::{Action, AppSpec, Cycle, Mode};
+use config::{Action, AppSpec, Mode};
+#[cfg(unix)]
+use config::Cycle;
+#[cfg(unix)]
 use wm::{Focuser, HyprlandClient, SessionEnv, WmError};
 
 pub type LogFn = Arc<dyn Fn(&str) + Send + Sync>;
@@ -21,19 +24,22 @@ pub trait Executor {
 
 /// Exécuteur réel : Hyprland, retrouvé à la demande (il peut démarrer après le service).
 /// La fenêtre « jeu » mémorisée survit tant que Hyprland reste joignable.
+#[cfg(unix)]
 pub struct HyprExecutor {
     env: SessionEnv,
     cycle: Cycle,
     apps: Vec<AppSpec>,
-    focuser: Option<Focuser>,
+    focuser: Option<Focuser<HyprlandClient>>,
 }
 
+#[cfg(unix)]
 impl HyprExecutor {
     pub fn new(env: SessionEnv, cycle: Cycle, apps: Vec<AppSpec>) -> Self {
         Self { env, cycle, apps, focuser: None }
     }
 }
 
+#[cfg(unix)]
 impl Executor for HyprExecutor {
     fn run(&mut self, action: &Action) -> Result<String, String> {
         if self.focuser.is_none() {
@@ -56,6 +62,27 @@ impl Executor for HyprExecutor {
 
 /// Demande d'action, avec son origine pour le journal.
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Exécuteur réel sous Windows : fenêtres et premier plan (pas de bureaux virtuels).
+#[cfg(windows)]
+pub struct WinExecutor {
+    focuser: wm::Focuser<wm::WinDesktop>,
+}
+
+#[cfg(windows)]
+impl WinExecutor {
+    pub fn new(apps: Vec<AppSpec>) -> Self {
+        Self { focuser: wm::Focuser::new(wm::WinDesktop, apps) }
+    }
+}
+
+#[cfg(windows)]
+impl Executor for WinExecutor {
+    fn run(&mut self, action: &Action) -> Result<String, String> {
+        let start = Instant::now();
+        self.focuser.run(action).map(|r| format!("{r} ({} ms)", start.elapsed().as_millis())).map_err(|e| e.to_string())
+    }
+}
+
 pub struct Request {
     pub action: Action,
     /// Description de l'action pour le journal (avec le nom réel de l'application).

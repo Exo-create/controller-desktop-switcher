@@ -6,6 +6,7 @@
 //! - aucune écriture vers un périphérique, aucune manette virtuelle.
 
 pub mod codes;
+pub mod xinput;
 
 #[cfg(target_os = "linux")]
 pub mod linux;

@@ -4,15 +4,40 @@
 mod check;
 #[cfg(target_os = "linux")]
 mod devices;
+mod outputs;
 mod queue;
 #[cfg(target_os = "linux")]
 mod service;
+#[cfg(windows)]
+mod win;
+mod xslots;
 
 use std::path::{Path, PathBuf};
 
 use config::{load, Action, Config, Mode, DEFAULT_TOML};
 pub use config::Loaded;
 
+#[cfg(windows)]
+const USAGE: &str = "\
+cds-daemon — show your apps and go back to the game with your controller (Windows)
+
+USAGE
+  cds-daemon start                   Start the service in the background (and with Windows from now on)
+  cds-daemon stop                    Stop the service (and no longer start it with Windows)
+  cds-daemon status                  Is it running? Does it start with Windows? Where is the log?
+  cds-daemon check                   Check configuration, controllers and apps (executes nothing)
+  cds-daemon action <action>         Run ONE action now: focus_app NAME, back_to_game
+  cds-daemon                         Run in this console (Ctrl+C to stop), for testing
+  cds-daemon --dry-run               Same, but gestures are only logged, nothing is executed
+  cds-daemon init-config [--force]   Write the default configuration file (optional, for customising)
+
+OPTION
+  --config FILE                      Use another configuration file
+
+Most people only need the cds window: it starts and stops the service for you.
+";
+
+#[cfg(not(windows))]
 const USAGE: &str = "\
 cds-daemon — switch workspaces with your controller (Hyprland)
 
@@ -33,9 +58,7 @@ fn config_path(args: &[String]) -> Result<PathBuf, String> {
     if let Some(i) = args.iter().position(|a| a == "--config") {
         return args.get(i + 1).map(PathBuf::from).ok_or_else(|| "missing path after --config".into());
     }
-    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
-    config::default_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref())
-        .ok_or_else(|| "cannot find the configuration folder (HOME is not set).".into())
+    config::platform_path().ok_or_else(|| "cannot find the configuration folder (HOME or APPDATA is not set).".into())
 }
 
 fn write_default(path: &Path, force: bool) -> Result<(), String> {
@@ -50,7 +73,8 @@ fn write_default(path: &Path, force: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    std::fs::write(path, DEFAULT_TOML).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    let text = if cfg!(windows) { Config::platform_defaults().to_toml() } else { DEFAULT_TOML.to_string() };
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 pub fn parse_action(args: &[String], cfg: &Config) -> Result<Action, String> {
@@ -91,6 +115,16 @@ fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
     if before.id == after.id {
         println!("Note: the workspace did not change (for example \"next workspace\" with a single open workspace on this screen).");
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
+    if !matches!(action, Action::FocusApp(_) | Action::BackToGame) {
+        return Err("virtual desktops are not supported on Windows: use focus_app NAME or back_to_game.".into());
+    }
+    let report = wm::Focuser::new(wm::WinDesktop, cfg.apps.clone()).run(&action).map_err(|e| e.to_string())?;
+    println!("Action \"{}\": {report}", cfg.describe_action(&action));
     Ok(())
 }
 
@@ -147,8 +181,40 @@ fn real_main(args: Vec<String>) -> Result<(), String> {
             }
             service::run(loaded)
         }
-        #[cfg(not(target_os = "linux"))]
-        Some("check" | "action") | None => Err("the Windows version comes after the Linux version.".into()),
+        #[cfg(windows)]
+        Some("check") => {
+            let loaded = load(&path)?;
+            if let Some(note) = &loaded.note {
+                println!("Note: {note}");
+            }
+            print!("{}", win::check_report(&loaded.config, &loaded.source));
+            Ok(())
+        }
+        #[cfg(windows)]
+        Some("action") => {
+            let cfg = load(&path)?.config;
+            let action = parse_action(&positional[1..], &cfg)?;
+            run_action(action, &cfg)
+        }
+        #[cfg(windows)]
+        Some("start") => win::start(),
+        #[cfg(windows)]
+        Some("stop") => win::stop(),
+        #[cfg(windows)]
+        Some("status") => {
+            win::status();
+            Ok(())
+        }
+        #[cfg(windows)]
+        None => {
+            let mut loaded = load(&path)?;
+            if args.iter().any(|a| a == "--dry-run") {
+                loaded.config.mode = Mode::DryRun;
+            }
+            win::run(loaded, args.iter().any(|a| a == "--background"))
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        Some("check" | "action") | None => Err("this system is not supported (Linux with Hyprland, or Windows).".into()),
         Some(other) => Err(format!("unknown command \"{other}\".\n\n{USAGE}")),
     }
 }
