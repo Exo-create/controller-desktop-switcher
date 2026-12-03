@@ -1,0 +1,16 @@
+[package]
+name = "cds-wm"
+description = "Pilotage des bureaux virtuels et des fenêtres (Hyprland pour commencer)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "wm"
+path = "src/lib.rs"
+
+[dependencies]
+cds-config = { path = "../config" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

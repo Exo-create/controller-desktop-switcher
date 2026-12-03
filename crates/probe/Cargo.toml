@@ -11,6 +11,7 @@ name = "cds-probe"
 path = "src/main.rs"
 
 [dependencies]
+cds-config = { path = "../config" }
 cds-gestures = { path = "../gestures" }
 cds-input = { path = "../input" }
 libc = "0.2"

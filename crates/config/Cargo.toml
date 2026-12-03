@@ -1,0 +1,17 @@
+[package]
+name = "cds-config"
+description = "Configuration de Controller Desktop Switcher (TOML, validée)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "config"
+path = "src/lib.rs"
+
+[dependencies]
+cds-gestures = { path = "../gestures" }
+cds-input = { path = "../input" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

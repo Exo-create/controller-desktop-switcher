@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gestures", "crates/input", "crates/probe"]
+members = ["crates/gestures", "crates/input", "crates/config", "crates/wm", "crates/daemon", "crates/probe"]
 
 [workspace.package]
 version = "0.2.0"

@@ -4,7 +4,9 @@ use gestures::EngineConfig;
 use input::linux::{monotonic_ms, wait_readable, DeviceInfo};
 
 use super::monitor::{is_unplugged, open_checked, wait_reconnect};
-use super::session::{default_specs, parse_options, target_available, Options, Session, SpecKind, Target};
+use config::{GestureSpec, Target};
+
+use super::session::{default_specs, describe, game_exposure, label, parse_options, Options, Session};
 
 pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
     let Options { mut specs, emergency: emergency_arg, window_ms: window } = parse_options(args)?;
@@ -15,15 +17,15 @@ pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
     if !user_specs {
         specs = default_specs();
     }
-    let (available, missing): (Vec<SpecKind>, Vec<SpecKind>) =
-        specs.into_iter().partition(|s| s.targets().iter().all(|t| target_available(*t, keys, abs)));
+    let (available, missing): (Vec<GestureSpec>, Vec<GestureSpec>) =
+        specs.into_iter().partition(|s| s.targets().iter().all(|t| t.available(keys, abs)));
 
     let emergency = emergency_arg.or_else(|| {
         let (a, b) = (Target::Key(input::codes::BTN_SELECT), Target::Key(input::codes::BTN_START));
-        (target_available(a, keys, abs) && target_available(b, keys, abs)).then_some((a, b))
+        (a.available(keys, abs) && b.available(keys, abs)).then_some((a, b))
     });
     if let Some((a, b)) = emergency {
-        if !target_available(a, keys, abs) || !target_available(b, keys, abs) {
+        if !a.available(keys, abs) || !b.available(keys, abs) {
             return Err("la combinaison d'urgence utilise un code que cette manette n'annonce pas.".into());
         }
     }
@@ -44,17 +46,17 @@ pub fn run(d: &DeviceInfo, args: &[String]) -> Result<(), String> {
     }
     println!("Raccourcis testés :");
     for s in &available {
-        println!("  - {}", s.describe());
+        println!("  - {}", describe(*s));
         for t in s.targets() {
-            println!("      {} : {}", t.label(), t.game_exposure());
+            println!("      {} : {}", label(t), game_exposure(t));
         }
     }
     for s in &missing {
         let note = if user_specs { "IGNORÉ" } else { "non testé" };
-        println!("  - {note} : {} (la manette n'annonce pas ce code)", s.describe());
+        println!("  - {note} : {} (la manette n'annonce pas ce code)", describe(*s));
     }
     match emergency {
-        Some((a, b)) => println!("\nUrgence : maintenir {} + {} pendant {} s active ou désactive les raccourcis.", a.label(), b.label(), cfg.emergency_hold_ms / 1000),
+        Some((a, b)) => println!("\nUrgence : maintenir {} + {} pendant {} s active ou désactive les raccourcis.", label(a), label(b), cfg.emergency_hold_ms / 1000),
         None => println!("\nUrgence : aucune (View/Select et Menu/Start non annoncés). Utilise --urgence A+B."),
     }
 

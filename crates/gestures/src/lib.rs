@@ -7,6 +7,7 @@
 mod config;
 mod conflicts;
 mod engine;
+pub mod evdev;
 mod trigger;
 
 pub use config::{ConfigError, EngineConfig};
