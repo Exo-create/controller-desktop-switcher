@@ -16,6 +16,15 @@ cd controller-desktop-switcher
 
 That's it: the service is running and starts automatically with your session. No configuration needed.
 
+## The interface: `cds`
+
+Run `cds` in a terminal:
+
+- **Dashboard**: service status, Hyprland, connected controllers, live service log, last buttons pressed. `t` starts / stops the service, `r` restarts it.
+- **Shortcuts**: `a` adds a shortcut — press the button on your controller, choose the gesture (double click, single click, combo), choose the action. `d` deletes.
+- **Settings**: double-click delay, pause between actions, current screen or all screens, emergency hold time... `←` / `→` to change.
+- `s` saves and applies (the service restarts by itself). `q` quits.
+
 **Update:** `git pull && ./install.sh`  ·  **Uninstall:** `./uninstall.sh`
 
 ## Default shortcuts
@@ -40,7 +49,9 @@ systemctl --user start cds-daemon       # start again
 cds-daemon check                        # what is detected: Hyprland, controllers, shortcuts
 ```
 
-## Customising (optional)
+## Customising by hand (optional)
+
+Everything can be done in `cds`. If you prefer the file:
 
 ```bash
 cds-daemon init-config                  # writes ~/.config/controller-desktop-switcher/config.toml
@@ -85,6 +96,7 @@ crates/config/     validated TOML configuration
 crates/wm/         Hyprland control (official socket)
 crates/daemon/     cds-daemon service
 crates/probe/      cds-probe diagnostics
+crates/tui/        cds terminal interface (ratatui)
 packaging/         systemd user unit
 docs/              testing checklist, real-hardware results
 ```

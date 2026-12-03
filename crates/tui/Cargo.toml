@@ -1,0 +1,18 @@
+[package]
+name = "cds-tui"
+description = "cds: terminal interface for Controller Desktop Switcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "cds"
+path = "src/main.rs"
+
+[dependencies]
+cds-config = { path = "../config" }
+cds-gestures = { path = "../gestures" }
+cds-input = { path = "../input" }
+cds-wm = { path = "../wm" }
+ratatui = "0.29"

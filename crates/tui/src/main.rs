@@ -1,0 +1,97 @@
+//! cds : interface en terminal de Controller Desktop Switcher.
+
+mod app;
+#[cfg(target_os = "linux")]
+mod pads;
+#[cfg(target_os = "linux")]
+mod system;
+mod ui;
+
+#[cfg(target_os = "linux")]
+fn run() -> Result<(), String> {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use app::{App, Key, Service};
+    use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+
+    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let path = config::default_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref())
+        .ok_or("cannot find the configuration folder (HOME is not set)")?;
+    let (cfg, note) = match config::load(&path) {
+        Ok(l) => (l.config, l.note),
+        Err(e) => (config::Config::defaults(), Some(format!("Your configuration file has an error, showing defaults: {e}"))),
+    };
+
+    let mut app = App::new(cfg, path, note);
+    let service = system::Systemd;
+    let journal = system::Journal::follow();
+    let mut pads = pads::Pads::new();
+    let mut last_refresh: Option<Instant> = None;
+
+    let mut terminal = ratatui::init();
+    let result = (|| -> Result<(), String> {
+        while !app.quit {
+            if last_refresh.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                app.service = service.state();
+                app.hyprland = system::hyprland_summary();
+                app.controllers = system::controller_rows(&app.config);
+                last_refresh = Some(Instant::now());
+            }
+            for line in journal.drain() {
+                app.push_journal(line);
+            }
+            for (target, device) in pads.poll() {
+                app.on_press(target, &device);
+            }
+            terminal.draw(|f| ui::draw(f, &app)).map_err(|e| e.to_string())?;
+
+            if event::poll(Duration::from_millis(50)).map_err(|e| e.to_string())? {
+                if let Event::Key(k) = event::read().map_err(|e| e.to_string())? {
+                    if k.kind != KeyEventKind::Press {
+                        continue;
+                    }
+                    if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+                        break;
+                    }
+                    let key = match k.code {
+                        KeyCode::Char(c) => Key::Char(c),
+                        KeyCode::Up => Key::Up,
+                        KeyCode::Down => Key::Down,
+                        KeyCode::Left => Key::Left,
+                        KeyCode::Right => Key::Right,
+                        KeyCode::Enter => Key::Enter,
+                        KeyCode::Esc => Key::Esc,
+                        KeyCode::Tab => Key::Tab,
+                        KeyCode::BackTab => Key::BackTab,
+                        KeyCode::Delete => Key::Delete,
+                        KeyCode::Backspace => Key::Backspace,
+                        _ => continue,
+                    };
+                    let effect = app.on_key(key);
+                    app.perform(effect, &service);
+                    if effect != app::Effect::None {
+                        last_refresh = None;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    ratatui::restore();
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("cds: the Windows version comes after the Linux version.");
+    std::process::exit(1);
+}

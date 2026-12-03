@@ -10,7 +10,8 @@ mod service;
 
 use std::path::{Path, PathBuf};
 
-use config::{Action, Config, Mode, DEFAULT_TOML};
+use config::{load, Action, Config, Mode, DEFAULT_TOML};
+pub use config::Loaded;
 
 const USAGE: &str = "\
 cds-daemon — switch workspaces with your controller (Hyprland)
@@ -34,33 +35,6 @@ fn config_path(args: &[String]) -> Result<PathBuf, String> {
     let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
     config::default_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref())
         .ok_or_else(|| "cannot find the configuration folder (HOME is not set).".into())
-}
-
-/// Configuration chargée, avec une remarque éventuelle à afficher.
-pub struct Loaded {
-    pub config: Config,
-    pub source: String,
-    pub note: Option<String>,
-}
-
-/// Charge la configuration. Sans fichier : valeurs intégrées. Ancien fichier en
-/// français (étape 3) : mis de côté automatiquement, valeurs intégrées utilisées.
-fn load(path: &Path) -> Result<Loaded, String> {
-    if !path.exists() {
-        return Ok(Loaded { config: Config::defaults(), source: "built-in defaults".into(), note: None });
-    }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    if config::is_legacy_french(&text) {
-        let old = path.with_extension("toml.old-french");
-        std::fs::rename(path, &old).map_err(|e| format!("cannot move the old configuration aside: {e}"))?;
-        return Ok(Loaded {
-            config: Config::defaults(),
-            source: "built-in defaults".into(),
-            note: Some(format!("old configuration format moved to {} (built-in defaults are used now)", old.display())),
-        });
-    }
-    let config = Config::from_toml(&text).map_err(|e| format!("{}: {e}\nThe configuration was not applied.", path.display()))?;
-    Ok(Loaded { config, source: path.display().to_string(), note: None })
 }
 
 fn write_default(path: &Path, force: bool) -> Result<(), String> {
@@ -193,40 +167,6 @@ mod tests {
         assert!(parse_action(&s(&["workspace", "x"])).is_err());
         assert!(parse_action(&s(&["workspace"])).is_err());
         assert!(parse_action(&s(&["fly"])).is_err());
-    }
-
-    #[test]
-    fn no_file_means_builtin_defaults_and_nothing_is_written() {
-        let dir = tmp("nofile");
-        let path = dir.join("config.toml");
-        let loaded = load(&path).unwrap();
-        assert_eq!(loaded.config, Config::defaults());
-        assert_eq!(loaded.config.mode, Mode::Active);
-        assert!(!path.exists(), "turnkey: no file is created behind the user's back");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn legacy_french_file_is_moved_aside() {
-        let dir = tmp("legacy");
-        let path = dir.join("config.toml");
-        std::fs::write(&path, "mode = \"actif\"\n[[raccourcis]]\ngeste = \"double_clic\"\n").unwrap();
-        let loaded = load(&path).unwrap();
-        assert_eq!(loaded.config, Config::defaults());
-        assert!(loaded.note.unwrap().contains("old configuration format"));
-        assert!(!path.exists());
-        assert!(dir.join("config.toml.old-french").exists());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn invalid_config_is_refused_with_path() {
-        let dir = tmp("bad");
-        let path = dir.join("config.toml");
-        std::fs::write(&path, "[workspaces]\ncycle = \"everywhere\"").unwrap();
-        let e = load(&path).err().unwrap();
-        assert!(e.contains("everywhere") && e.contains("not applied"), "{e}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

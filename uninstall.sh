@@ -12,7 +12,7 @@ say "Stopping the service"
 systemctl --user disable --now cds-daemon.service >/dev/null 2>&1 || true
 
 say "Removing files"
-rm -f "${UNIT}" "${BIN_DIR}/cds-daemon" "${BIN_DIR}/cds-probe"
+rm -f "${UNIT}" "${BIN_DIR}/cds" "${BIN_DIR}/cds-daemon" "${BIN_DIR}/cds-probe"
 systemctl --user daemon-reload || true
 
 say "Done."

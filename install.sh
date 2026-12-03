@@ -19,7 +19,8 @@ UNIT="${UNIT_DIR}/cds-daemon.service"
 say "Building (this takes a minute the first time)..."
 cargo build --release --locked --quiet
 
-say "Installing cds-daemon and cds-probe to ${BIN_DIR}"
+say "Installing cds, cds-daemon and cds-probe to ${BIN_DIR}"
+install -Dm755 target/release/cds "${BIN_DIR}/cds"
 install -Dm755 target/release/cds-daemon "${BIN_DIR}/cds-daemon"
 install -Dm755 target/release/cds-probe "${BIN_DIR}/cds-probe"
 
@@ -58,6 +59,7 @@ Default shortcuts:
   Share (Xbox Series)  last workspace
   hold View + Menu 3s  turn all shortcuts off / on
 
+Open the interface:  cds
 Live log:   journalctl --user -u cds-daemon -f
 Stop now:   systemctl --user stop cds-daemon
 Uninstall:  ./uninstall.sh

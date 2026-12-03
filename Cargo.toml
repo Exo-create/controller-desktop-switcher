@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/gestures", "crates/input", "crates/config", "crates/wm", "crates/daemon", "crates/probe"]
+members = ["crates/gestures", "crates/input", "crates/config", "crates/wm", "crates/daemon", "crates/probe", "crates/tui"]
 
 [workspace.package]
 version = "0.3.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.75"
+rust-version = "1.82"
 
 [profile.release]
 lto = true

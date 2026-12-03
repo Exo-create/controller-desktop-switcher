@@ -437,6 +437,109 @@ impl Config {
     }
 }
 
+impl Action {
+    /// Nom et numéro tels qu'écrits dans la configuration.
+    pub fn config_name(&self) -> (&'static str, Option<u32>) {
+        match self {
+            Action::NextWorkspace => ("next_workspace", None),
+            Action::PreviousWorkspace => ("previous_workspace", None),
+            Action::LastWorkspace => ("last_workspace", None),
+            Action::Workspace(n) => ("workspace", Some(*n)),
+        }
+    }
+}
+
+impl Config {
+    /// Écrit la configuration au format du fichier (utilisé par l'interface `cds`).
+    pub fn to_toml(&self) -> String {
+        let e = &self.engine;
+        let mut s = String::from(
+            "# Controller Desktop Switcher configuration.\n# Written by the cds interface; you can still edit it by hand.\n# After editing by hand: systemctl --user restart cds-daemon\n\n",
+        );
+        s.push_str(&format!(
+            "[gestures]\ndouble_click_ms = {}\nmax_press_ms = {}\ncooldown_ms = {}\ndebounce_ms = {}\nmax_actions_per_minute = {}\n\n",
+            e.double_click_window_ms, e.max_press_ms, e.cooldown_ms, e.debounce_ms, e.max_actions_per_minute
+        ));
+        s.push_str(&format!(
+            "[emergency]\nbuttons = [\"{}\", \"{}\"]\nhold_ms = {}\n\n",
+            self.emergency.0.name(),
+            self.emergency.1.name(),
+            e.emergency_hold_ms
+        ));
+        let cycle = match self.cycle {
+            Cycle::Monitor => "monitor",
+            Cycle::All => "all",
+        };
+        s.push_str(&format!("[workspaces]\ncycle = \"{cycle}\"\n\n"));
+        let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
+        s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
+        for sc in &self.shortcuts {
+            s.push_str("\n[[shortcuts]]\n");
+            match sc.gesture {
+                GestureSpec::Single(t) => s.push_str(&format!("gesture = \"single_click\"\nbutton = \"{}\"\n", t.name())),
+                GestureSpec::Double(t) => s.push_str(&format!("gesture = \"double_click\"\nbutton = \"{}\"\n", t.name())),
+                GestureSpec::Combo { hold, button } => s.push_str(&format!(
+                    "gesture = \"combo\"\nhold = \"{}\"\nbutton = \"{}\"\n",
+                    hold.name(),
+                    button.name()
+                )),
+            }
+            let (name, number) = sc.action.config_name();
+            s.push_str(&format!("action = \"{name}\"\n"));
+            if let Some(n) = number {
+                s.push_str(&format!("number = {n}\n"));
+            }
+        }
+        s
+    }
+}
+
+/// Configuration chargée, avec sa provenance et une remarque éventuelle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loaded {
+    pub config: Config,
+    pub source: String,
+    pub note: Option<String>,
+}
+
+/// Charge la configuration. Sans fichier : valeurs intégrées. Ancien fichier en
+/// français : mis de côté automatiquement, valeurs intégrées utilisées.
+pub fn load(path: &Path) -> Result<Loaded, String> {
+    if !path.exists() {
+        return Ok(Loaded { config: Config::defaults(), source: "built-in defaults".into(), note: None });
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if is_legacy_french(&text) {
+        let old = path.with_extension("toml.old-french");
+        std::fs::rename(path, &old).map_err(|e| format!("cannot move the old configuration aside: {e}"))?;
+        return Ok(Loaded {
+            config: Config::defaults(),
+            source: "built-in defaults".into(),
+            note: Some(format!("old configuration format moved to {} (built-in defaults are used now)", old.display())),
+        });
+    }
+    let config = Config::from_toml(&text).map_err(|e| format!("{}: {e}\nThe configuration was not applied.", path.display()))?;
+    Ok(Loaded { config, source: path.display().to_string(), note: None })
+}
+
+/// Enregistre la configuration (validée d'abord ; copie .bak de l'ancienne version).
+pub fn save(config: &Config, path: &Path) -> Result<(), String> {
+    let text = config.to_toml();
+    let reread = Config::from_toml(&text).map_err(|e| format!("refusing to save an invalid configuration: {e}"))?;
+    if &reread != config {
+        return Err("refusing to save: the written configuration would not read back identically".into());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    if path.exists() {
+        std::fs::copy(path, path.with_extension("toml.bak")).map_err(|e| format!("cannot make a backup copy: {e}"))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// `$XDG_CONFIG_HOME/controller-desktop-switcher/config.toml`, sinon `~/.config/…`.
 pub fn default_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     let base = match xdg_config_home.filter(|p| p.is_absolute()) {
@@ -556,6 +659,46 @@ mod tests {
         assert!(Target::Key(0x13e).game_exposure().contains("ALSO"));
         assert!(Target::Key(167).game_exposure().contains("rarely"));
         assert!(Target::Key(0x2c4).game_exposure().contains("extra"));
+    }
+
+    #[test]
+    fn to_toml_round_trips() {
+        let mut c = Config::defaults();
+        c.cycle = Cycle::All;
+        c.only = vec![(0x045e, 0x0b12)];
+        c.ignore_virtual = false;
+        c.engine.double_click_window_ms = 350;
+        c.shortcuts.push(Shortcut {
+            gesture: GestureSpec::Combo { hold: Target::Key(0x13a), button: Target::Axis(5) },
+            action: Action::Workspace(7),
+        });
+        let text = c.to_toml();
+        assert_eq!(Config::from_toml(&text).unwrap(), c, "{text}");
+        assert_eq!(Config::from_toml(&Config::defaults().to_toml()).unwrap(), Config::defaults());
+        assert!(!is_legacy_french(&text));
+    }
+
+    #[test]
+    fn load_and_save() {
+        let dir = std::env::temp_dir().join(format!("cds-config-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sub/config.toml");
+        assert_eq!(load(&path).unwrap().config, Config::defaults());
+        assert!(!path.exists());
+        let mut c = Config::defaults();
+        c.cycle = Cycle::All;
+        save(&c, &path).unwrap();
+        assert_eq!(load(&path).unwrap().config, c);
+        c.cycle = Cycle::Monitor;
+        save(&c, &path).unwrap();
+        assert!(path.with_extension("toml.bak").exists());
+        std::fs::write(&path, "mode = \"actif\"\n[[raccourcis]]\n").unwrap();
+        let l = load(&path).unwrap();
+        assert!(l.note.unwrap().contains("old configuration"));
+        assert!(dir.join("sub/config.toml.old-french").exists());
+        std::fs::write(&path, "[workspaces]\ncycle = \"x\"").unwrap();
+        assert!(load(&path).unwrap_err().contains("not applied"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
