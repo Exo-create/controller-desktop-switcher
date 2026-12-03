@@ -24,7 +24,9 @@ pub const EVENT_SIZE: usize = size_of::<libc::input_event>();
 
 /// Décode un tampon d'octets ; un reste incomplet est ignoré.
 pub fn decode_events(buf: &[u8]) -> Vec<RawEvent> {
-    buf.chunks_exact(EVENT_SIZE)
+    buf.as_chunks::<EVENT_SIZE>()
+        .0
+        .iter()
         .map(|chunk| {
             // SAFETY: chunk fait exactement EVENT_SIZE octets ; read_unaligned
             // n'exige pas d'alignement et input_event est un type C simple.
