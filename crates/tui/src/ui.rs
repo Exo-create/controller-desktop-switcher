@@ -4,7 +4,7 @@
 //! jaune plein = bouton de manette, vert = OK, rouge = problème, gris clair =
 //! secondaire). Chaque couleur d'état est doublée d'un texte ou d'un symbole.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell as FlagCell;
 use std::time::Instant;
 
 use config::{GestureSpec, Target};
@@ -37,11 +37,14 @@ fn list_and_detail(area: Rect, detail_height: u16) -> (Rect, Rect) {
     }
 }
 
-/// Apparence arrondie (pastilles Nerd Font) pour l'image en cours de dessin.
-static ROUNDED: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Apparence arrondie (pastilles Nerd Font) pour l'image en cours de dessin.
+    /// Par fil : le dessin se fait sur un seul fil, et les tests en parallèle ne se gênent pas.
+    static ROUNDED: FlagCell<bool> = const { FlagCell::new(false) };
+}
 
 fn rounded() -> bool {
-    ROUNDED.load(Ordering::Relaxed)
+    ROUNDED.with(FlagCell::get)
 }
 
 /// Demi-cercles Powerline (Nerd Font) : U+E0B6 à gauche, U+E0B4 à droite.
@@ -68,7 +71,7 @@ fn border_type() -> BorderType {
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
-    ROUNDED.store(app.shape().0 == Shape::Rounded, Ordering::Relaxed);
+    ROUNDED.with(|r| r.set(app.shape().0 == Shape::Rounded));
     // Toute la fenêtre du terminal, avec une petite marge sur les côtés.
     let full = f.area();
     let margin = if full.width >= 80 { 1 } else { 0 };

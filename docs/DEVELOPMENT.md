@@ -1,0 +1,58 @@
+# Development
+
+## Requirements
+
+- Rust **1.88** or newer (`rust-version` in `Cargo.toml`), with `rustfmt` and `clippy`.
+- Linux for day-to-day work. The Windows build is checked by CI. Cross-compiling locally (`--target x86_64-pc-windows-msvc`) also works if you have that target and a linker.
+- Optional: `cargo-audit` (`cargo install cargo-audit --locked`).
+
+## Everyday commands
+
+```bash
+cargo fmt --all                                         # format (rustfmt.toml: width 140)
+cargo test --workspace --locked                         # all tests
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo audit --deny warnings                             # dependency advisories
+cargo build --release --locked
+```
+
+Run without installing:
+
+```bash
+./target/release/cds-daemon --dry-run      # foreground; gestures are logged, nothing is executed
+./target/release/cds                       # settings interface
+./target/release/cds-probe list
+```
+
+## Conventions
+
+- Program output and documentation in English. Code comments may be in French.
+- Never add an API that grabs, writes to or emulates input devices, or injects input: `crates/input/tests/no_grab.rs` will fail. A legitimate exception (only the log file today) must carry `// no_grab: allowed (reason)` on the same line.
+- Platform code stays behind `cfg(unix)` / `cfg(windows)` in `wm`, `input`, `platform`, `daemon` and the TUI's `system*.rs`. Logic that can be tested without a system goes in `gestures`, `config` or `wm::focus`.
+- Configuration limits and timings are named constants, not literals.
+- No `unwrap` / `expect` in production paths unless the invariant is local and obvious.
+
+## Continuous integration
+
+`.github/workflows/ci.yml`, on every push to `main` and on `v*` tags:
+
+| Job | Does |
+| --- | --- |
+| `linux` | `cargo fmt --check`, tests, clippy `-D warnings` |
+| `audit` | `cargo audit --deny warnings` |
+| `windows` | tests, clippy, release build, portable zip, Inno Setup installer; uploads the artifact `controller-desktop-switcher-windows` |
+| `release` | only on `v*` tags: creates a GitHub release with the installer and the portable zip |
+
+Third-party actions are pinned to commit hashes. Update them deliberately.
+
+## Packaging
+
+- **Arch / Omarchy:** `packaging/arch/PKGBUILD` builds from the local checkout (`makepkg -si`, wrapped by `install.sh`). `check()` runs the tests. `pkgver()` derives the version from `Cargo.toml` and the git history.
+- **Windows:** `packaging/windows/cds.iss` (Inno Setup 6), per-user, no administrator rights. Built in CI with `ISCC /DAppVersion=<version>`.
+
+## Releasing
+
+1. Update `version` in the root `Cargo.toml` and run `cargo build` so `Cargo.lock` follows.
+2. Run every check above. Run the relevant hardware checks in [TESTING.md](TESTING.md) and record the results in [RESULTS.md](RESULTS.md).
+3. Commit, then `git tag v<version> && git push origin v<version>`.
+4. CI publishes the release with the Windows installer and the portable zip. Linux users update with `./install.sh`.

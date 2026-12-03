@@ -45,6 +45,8 @@ package() {
     # Service activé pour chaque utilisateur à l'ouverture de la session graphique (comme pipewire).
     install -d "${pkgdir}/usr/lib/systemd/user/graphical-session.target.wants"
     ln -s ../cds-daemon.service "${pkgdir}/usr/lib/systemd/user/graphical-session.target.wants/cds-daemon.service"
-    install -Dm644 "${_root}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+    for doc in README.md INSTALL.md SECURITY.md docs/USER_GUIDE.md; do
+        install -Dm644 "${_root}/${doc}" "${pkgdir}/usr/share/doc/${pkgname}/$(basename "${doc}")"
+    done
     install -Dm644 "${_root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

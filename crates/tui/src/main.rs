@@ -47,6 +47,18 @@ fn run() -> Result<(), String> {
     app.probe = fonts::probe();
     app.windows_mode = cfg!(windows);
     let service = system::PlatformService::default();
+    if app.notice.is_none() {
+        match service.state() {
+            app::ServiceState::Stopped => app.notify(
+                notify::Level::Warning,
+                "The service is not running, so your controller does nothing yet. Press t on the dashboard to start it.",
+            ),
+            app::ServiceState::NotInstalled => {
+                app.notify(notify::Level::Warning, "The background service is not installed: see INSTALL.md.")
+            }
+            _ => {}
+        }
+    }
     let journal = system::Journal::follow();
     let mut pads = pads::Pads::new();
     let mut last_refresh: Option<Instant> = None;

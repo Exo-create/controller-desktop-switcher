@@ -1,6 +1,6 @@
 [package]
 name = "cds-gestures"
-description = "Moteur de reconnaissance des gestes manette (double clic, combinaisons), sans dépendance système"
+description = "Controller Desktop Switcher: controller gesture engine (double click, combos), no system dependency"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

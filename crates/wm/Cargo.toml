@@ -1,6 +1,6 @@
 [package]
 name = "cds-wm"
-description = "Pilotage des bureaux virtuels et des fenêtres (Hyprland pour commencer)"
+description = "Controller Desktop Switcher: window and workspace control (Hyprland IPC, Windows focus)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

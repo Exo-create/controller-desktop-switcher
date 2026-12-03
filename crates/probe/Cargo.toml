@@ -1,6 +1,6 @@
 [package]
 name = "cds-probe"
-description = "Diagnostic matériel des manettes, sans aucune action"
+description = "Controller Desktop Switcher: read-only controller diagnostics (cds-probe)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

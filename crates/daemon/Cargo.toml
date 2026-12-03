@@ -1,6 +1,6 @@
 [package]
 name = "cds-daemon"
-description = "Service Controller Desktop Switcher"
+description = "Controller Desktop Switcher: background service (cds-daemon, cds-service)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

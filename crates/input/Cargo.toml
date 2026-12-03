@@ -1,6 +1,6 @@
 [package]
 name = "cds-input"
-description = "Lecture passive (lecture seule, non exclusive) des manettes"
+description = "Controller Desktop Switcher: passive, read-only, non-exclusive controller input (evdev, XInput)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

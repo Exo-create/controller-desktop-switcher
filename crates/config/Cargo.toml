@@ -1,6 +1,6 @@
 [package]
 name = "cds-config"
-description = "Configuration de Controller Desktop Switcher (TOML, validée)"
+description = "Controller Desktop Switcher: validated TOML configuration"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
