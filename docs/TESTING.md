@@ -63,3 +63,19 @@ Game full screen on one workspace, Discord or a browser on another, same screen.
 - [ ] 4.5 "show Discord" in game, then the same shortcut again: back to the game, the controller still drives the game.
 - [ ] 4.6 `pkill -9 cds-daemon` during play: the game keeps running (systemd restarts the service after 2 s).
 
+## W. Windows
+
+Unzip the CI artefact, open Windows Terminal in that folder.
+
+- [ ] W.1 `.\cds-probe.exe list` shows your controller (`XInput #1 gamepad`). The Mamba in XInput mode should appear too.
+- [ ] W.2 `.\cds-probe.exe monitor`: pressing A, R3, View, Menu prints `BTN_SOUTH`, `BTN_THUMBR`, `BTN_SELECT`, `BTN_START`.
+- [ ] W.3 **Most important:** `.\cds-probe.exe background-check`, click another window, press buttons. Expected `PASSED`. Copy the full output if it says `FAILED` or `INCONCLUSIVE`.
+- [ ] W.4 `.\cds.exe`: the top bar shows `SERVICE OFF`; `t` → spinner, then `SERVICE ON`. `.\cds-daemon.exe status` says `running` and `Starts with Windows: yes`.
+- [ ] W.5 Apps tab: open Discord first, `a`, pick it; `Enter`, press R3 twice (double click) — the app gets its shortcut; `s`.
+- [ ] W.6 With another window in front, double click R3: Discord comes to the front. Dashboard activity: `[OK] … → show Discord: … shown`. If it says `Windows refused to bring … to the front`, copy the line.
+- [ ] W.7 Same shortcut again: back to the window you were on.
+- [ ] W.8 With a game (borderless windowed): the game keeps reacting to the controller normally; show Discord, then back to the game.
+- [ ] W.9 With Steam running (Steam Input on), the same press does not fire twice (the log may show `same press already seen on another slot`).
+- [ ] W.10 Sign out and back in: the service starts by itself (`cds` shows `SERVICE ON`). `t` stops it and it no longer starts with Windows.
+- [ ] W.11 CPU: Task Manager shows `cds-daemon.exe` near 0 %.
+

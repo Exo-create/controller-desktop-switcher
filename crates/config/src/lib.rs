@@ -1076,6 +1076,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn config_path() {
         assert_eq!(
             default_path(None, Some(Path::new("/home/a"))),

@@ -2,7 +2,7 @@
 
 Switch workspaces and bring Discord, your browser or Spotify to the front with your game controller, then jump back to the game, without ever getting in the way of the game.
 
-Linux / Hyprland (Omarchy) today. Windows (app focus only) comes next.
+Linux / Hyprland (Omarchy): workspaces and apps. Windows 10 / 11: apps only (Windows has no public API for virtual desktops).
 
 ## Install (Arch Linux / Omarchy package)
 
@@ -18,6 +18,19 @@ cd controller-desktop-switcher
 **Uninstall:** `sudo pacman -R controller-desktop-switcher`  ·  **Installed files:** `pacman -Ql controller-desktop-switcher`
 
 The package installs `cds`, `cds-daemon`, `cds-probe` in `/usr/bin` and a systemd user service enabled for every user's graphical session. No configuration needed. Your settings live in `~/.config/controller-desktop-switcher/` and are kept on uninstall.
+
+## Install (Windows)
+
+1. On GitHub, open **Actions** → the latest green **ci** run → download **controller-desktop-switcher-windows** (a zip).
+2. Unzip it into a folder of your choice, for example `%LOCALAPPDATA%\Programs\cds`.
+3. Open **Windows Terminal** in that folder and run `.\cds.exe`.
+4. In `cds`, press `t` on the dashboard: the service starts, and from now on it starts with Windows (stop it with `t` again).
+
+To uninstall: in `cds`, `t` to stop (this also removes the start-with-Windows entry), then delete the folder. Settings live in `%APPDATA%\controller-desktop-switcher`, the log in `%LOCALAPPDATA%\controller-desktop-switcher`.
+
+What works on Windows: "show an app" (Discord, browser, Spotify...) and "back to the game", with the same gestures as on Linux. Controllers are read through XInput (Xbox controllers and XInput-mode controllers such as the Mamba dongle). Windows does not report Share, the Xbox button or back paddles through XInput. Fullscreen-exclusive games are minimised when another window comes to the front: prefer borderless windowed mode.
+
+Before relying on it, run `.\cds-probe.exe background-check` once (see [docs/TESTING.md](docs/TESTING.md), section W).
 
 ## The interface: `cds`
 
