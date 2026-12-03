@@ -386,6 +386,20 @@ mod tests {
     }
 
     #[test]
+    fn default_specs_recognise_view_plus_r3_from_evdev_events() {
+        let emergency = Some((Target::Key(BTN_SELECT), Target::Key(BTN_START)));
+        let mut session = Session::new(EngineConfig::default(), default_specs(), emergency, &[], 0);
+        assert!(session.handle(&[key(BTN_SELECT, 1)], 1_000).is_empty());
+        let lines = session.handle(&[key(BTN_THUMBR, 1)], 1_400);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("maintenu") && lines[0].contains("BTN_THUMBR"), "{}", lines[0]);
+        // Relâchements : ni simple ni double clic parasite.
+        assert!(session.handle(&[key(BTN_THUMBR, 0)], 1_450).is_empty());
+        assert!(session.handle(&[key(BTN_SELECT, 0)], 1_500).is_empty());
+        assert!(session.tick(5_000).is_empty());
+    }
+
+    #[test]
     fn trigger_double_click_uses_threshold() {
         let rt = AbsInfo { code: 5, value: 0, min: 0, max: 1023, fuzz: 0, flat: 0, resolution: 0 };
         let mut session = Session::new(EngineConfig::default(), vec![SpecKind::Double(Target::Axis(5))], None, &[rt], 0);
