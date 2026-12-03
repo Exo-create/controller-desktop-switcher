@@ -1,0 +1,16 @@
+[package]
+name = "cds-probe"
+description = "Diagnostic matériel des manettes, sans aucune action"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "cds-probe"
+path = "src/main.rs"
+
+[dependencies]
+cds-gestures = { path = "../gestures" }
+cds-input = { path = "../input" }
+libc = "0.2"

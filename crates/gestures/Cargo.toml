@@ -1,0 +1,13 @@
+[package]
+name = "cds-gestures"
+description = "Moteur de reconnaissance des gestes manette (double clic, combinaisons), sans dépendance système"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "gestures"
+path = "src/lib.rs"
+
+[dependencies]

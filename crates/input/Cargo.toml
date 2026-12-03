@@ -1,0 +1,14 @@
+[package]
+name = "cds-input"
+description = "Lecture passive (lecture seule, non exclusive) des manettes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "input"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
