@@ -1,106 +1,92 @@
 # Controller Desktop Switcher
 
-Changer de bureau virtuel et donner le focus à une application avec la manette, sans jamais perturber le jeu.
+Switch workspaces with your game controller while playing, without ever getting in the way of the game.
 
-**État : étape 3 sur 6.** Le service `cds-daemon` change de bureau sous Hyprland avec la manette. Il démarre en **mode test** : il reconnaît les gestes et les écrit dans son journal, sans rien exécuter, tant que tu ne passes pas `mode = "actif"` dans la configuration. Le focus des applications sera l'étape 4 ; Windows viendra ensuite.
+Linux / Hyprland (Omarchy) today. Application focus and a settings window are next; Windows comes after.
 
-Analyse technique et décisions : [document d'architecture](https://claude.ai/artifact/TigVWYcDSShCf4Fv3jU4B8).
-
-## Principes de sécurité (vérifiés par le code)
-
-- La manette est ouverte **en lecture seule**. Le noyau le confirme à chaque ouverture (`fcntl`), sinon le programme s'arrête.
-- **Jamais de capture exclusive**, jamais d'écriture vers la manette, jamais de manette virtuelle. Le test `crates/input/tests/no_grab.rs` échoue si l'une de ces opérations apparaît dans le code.
-- Aucune attente active : le programme dort tant qu'aucun événement n'arrive.
-- Le service ne parle à Hyprland que par son socket officiel, une connexion courte par commande, avec un délai maximal de 500 ms. Une commande lente ne retarde jamais la lecture de la manette.
-- Aucune superposition graphique, aucune injection de touches. Une seule instance du service à la fois.
-
-## Installation sur Omarchy (Arch Linux)
-
-Le dépôt est privé : il faut d'abord te connecter à GitHub (une seule fois).
+## Install (one command)
 
 ```bash
-sudo pacman -S --needed rust git github-cli evtest
-gh auth login                    # choisir GitHub.com, HTTPS, puis se connecter via le navigateur
+sudo pacman -S --needed rust git github-cli
+gh auth login                                   # once: the repository is private
 gh repo clone Exo-create/controller-desktop-switcher
 cd controller-desktop-switcher
-cargo build --release
+./install.sh
 ```
 
-Pour récupérer les nouvelles versions ensuite :
+That's it: the service is running and starts automatically with your session. No configuration needed.
 
-```bash
-cd controller-desktop-switcher
-git pull
-cargo build --release
-```
+**Update:** `git pull && ./install.sh`  ·  **Uninstall:** `./uninstall.sh`
 
-Le binaire est créé dans `target/release/cds-probe`. Pour l'utiliser depuis n'importe où (optionnel) :
+## Default shortcuts
 
-```bash
-install -Dm755 target/release/cds-probe ~/.local/bin/cds-probe
-```
-
-Les commandes ci-dessous supposent `~/.local/bin` dans ton `PATH`. Sinon, remplace `cds-probe` par `./target/release/cds-probe`.
-
-## Le service `cds-daemon` (étape 3)
-
-```bash
-./target/release/cds-daemon check                  # diagnostic : configuration, Hyprland, manettes (n'exécute rien)
-./target/release/cds-daemon action bureau_suivant  # une action à la main, pour tester Hyprland
-./target/release/cds-daemon                        # lance le service (mode test par défaut)
-```
-
-Configuration : `~/.config/controller-desktop-switcher/config.toml`, créée au premier lancement et commentée en français. Raccourcis par défaut :
-
-| Geste | Action |
+| Gesture | Action |
 | --- | --- |
-| double clic R3 | bureau suivant |
-| double clic L3 | bureau précédent |
-| Share (Xbox Series) | retour au bureau précédent |
-| View + Menu maintenus 3 s | désactive / réactive tous les raccourcis |
+| double click R3 | next workspace (same screen) |
+| double click L3 | previous workspace |
+| Share (Xbox Series) | last workspace |
+| hold View + Menu for 3 s | turn all shortcuts off / back on |
 
-« Bureau suivant / précédent » reste sur l'écran courant ; pour parcourir tous les écrans, mets `parcours = "tous"` dans la section `[bureaux]`.
+The game also receives every button press (the controller is only listened to, never intercepted). If the double click on R3 / L3 does something annoying in a game, hold View + Menu to turn shortcuts off, or pick other buttons (see Customising).
 
-Actions disponibles : `bureau_suivant`, `bureau_precedent`, `bureau_retour`, `bureau` (avec `numero`). Gestes : `simple_clic`, `double_clic`, `combinaison` (avec `maintenu`).
+Supported controllers: anything the Linux kernel exposes as a gamepad. Tested: Xbox Series X|S (USB), Mamba with its 2.4 GHz dongle (Xbox 360 mode, no Share button).
 
-Démarrage automatique : voir la section 6 de [docs/TESTS-ETAPE-3.md](docs/TESTS-ETAPE-3.md). Arrêt immédiat : `systemctl --user stop cds-daemon`.
+## Everyday commands
 
-### Compatibilité Hyprland
+```bash
+journalctl --user -u cds-daemon -f      # live log: every recognised gesture and action
+systemctl --user stop cds-daemon        # stop immediately
+systemctl --user start cds-daemon       # start again
+cds-daemon check                        # what is detected: Hyprland, controllers, shortcuts
+```
 
-Depuis Hyprland 0.55, avec une configuration en Lua, les commandes `dispatch` utilisent une nouvelle syntaxe. Le service essaie celle qui correspond à ta version, puis l'autre une seule fois si elle est refusée, et retient celle qui fonctionne. `cds-daemon check` affiche la version détectée.
+## Customising (optional)
 
-## Le diagnostic `cds-probe` (étape 2)
+```bash
+cds-daemon init-config                  # writes ~/.config/controller-desktop-switcher/config.toml
+systemctl --user restart cds-daemon     # after editing
+```
 
-| Commande | Rôle |
+The file is commented. Gestures: `single_click`, `double_click`, `combo` (hold one button, press another). Actions: `next_workspace`, `previous_workspace`, `last_workspace`, `workspace` (with `number`). Button codes come from `cds-probe identify`. An invalid file is never applied: the service tells you which line is wrong.
+
+## Safety for the game (enforced by the code)
+
+- Controllers are opened **read-only**; the kernel confirms it on every open, otherwise the controller is skipped.
+- **Never** an exclusive grab, never a write to the controller, never a virtual controller, never injected keys. `crates/input/tests/no_grab.rs` fails if such an operation appears in the code.
+- Hyprland is only reached through its official socket, one short connection per command, 500 ms timeout. A slow command never delays controller reading.
+- No overlay, no busy loop (the service sleeps until an event arrives), one instance at a time. The systemd unit caps CPU at 5 % and memory at 64 MB.
+- Hyprland 0.55+ with a Lua config uses a new `dispatch` syntax: both syntaxes are supported automatically.
+
+## Diagnostics (`cds-probe`)
+
+| Command | Purpose |
 | --- | --- |
-| `cds-probe list` | manettes détectées (nœud, VID:PID, bus, pilote) ; `--tout` pour tous les périphériques |
-| `cds-probe info 5` | détails de `/dev/input/event5` : fabricant, connexion, boutons et axes annoncés |
-| `cds-probe monitor 5` | événements en direct, reconnexion automatique |
-| `cds-probe passive-check 5` | prouve que deux lecteurs reçoivent les mêmes événements (lecture partagée) |
-| `cds-probe identify 5 --sortie manette.toml` | assistant : appuie sur chaque bouton pour l'identifier |
-| `cds-probe gestures 5` | mode test des gestes : affiche les gestes reconnus, n'exécute rien |
-| `cds-probe report --sortie rapport.txt` | rapport complet à me transmettre (sans numéro de série) |
+| `cds-probe list` | detected controllers (node, VID:PID, bus, driver); `--all` for every input device |
+| `cds-probe info 5` | details of `/dev/input/event5`: maker, connection, buttons and axes |
+| `cds-probe monitor 5` | live events, automatic reconnection |
+| `cds-probe passive-check 5` | proves two readers receive the same events (shared reading) |
+| `cds-probe identify 5 --output pad.toml` | wizard: press each button to identify it |
+| `cds-probe gestures 5` | test mode: shows recognised gestures, executes nothing |
+| `cds-probe report --output report.txt` | full report for troubleshooting (no serial numbers) |
 
-`5` peut aussi s'écrire `event5` ou `/dev/input/event5`. Options de `gestures` : `--double CODE`, `--simple CODE`, `--combo MOD+CODE`, `--urgence A+B`, `--delai MS`.
+`cds-daemon --dry-run` runs the service without executing anything (gestures are only logged).
 
-## Tests automatiques
+## Development
 
 ```bash
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-Ils vérifient le moteur de gestes, le décodage evdev, la configuration, le client Hyprland (avec un faux serveur) et le garde-fou contre la capture. Ils ne remplacent pas les tests sur ta machine : voir [docs/TESTS-ETAPE-3.md](docs/TESTS-ETAPE-3.md).
-
-## Organisation
-
 ```text
-crates/gestures/   moteur de gestes et adaptateur evdev, sans dépendance système
-crates/input/      lecture passive evdev, surveillance des branchements (Linux)
-crates/config/     configuration TOML validée
-crates/wm/         pilotage de Hyprland (socket officiel)
-crates/daemon/     service cds-daemon
-crates/probe/      diagnostic cds-probe
-packaging/         unité systemd
-docs/              fiches de tests, résultats réels, plans
+crates/gestures/   gesture engine and evdev adapter, no system dependency
+crates/input/      passive evdev reading, hot-plug watching (Linux)
+crates/config/     validated TOML configuration
+crates/wm/         Hyprland control (official socket)
+crates/daemon/     cds-daemon service
+crates/probe/      cds-probe diagnostics
+packaging/         systemd user unit
+docs/              testing checklist, real-hardware results
 ```
+
+Manual test checklist: [docs/TESTING.md](docs/TESTING.md). Results on real hardware: [docs/RESULTS.md](docs/RESULTS.md).

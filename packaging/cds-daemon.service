@@ -1,5 +1,5 @@
 [Unit]
-Description=Controller Desktop Switcher (bureaux virtuels à la manette)
+Description=Controller Desktop Switcher (switch workspaces with a game controller)
 Documentation=https://github.com/Exo-create/controller-desktop-switcher
 PartOf=graphical-session.target
 After=graphical-session.target
