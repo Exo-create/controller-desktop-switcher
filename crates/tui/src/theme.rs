@@ -1,13 +1,35 @@
 //! Styles sémantiques, définis une seule fois.
 //!
-//! Uniquement des couleurs ANSI nommées : elles suivent le thème du terminal
-//! (Omarchy change ses couleurs avec le thème). Jamais de gris foncé (ANSI 8),
-//! illisible sur beaucoup de thèmes sombres. `NO_COLOR` non vide : aucune
-//! couleur, seulement gras / inversé.
+//! Palette fixe en couleurs 24 bits (celle de la maquette validée) : elle ne
+//! dépend pas du thème du terminal, dont certaines palettes (tout orange, par
+//! exemple) rendaient les états indiscernables. Si le terminal n'annonce pas
+//! les couleurs 24 bits (`COLORTERM`), on revient aux couleurs ANSI nommées.
+//! `NO_COLOR` non vide : aucune couleur, seulement gras / inversé.
 
 use std::sync::OnceLock;
 
 use ratatui::style::{Color, Modifier, Style};
+
+/// Palette de la maquette (fond sombre).
+pub mod palette {
+    use ratatui::style::Color;
+    pub const BLUE: Color = Color::Rgb(0x7a, 0xa2, 0xf7);
+    pub const GREEN: Color = Color::Rgb(0x9e, 0xce, 0x6a);
+    pub const AMBER: Color = Color::Rgb(0xe0, 0xaf, 0x68);
+    pub const RED: Color = Color::Rgb(0xf7, 0x76, 0x8e);
+    pub const MUTED: Color = Color::Rgb(0x9a, 0xa5, 0xce);
+    pub const INK: Color = Color::Rgb(0x1a, 0x1b, 0x26);
+    pub const SELECTION: Color = Color::Rgb(0x28, 0x34, 0x57);
+    pub const BORDER: Color = Color::Rgb(0x3b, 0x42, 0x61);
+}
+
+/// Couleurs disponibles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Colors {
+    None,
+    Ansi,
+    TrueColor,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
@@ -27,13 +49,17 @@ pub struct Theme {
     pub title: Style,
     /// Ligne sélectionnée.
     pub selected: Style,
+    /// Bordures des cadres.
+    pub border: Style,
+    pub colors: Colors,
 }
 
 impl Theme {
-    pub fn colored(color: bool) -> Theme {
+    /// Couleur sémantique : `green`, `amber`, `red`, `blue`.
+    pub fn colored(colors: Colors) -> Theme {
         let bold = Style::new().add_modifier(Modifier::BOLD);
-        if !color {
-            return Theme {
+        match colors {
+            Colors::None => Theme {
                 accent: bold,
                 keycap: Style::new().add_modifier(Modifier::REVERSED),
                 ok: Style::new(),
@@ -42,53 +68,113 @@ impl Theme {
                 muted: Style::new(),
                 title: bold,
                 selected: Style::new().add_modifier(Modifier::REVERSED),
-            };
-        }
-        Theme {
-            accent: Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
-            keycap: Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ok: Style::new().fg(Color::Green),
-            bad: Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
-            warn: Style::new().fg(Color::Yellow),
-            muted: Style::new().fg(Color::Gray),
-            title: Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            selected: Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED),
+                border: Style::new(),
+                colors,
+            },
+            Colors::Ansi => Theme {
+                accent: Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                keycap: Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD),
+                ok: Style::new().fg(Color::Green),
+                bad: Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+                warn: Style::new().fg(Color::Yellow),
+                muted: Style::new().fg(Color::Gray),
+                title: Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                selected: Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED),
+                border: Style::new(),
+                colors,
+            },
+            Colors::TrueColor => Theme {
+                accent: Style::new().fg(palette::BLUE).add_modifier(Modifier::BOLD),
+                keycap: Style::new().fg(palette::INK).bg(palette::AMBER).add_modifier(Modifier::BOLD),
+                ok: Style::new().fg(palette::GREEN),
+                bad: Style::new().fg(palette::RED).add_modifier(Modifier::BOLD),
+                warn: Style::new().fg(palette::AMBER),
+                muted: Style::new().fg(palette::MUTED),
+                title: Style::new().fg(palette::BLUE).add_modifier(Modifier::BOLD),
+                selected: Style::new().bg(palette::SELECTION).add_modifier(Modifier::BOLD),
+                border: Style::new().fg(palette::BORDER),
+                colors,
+            },
         }
     }
 
-    /// Badge plein : texte noir sur la couleur donnée.
-    pub fn badge(&self, color: Color) -> Style {
-        if self.accent.fg.is_none() {
-            return Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+    /// Badge plein, texte sombre sur la couleur d'état.
+    pub fn badge(&self, kind: Badge) -> Style {
+        let (ansi, rgb) = match kind {
+            Badge::Ok => (Color::Green, palette::GREEN),
+            Badge::Warn => (Color::Yellow, palette::AMBER),
+            Badge::Bad => (Color::Red, palette::RED),
+            Badge::Accent => (Color::Blue, palette::BLUE),
+        };
+        let bold = Modifier::BOLD;
+        match self.colors {
+            Colors::None => Style::new().add_modifier(Modifier::REVERSED | bold),
+            Colors::Ansi => Style::new().fg(Color::Black).bg(ansi).add_modifier(bold),
+            Colors::TrueColor => Style::new().fg(palette::INK).bg(rgb).add_modifier(bold),
         }
-        Style::new().fg(Color::Black).bg(color).add_modifier(Modifier::BOLD)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Badge {
+    Ok,
+    Warn,
+    Bad,
+    Accent,
+}
+
+/// Choix des couleurs d'après l'environnement.
+pub fn detect(no_color: Option<&str>, colorterm: Option<&str>) -> Colors {
+    if no_color.is_some_and(|v| !v.is_empty()) {
+        Colors::None
+    } else if colorterm.is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "truecolor" | "24bit")) {
+        Colors::TrueColor
+    } else {
+        Colors::Ansi
     }
 }
 
 /// Thème du processus : couleurs sauf si `NO_COLOR` est défini et non vide.
 pub fn get() -> &'static Theme {
     static THEME: OnceLock<Theme> = OnceLock::new();
-    THEME.get_or_init(|| Theme::colored(std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())))
+    THEME.get_or_init(|| {
+        let var = |k: &str| std::env::var(k).ok();
+        Theme::colored(detect(var("NO_COLOR").as_deref(), var("COLORTERM").as_deref()))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn all(t: &Theme) -> Vec<Style> {
+        let mut v = vec![t.accent, t.keycap, t.ok, t.bad, t.warn, t.muted, t.title, t.selected, t.border];
+        v.extend([Badge::Ok, Badge::Warn, Badge::Bad, Badge::Accent].map(|b| t.badge(b)));
+        v
+    }
+
     #[test]
     fn never_dark_gray() {
-        let t = Theme::colored(true);
-        for s in [t.accent, t.keycap, t.ok, t.bad, t.warn, t.muted, t.title, t.selected, t.badge(Color::Green)] {
-            assert_ne!(s.fg, Some(Color::DarkGray));
-            assert_ne!(s.bg, Some(Color::DarkGray));
+        for c in [Colors::Ansi, Colors::TrueColor] {
+            for s in all(&Theme::colored(c)) {
+                assert_ne!(s.fg, Some(Color::DarkGray));
+                assert_ne!(s.bg, Some(Color::DarkGray));
+            }
         }
     }
 
     #[test]
     fn no_color_has_no_colors() {
-        let t = Theme::colored(false);
-        for s in [t.accent, t.keycap, t.ok, t.bad, t.warn, t.muted, t.title, t.selected, t.badge(Color::Green)] {
+        for s in all(&Theme::colored(Colors::None)) {
             assert_eq!((s.fg, s.bg), (None, None));
         }
+    }
+
+    #[test]
+    fn detection() {
+        assert_eq!(detect(Some("1"), Some("truecolor")), Colors::None);
+        assert_eq!(detect(Some(""), Some("truecolor")), Colors::TrueColor, "empty NO_COLOR is ignored");
+        assert_eq!(detect(None, Some("24bit")), Colors::TrueColor);
+        assert_eq!(detect(None, None), Colors::Ansi);
     }
 }

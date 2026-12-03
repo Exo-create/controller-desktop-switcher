@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use config::{GestureSpec, Target};
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Clear, List, ListItem, Paragraph, Row, Table, TableState, Tabs, Wrap};
 use ratatui::Frame;
@@ -18,14 +18,33 @@ use crate::app::{
     ACTION_CHOICES, GESTURE_CHOICES,
 };
 use crate::notify::Level;
-use crate::theme::{self, Theme};
+use crate::theme::{self, Badge, Theme};
 
 fn th() -> &'static Theme {
     theme::get()
 }
 
+/// Largeur maximale : sur un très grand terminal, l'interface reste un bloc compact centré.
+const MAX_WIDTH: u16 = 140;
+const MAX_HEIGHT: u16 = 46;
+
+/// Hauteur utile du contenu d'un onglet (sans en-tête ni pied de page).
+fn body_height(app: &App) -> u16 {
+    let n = |len: usize| len as u16;
+    match app.tab {
+        Tab::Dashboard => MAX_HEIGHT,
+        Tab::Shortcuts => n(app.config.shortcuts.len()).max(7) + 3,
+        Tab::Apps => n(app.config.apps.len()).max(8) + 3 + 5,
+        Tab::Settings => n(crate::app::SETTINGS_COUNT) + 2 + 6,
+    }
+}
+
 pub fn draw(f: &mut Frame, app: &App) {
-    let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(8), Constraint::Length(4)]).areas(f.area());
+    let full = f.area();
+    let width = full.width.min(MAX_WIDTH);
+    let height = (3 + body_height(app) + 4).min(full.height);
+    let frame = Rect { x: full.x + (full.width - width) / 2, y: full.y, width, height };
+    let [header, body, footer] = Layout::vertical([Constraint::Length(3), Constraint::Min(8), Constraint::Length(4)]).areas(frame);
     draw_header(f, app, header);
     match app.tab {
         Tab::Dashboard => dashboard(f, app, body),
@@ -35,17 +54,19 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
     draw_footer(f, app, footer);
 
+    // Fenêtres surgissantes centrées sur le bloc de l'interface (au moins 24 lignes de haut).
+    let over = Rect { height: frame.height.max(24).min(full.height), ..frame };
     if let Some(w) = &app.wizard {
-        wizard(f, app, w);
+        wizard(f, over, app, w);
     }
     if let Some(form) = &app.app_form {
-        app_form(f, app, form);
+        app_form(f, over, app, form);
     }
     if let Some(c) = app.confirm {
-        confirm(f, app, c);
+        confirm(f, over, app, c);
     }
     if app.help {
-        help(f, app);
+        help(f, over, app);
     }
 }
 
@@ -67,12 +88,12 @@ fn gesture_word(g: GestureSpec) -> &'static str {
     match g {
         GestureSpec::Single(_) => "single click",
         GestureSpec::Double(_) => "double click",
-        GestureSpec::Combo { .. } => "hold first, then press",
+        GestureSpec::Combo { .. } => "combo",
     }
 }
 
 fn block(title: &str) -> Block<'static> {
-    Block::bordered().title(Span::styled(format!(" {title} "), th().title))
+    Block::bordered().border_style(th().border).title(Span::styled(format!(" {title} "), th().title))
 }
 
 fn muted(text: impl Into<String>) -> Span<'static> {
@@ -81,39 +102,39 @@ fn muted(text: impl Into<String>) -> Span<'static> {
 
 fn service_badge(app: &App) -> Span<'static> {
     let t = th();
-    let (text, color) = if app.service_check.is_some() {
-        (" ● SERVICE: APPLYING… ", Color::Yellow)
+    let (text, kind) = if app.service_check.is_some() {
+        (" ● SERVICE: APPLYING… ", Badge::Warn)
     } else {
         match &app.service {
-            ServiceState::Running => (" ● SERVICE ON ", Color::Green),
-            ServiceState::Starting => (" ● SERVICE STARTING ", Color::Yellow),
-            ServiceState::Stopped => (" ○ SERVICE OFF ", Color::Yellow),
-            ServiceState::Failed => (" ✗ SERVICE FAILED ", Color::Red),
-            ServiceState::NotInstalled => (" ✗ SERVICE NOT INSTALLED ", Color::Red),
-            ServiceState::Unknown(_) => (" ? SERVICE ", Color::Yellow),
+            ServiceState::Running => (" ● SERVICE ON ", Badge::Ok),
+            ServiceState::Starting => (" ● SERVICE STARTING ", Badge::Warn),
+            ServiceState::Stopped => (" ○ SERVICE OFF ", Badge::Warn),
+            ServiceState::Failed => (" ✗ SERVICE FAILED ", Badge::Bad),
+            ServiceState::NotInstalled => (" ✗ SERVICE NOT INSTALLED ", Badge::Bad),
+            ServiceState::Unknown(_) => (" ? SERVICE ", Badge::Warn),
         }
     };
-    Span::styled(text, t.badge(color))
+    Span::styled(text, t.badge(kind))
 }
 
 fn config_badge(app: &App) -> Span<'static> {
     if app.dirty() {
-        Span::styled(" ● UNSAVED CHANGES (s) ", th().badge(Color::Yellow))
+        Span::styled(" ● UNSAVED CHANGES (s) ", th().badge(Badge::Warn))
     } else {
-        Span::styled(" ✓ SAVED ", th().badge(Color::Green))
+        Span::styled(" ✓ SAVED ", th().badge(Badge::Ok))
     }
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let outer = Block::bordered().title(Span::styled(" Controller Desktop Switcher ", t.title));
+    let outer = Block::bordered().border_style(t.border).title(Span::styled(" Controller Desktop Switcher ", t.title));
     let inner = outer.inner(area);
     f.render_widget(outer, area);
     let badges = Line::from(vec![service_badge(app), Span::raw(" "), config_badge(app)]);
     let [left, right] = Layout::horizontal([Constraint::Min(10), Constraint::Length(badges.width() as u16)]).areas(inner);
     let titles: Vec<Line> = Tab::ALL.iter().enumerate().map(|(i, tab)| Line::from(format!(" {} {} ", i + 1, tab.title()))).collect();
     let selected = Tab::ALL.iter().position(|x| *x == app.tab).unwrap_or(0);
-    f.render_widget(Tabs::new(titles).select(selected).style(t.muted).highlight_style(t.badge(Color::Blue)).divider(" "), left);
+    f.render_widget(Tabs::new(titles).select(selected).style(t.muted).highlight_style(t.badge(Badge::Accent)).divider(" "), left);
     f.render_widget(Paragraph::new(badges).alignment(Alignment::Right), right);
 }
 
@@ -155,21 +176,40 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         keys.push(Span::styled(k, t.accent));
         keys.push(muted(format!(" {label}")));
     }
-    f.render_widget(Paragraph::new(vec![notice_line(app, Instant::now()), Line::from(keys)]).block(Block::bordered()), area);
+    f.render_widget(Paragraph::new(vec![notice_line(app, Instant::now()), Line::from(keys)]).block(Block::bordered().border_style(t.border)), area);
 }
 
-fn log_style(line: &str) -> Style {
+/// Ligne du journal : horodatage en gris, étiquette colorée, reste en couleur normale.
+fn log_line(line: &str) -> Line<'static> {
     let t = th();
-    let has = |p: &str| line.contains(p);
-    if has("[FAILED]") || has("[cds FAILED]") || has("Error") {
-        t.bad
-    } else if has("[OK]") || has("[cds OK]") || has("[+]") {
-        t.ok
-    } else if has("[IGNORED]") || has("[DRY-RUN]") || has("[!]") || has("[cds !]") || has("[-]") || has("[EMERGENCY]") {
-        t.warn
-    } else {
-        Style::new()
+    let (stamp, rest) = match line.strip_prefix('[').and_then(|r| r.split_once(" s] ")) {
+        Some((time, rest)) => (format!("{:>6} s  ", time.trim()), rest),
+        None => (String::new(), line),
+    };
+    let rest = rest.trim_start();
+    let tags: [(&str, Style); 11] = [
+        ("[cds FAILED]", t.bad),
+        ("[cds OK]", t.ok),
+        ("[cds !]", t.warn),
+        ("[FAILED]", t.bad),
+        ("[OK]", t.ok),
+        ("[IGNORED]", t.warn),
+        ("[DRY-RUN]", t.warn),
+        ("[EMERGENCY]", t.bad),
+        ("[+]", t.ok),
+        ("[-]", t.warn),
+        ("[!]", t.warn),
+    ];
+    let mut spans = vec![muted(stamp)];
+    match tags.iter().find(|(tag, _)| rest.starts_with(tag)) {
+        Some((tag, style)) => {
+            let label = tag.trim_start_matches('[').trim_end_matches(']').trim_start_matches("cds ");
+            spans.push(Span::styled(format!("{label:<8}"), *style));
+            spans.push(Span::raw(rest[tag.len()..].trim_start().to_string()));
+        }
+        None => spans.push(muted(rest.to_string())),
     }
+    Line::from(spans)
 }
 
 // ---- onglets -------------------------------------------------------------
@@ -244,7 +284,7 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     let lines: Vec<Line> = if app.journal.is_empty() {
         vec![Line::from(muted("Nothing yet. Use a shortcut on your controller and it shows up here."))]
     } else {
-        app.journal.iter().rev().take(height).rev().map(|l| Line::from(Span::styled(l.clone(), log_style(l)))).collect()
+        app.journal.iter().rev().take(height).rev().map(|l| log_line(l)).collect()
     };
     f.render_widget(Paragraph::new(lines).block(block("Activity")), log);
     let height = presses.height.saturating_sub(2) as usize;
@@ -257,12 +297,12 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn header_row(cols: &[&'static str]) -> Row<'static> {
-    Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().title))).collect::<Vec<_>>())
+    Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted))).collect::<Vec<_>>())
 }
 
 fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let [list, detail] = Layout::vertical([Constraint::Min(5), Constraint::Length(7)]).areas(area);
+    let [list, detail] = Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)]).areas(area);
     if app.config.shortcuts.is_empty() {
         f.render_widget(
             Paragraph::new(Line::from(vec![Span::raw("No shortcut yet. Press "), Span::styled("a", t.accent), Span::raw(" to add one.")]))
@@ -274,45 +314,63 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             .config
             .shortcuts
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 Row::new(vec![
                     Cell::from(Line::from(caps(s.gesture))),
                     Cell::from(muted(gesture_word(s.gesture))),
                     Cell::from(Span::styled(app.config.describe_action(&s.action), t.ok)),
                 ])
+                .style(if i == app.shortcut_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(rows, [Constraint::Length(18), Constraint::Length(24), Constraint::Min(20)])
+        let table = Table::new(rows, [Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
             .header(header_row(&["BUTTON", "GESTURE", "ACTION"]))
-            .row_highlight_style(t.selected)
-            .highlight_symbol("▶ ")
+            .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(block("Shortcuts"));
         let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
     }
 
     let (e1, e2) = app.config.emergency;
+    let label = |s: &str| muted(format!("{s:<11}"));
     let mut lines: Vec<Line> = Vec::new();
     if let Some(s) = app.config.shortcuts.get(app.shortcut_sel) {
-        let mut head = caps(s.gesture);
-        head.push(Span::raw(format!("  {}  →  ", gesture_word(s.gesture))));
-        head.push(Span::styled(app.config.describe_action(&s.action), t.ok));
-        lines.push(Line::from(head));
-        for target in s.gesture.targets() {
-            lines.push(Line::from(vec![cap(target), Span::styled(format!(" {}", target.game_exposure()), t.warn)]));
+        let mut press = vec![label("Press")];
+        press.extend(caps(s.gesture));
+        press.push(Span::raw(format!(" {}", gesture_word(s.gesture))));
+        lines.push(Line::from(press));
+        lines.push(Line::from(vec![label("Does"), Span::styled(app.config.describe_action(&s.action), t.ok)]));
+        let shared: Vec<Target> = s.gesture.targets().into_iter().filter(|x| x.game_exposure().contains("ALSO")).collect();
+        let mut game = vec![label("Game")];
+        if shared.is_empty() {
+            game.push(Span::styled("rarely uses this button", t.ok));
+        } else {
+            game.push(Span::styled("also receives ", t.warn));
+            for (i, x) in shared.iter().enumerate() {
+                if i > 0 {
+                    game.push(Span::raw(" "));
+                }
+                game.push(cap(*x));
+            }
         }
-        let ids = app.config.bindings();
-        for issue in gestures::find_issues(&ids, Some(app.config.emergency_ids())) {
-            lines.push(Line::from(Span::styled(format!("! {}", issue.message()), t.bad)));
+        lines.push(Line::from(game));
+        let issues = gestures::find_issues(&app.config.bindings(), Some(app.config.emergency_ids()));
+        if issues.is_empty() {
+            lines.push(Line::from(vec![label("Conflicts"), Span::styled("none", t.ok)]));
         }
+        for issue in issues {
+            lines.push(Line::from(vec![label("Conflict"), Span::styled(issue.message(), t.bad)]));
+        }
+        lines.push(Line::from(""));
     }
-    lines.push(Line::from(vec![muted("Emergency: hold "), cap(e1), Span::raw(" + "), cap(e2), muted(" to turn every shortcut off / on.")]));
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block("Selected")), detail);
+    lines.push(Line::from(vec![label("Emergency"), muted("hold "), cap(e1), Span::raw(" + "), cap(e2), muted(" 3 s: all off / on")]));
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block("Selected shortcut")), detail);
 }
 
 fn apps(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let [top, how] = Layout::vertical([Constraint::Min(6), Constraint::Length(5)]).areas(area);
+    let [top, how, _] = Layout::vertical([Constraint::Length((app.config.apps.len() as u16).max(8) + 3), Constraint::Length(5), Constraint::Min(0)]).areas(area);
     let [list, detail] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(top);
 
     if app.config.apps.is_empty() {
@@ -353,12 +411,12 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                     Cell::from(Span::styled(a.name.clone(), t.title)),
                     Cell::from(shortcut),
                 ])
+                .style(if i == app.app_sel { t.selected } else { Style::new() })
             })
             .collect();
         let table = Table::new(rows, [Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
             .header(header_row(&["", "APP", "SHORTCUT"]))
-            .row_highlight_style(t.selected)
-            .highlight_symbol("▶ ")
+            .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(block("Your apps"));
         let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
         f.render_stateful_widget(table, list, &mut state);
@@ -421,7 +479,8 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
 
 fn settings(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let [list, detail] = Layout::vertical([Constraint::Length(crate::app::SETTINGS_COUNT as u16 + 2), Constraint::Min(3)]).areas(area);
+    let [list, detail, _] =
+        Layout::vertical([Constraint::Length(crate::app::SETTINGS_COUNT as u16 + 2), Constraint::Length(6), Constraint::Min(0)]).areas(area);
     let rows: Vec<ListItem> = app
         .setting_rows()
         .iter()
@@ -460,8 +519,8 @@ fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
     h
 }
 
-fn popup(f: &mut Frame, title: &str, border: Style, lines: Vec<Line<'static>>, width: u16) {
-    let area = popup_area(f.area(), width, lines.len() as u16 + 2);
+fn popup(f: &mut Frame, over: Rect, title: &str, border: Style, lines: Vec<Line<'static>>, width: u16) {
+    let area = popup_area(over, width, lines.len() as u16 + 2);
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title(Span::styled(format!(" {title} "), border)).border_style(border)),
@@ -489,7 +548,7 @@ fn gesture_line(g: GestureSpec) -> Line<'static> {
     Line::from(spans)
 }
 
-fn wizard(f: &mut Frame, app: &App, w: &Wizard) {
+fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
     let t = th();
     let mut lines: Vec<Line> = Vec::new();
     match w {
@@ -528,10 +587,10 @@ fn wizard(f: &mut Frame, app: &App, w: &Wizard) {
             lines.extend(choices(&names, *sel));
         }
     }
-    popup(f, "Add a shortcut", t.accent, lines, 62);
+    popup(f, over, "Add a shortcut", t.accent, lines, 62);
 }
 
-fn app_form(f: &mut Frame, app: &App, form: &AppForm) {
+fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
     let t = th();
     let mut lines: Vec<Line> = Vec::new();
     let title = match form {
@@ -563,10 +622,10 @@ fn app_form(f: &mut Frame, app: &App, form: &AppForm) {
             }
         }
     };
-    popup(f, title, t.accent, lines, 72);
+    popup(f, over, title, t.accent, lines, 72);
 }
 
-fn confirm(f: &mut Frame, app: &App, c: Confirm) {
+fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
     let t = th();
     let question = app.confirm_question();
     let (title, border, lines) = match c {
@@ -589,10 +648,10 @@ fn confirm(f: &mut Frame, app: &App, c: Confirm) {
             ],
         ),
     };
-    popup(f, title, border, lines, 66);
+    popup(f, over, title, border, lines, 66);
 }
 
-fn help(f: &mut Frame, app: &App) {
+fn help(f: &mut Frame, over: Rect, app: &App) {
     let t = th();
     let mut lines: Vec<Line> = vec![Line::from(Span::styled(format!("{} tab", app.tab.title()), t.title)), Line::from("")];
     for (k, text) in app.help_lines() {
@@ -602,12 +661,13 @@ fn help(f: &mut Frame, app: &App) {
             lines.push(Line::from(vec![Span::styled(format!("{k:<12}"), t.accent), Span::raw(text)]));
         }
     }
-    popup(f, "Help", t.accent, lines, 96);
+    popup(f, over, "Help", t.accent, lines, 96);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
     use crate::app::{ControllerRow, Key, OpenWindow};
     use config::Config;
     use ratatui::backend::TestBackend;
@@ -669,7 +729,7 @@ mod tests {
         let mut a = app();
         a.on_key(Key::Char('2'));
         let s = screen(&a);
-        for needle in ["BUTTON", "GESTURE", "ACTION", "double click", "previous workspace", "the game ALSO receives", "Emergency: hold"] {
+        for needle in ["BUTTON", "GESTURE", "ACTION", "double click", "previous workspace", "also receives", "Conflicts", "Emergency"] {
             assert!(s.contains(needle), "missing {needle:?}\n{s}");
         }
     }
@@ -737,17 +797,40 @@ mod tests {
 mod preview {
     // Aperçu visuel : cargo test -p cds-tui preview -- --ignored --nocapture
     use super::*;
+    use ratatui::style::Color;
     use crate::app::{ControllerRow, Key, OpenWindow};
     use config::Config;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
     fn show(app: &App) {
-        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        let mut term = Terminal::new(TestBackend::new(140, 34)).unwrap();
         term.draw(|f| draw(f, app)).unwrap();
         let buf = term.backend().buffer().clone();
         for y in 0..buf.area.height {
             println!("{}", (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>());
+        }
+        // CDS_PREVIEW_HTML=fichier : ajoute l'écran en HTML coloré (pour vérifier les couleurs).
+        if let Ok(path) = std::env::var("CDS_PREVIEW_HTML") {
+            use std::io::Write;
+            let css = |c: Color, default: &str| match c {
+                Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+                Color::Reset => default.to_string(),
+                other => format!("{other:?}").to_lowercase(),
+            };
+            let mut html = String::from("<pre style='background:#121212;color:#d0d0d0;font:13px monospace;line-height:1.25;padding:8px;margin:0 0 12px'>");
+            for y in 0..buf.area.height {
+                for x in 0..buf.area.width {
+                    let c = &buf[(x, y)];
+                    let sym = c.symbol().replace('&', "&amp;").replace('<', "&lt;");
+                    let bold = if c.modifier.contains(ratatui::style::Modifier::BOLD) { "font-weight:bold;" } else { "" };
+                    html.push_str(&format!("<span style='color:{};background:{};{bold}'>{sym}</span>", css(c.fg, "#d0d0d0"), css(c.bg, "transparent")));
+                }
+                html.push('\n');
+            }
+            html.push_str("</pre>");
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+            f.write_all(html.as_bytes()).unwrap();
         }
     }
 

@@ -207,10 +207,10 @@ impl Focuser {
             Action::BackToGame => self.back_to_game(),
             _ => {
                 let before = self.client.active_workspace().ok().map(|w| w.id);
-                let syntax = self.client.execute(action)?;
+                self.client.execute(action)?;
                 let after = self.client.active_workspace().ok().map(|w| w.id);
                 let show = |w: Option<i64>| w.map(|i| i.to_string()).unwrap_or_else(|| "?".into());
-                Ok(format!("workspace {} → {} ({} syntax)", show(before), show(after), syntax.name()))
+                Ok(format!("workspace {} → {}", show(before), show(after)))
             }
         }
     }

@@ -160,13 +160,14 @@ pub fn run(loaded: Loaded) -> Result<(), String> {
             if !ready[i + 1] {
                 continue;
             }
-            let name = short_name(&slot.info);
+            // Journal des gestes : le nom de la manette suffit (détails à la connexion).
+            let name = slot.info.display_name();
             match slot.read(now) {
                 Ok(outs) => outs.into_iter().for_each(|o| render(o, &cfg, &name, &queue, &log)),
                 Err(e) => {
                     let why = if e.raw_os_error() == Some(libc::ENODEV) { "unplugged".to_string() } else { e.to_string() };
                     slot.disconnect(now).into_iter().for_each(|o| render(o, &cfg, &name, &queue, &log));
-                    log(&format!("[-] controller lost ({why}): {name} — gestures in progress cancelled"));
+                    log(&format!("[-] controller lost ({why}): {} — gestures in progress cancelled", short_name(&slot.info)));
                     gone.push(i);
                 }
             }
@@ -175,7 +176,7 @@ pub fn run(loaded: Loaded) -> Result<(), String> {
             slots.remove(i);
         }
         for slot in &mut slots {
-            let name = short_name(&slot.info);
+            let name = slot.info.display_name();
             slot.tick(now).into_iter().for_each(|o| render(o, &cfg, &name, &queue, &log));
         }
     }
