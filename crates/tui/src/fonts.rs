@@ -8,6 +8,7 @@
 //!    Ghostty) ou donnée par `omarchy-font-current` ;
 //! 4. une police « Symbols Nerd Font » installée (repli de fontconfig) ;
 //! 5. console Linux : toujours carré.
+//!
 //! Le réglage « Look » de l'onglet Settings permet de forcer l'un ou l'autre.
 
 use std::path::{Path, PathBuf};
