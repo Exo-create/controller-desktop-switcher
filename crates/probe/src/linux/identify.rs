@@ -222,7 +222,9 @@ pub fn run(d: &DeviceInfo, output: Option<&str>) -> Result<(), String> {
     println!("Assistant d'identification — {} ({})", d.display_name(), d.path.display());
     println!("Lecture seule : rien n'est envoyé à la manette.");
     println!("Pour chaque bouton : appuie dessus puis relâche. Entrée = bouton absent, q puis Entrée = terminer.");
-    println!("Ne touche pas aux joysticks (sauf pour L3/R3, en les enfonçant).\n");
+    println!("Ne touche pas aux joysticks (sauf pour L3/R3, en les enfonçant).");
+    println!("Si un bouton ne produit rien, c'est qu'il n'envoie aucun événement au système dans ce mode :");
+    println!("appuie alors sur Entrée, ne le remplace pas par un autre bouton.\n");
 
     let mut quit = false;
     for prompt in PROMPTS {

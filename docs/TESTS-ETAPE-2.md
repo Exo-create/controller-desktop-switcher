@@ -1,6 +1,7 @@
 # Fiche de tests — étape 2 (Omarchy / Hyprland)
 
 Coche chaque case seulement après avoir fait le test. Une case vide signifie « non exécuté », jamais « réussi ».
+Dans les commandes, remplace **N** et **M** par le numéro affiché par `cds-probe list` (par exemple `20` pour `event20`).
 Rien dans cette étape n'exécute d'action : aucun bureau ne change, aucune fenêtre ne prend le focus.
 
 ## 0. Tests automatiques (déjà exécutés dans mon environnement)
