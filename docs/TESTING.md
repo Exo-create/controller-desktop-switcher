@@ -65,14 +65,14 @@ Game full screen on one workspace, Discord or a browser on another, same screen.
 
 ## W. Windows
 
-Install with `controller-desktop-switcher-<version>-windows-setup.exe` (CI artifact or release), keeping "Start the service now and every time Windows starts" checked. Open a terminal in `%LOCALAPPDATA%\Programs\Controller Desktop Switcher` for the `.\…` commands.
+Install from your clone (INSTALL.md): `git clone …`, `cd controller-desktop-switcher`, `powershell -ExecutionPolicy Bypass -File .\install.ps1`. Then use a **new** terminal, where `cds` and `cds-probe` are on the PATH.
 
-- [ ] W.0 The installer runs **without** an administrator prompt, shows the Start menu entry, and `cds` opens at the end with `SERVICE ON`.
+- [ ] W.0 `install.ps1` runs **without** an administrator prompt (Rust is installed if missing, see C.8), adds the Start menu entry, and `cds` opens at the end with `SERVICE ON`.
 
-- [ ] W.1 `.\cds-probe.exe list` shows your controller (`XInput #1 gamepad`). The Mamba in XInput mode should appear too.
-- [ ] W.2 `.\cds-probe.exe monitor`: pressing A, R3, View, Menu prints `BTN_SOUTH`, `BTN_THUMBR`, `BTN_SELECT`, `BTN_START`.
-- [ ] W.3 **Most important:** `.\cds-probe.exe background-check`, click another window, press buttons. Expected `PASSED`. Copy the full output if it says `FAILED` or `INCONCLUSIVE`.
-- [ ] W.4 `.\cds-daemon.exe stop`, then open `cds`: a notice says the service is not running; `t` → spinner, then `SERVICE ON`. `.\cds-daemon.exe status` says `running` and `Starts with Windows: yes`.
+- [ ] W.1 `cds-probe list` shows your controller (`XInput #1 gamepad`). The Mamba in XInput mode should appear too.
+- [ ] W.2 `cds-probe monitor`: pressing A, R3, View, Menu prints `BTN_SOUTH`, `BTN_THUMBR`, `BTN_SELECT`, `BTN_START`.
+- [ ] W.3 **Most important:** `cds-probe background-check`, click another window, press buttons. Expected `PASSED`. Copy the full output if it says `FAILED` or `INCONCLUSIVE`.
+- [ ] W.4 `cds-daemon stop`, then open `cds`: a notice says the service is not running; `t` → spinner, then `SERVICE ON`. `cds-daemon status` says `running` and `Starts with Windows: yes`.
 - [ ] W.5 Apps tab: open Discord first, `a`, pick it; `Enter`, press R3 twice (double click) — the app gets its shortcut; `s`.
 - [ ] W.6 With another window in front, double click R3: Discord comes to the front. Dashboard activity: `[OK] … → show Discord: … shown`. If it says `Windows refused to bring … to the front`, copy the line.
 - [ ] W.6b Only if W.6 was refused: Settings → Windows focus assist → on, `s`, try again; note whether it now works.
@@ -81,8 +81,7 @@ Install with `controller-desktop-switcher-<version>-windows-setup.exe` (CI artif
 - [ ] W.9 With Steam running (Steam Input on), the same press does not fire twice (the log may show `same press already seen on another slot`).
 - [ ] W.10 Sign out and back in: the service starts by itself (`cds` shows `SERVICE ON`). `t` stops it and it no longer starts with Windows.
 - [ ] W.11 CPU: Task Manager shows `cds-daemon.exe` near 0 %.
-- [ ] W.12 Run the installer again (update): no error about files in use, settings kept, service running afterwards.
-- [ ] W.13 Settings → Apps → Uninstall: no administrator prompt; the service stops; `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` no longer has `ControllerDesktopSwitcher`; answering "Yes" removes `%APPDATA%\controller-desktop-switcher` and `%LOCALAPPDATA%\controller-desktop-switcher`.
+- [ ] W.12 Optional, only for the installer used by people without git: the installer (CI artifact) runs without an administrator prompt; running it again keeps the settings; Settings → Apps → Uninstall stops the service and removes the `ControllerDesktopSwitcher` startup entry.
 
 ## C. Command line, completion, updates
 
