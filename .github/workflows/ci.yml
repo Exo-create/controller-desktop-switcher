@@ -81,7 +81,9 @@ jobs:
           $head = (git rev-parse HEAD).Trim()
           [IO.File]::WriteAllText("$dest\installed-commit", '0000000000000000000000000000000000000000')
           cds update --check
-          Start-Process -FilePath "$dest\cds-service.exe" -Wait
+          # Attendre le lanceur seul (Start-Process -Wait attendrait aussi le service qu'il démarre).
+          $launcher = Start-Process -FilePath "$dest\cds-service.exe" -PassThru
+          $launcher.WaitForExit()
           $deadline = (Get-Date).AddMinutes(15)
           while ((Get-Content "$dest\installed-commit") -ne $head) {
             if ((Get-Date) -gt $deadline) { Get-Content "$env:LOCALAPPDATA\controller-desktop-switcher\update.log" -ErrorAction SilentlyContinue; throw 'background update did not finish' }
