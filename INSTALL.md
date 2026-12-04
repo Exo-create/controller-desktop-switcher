@@ -9,15 +9,32 @@
 
 **Requirements:** Windows 10 or 11 (64-bit), an Xbox or XInput-compatible controller. No administrator rights, no development tools.
 
-### Install
+### Install in one command
+
+In **PowerShell** (Windows Terminal):
+
+```powershell
+winget install --id GitHub.cli --exact     # once; Windows may ask for approval (for gh only)
+```
+
+Open a **new** terminal (so it finds `gh`), then:
+
+```powershell
+gh auth login                              # once: the repository is private
+gh api -H "Accept: application/vnd.github.raw" repos/Exo-create/controller-desktop-switcher/contents/install.ps1 | Out-String | Invoke-Expression
+```
+
+`install.ps1` downloads the installer of the latest release and runs it without questions: it installs for your user only, starts the service (and from now on at every sign-in), adds `cds` to your PATH and turns on tab completion in PowerShell. Then open a new terminal and type `cds`.
+
+**A release must have been published** on GitHub (CI does it for every `v…` tag); before that, use the installer from a CI run, below.
+
+### Install by hand (installer)
 
 1. Get `controller-desktop-switcher-<version>-windows-setup.exe`:
-   - from the repository's **Releases** page (each `v…` tag publishes one), or
+   - from the repository's **Releases** page, or
    - from **Actions** → the latest green **ci** run → artifact **controller-desktop-switcher-windows** (a zip that contains the installer and a portable zip).
-
-   The repository is private: you must be signed in to GitHub with access to it.
-2. Run the installer. Windows SmartScreen may warn that the publisher is unknown, because the installer is not code-signed. Click **More info → Run anyway** only if you downloaded it from this repository.
-3. Keep **"Start the service now and every time Windows starts"** checked. Click **Install**, then **Finish** (this opens the settings window).
+2. Run it. Windows SmartScreen may warn that the publisher is unknown, because the installer is not code-signed. Click **More info → Run anyway** only if you downloaded it from this repository.
+3. Keep both boxes checked: **"Start the service now and every time Windows starts"** and **"Add cds to PATH"**. Click **Install**, then **Finish** (this opens the settings window).
 
 The installer writes only to your user profile:
 
@@ -28,6 +45,7 @@ The installer writes only to your user profile:
 | Settings | `%APPDATA%\controller-desktop-switcher\config.toml` (created on first save) |
 | Log | `%LOCALAPPDATA%\controller-desktop-switcher\cds-daemon.log` (at most two files of 1 MB) |
 | Start with Windows | value `ControllerDesktopSwitcher` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+| `cds` in any terminal | the folder is added to your user `Path` (`HKCU\Environment`), if that box was checked |
 
 ### First launch
 
@@ -36,18 +54,22 @@ Open **Controller Desktop Switcher** from the Start menu. The top bar shows `SER
 Before relying on it, check once that Windows lets the service read your controller while another window is in front. In the installation folder, open a terminal and run:
 
 ```powershell
-.\cds-probe.exe background-check
+cds-probe background-check
 ```
 
-Click another window, press buttons, wait for the result. `PASSED` means it works. With `FAILED`, please report the output (see the user guide).
+Click another window, press buttons, wait for the result. `PASSED` means it works. With `FAILED`, try `cds-probe background-check --rawinput`; if that passes, choose **Raw Input** in `cds` → Settings → Windows controller input. PlayStation controllers always need Raw Input.
 
 ### Portable version (no installer)
 
-Unzip `controller-desktop-switcher-<version>-windows-portable.zip` anywhere in your profile, open `cds.exe`, press `t`. To remove it: `t` again in `cds` (this also removes the startup entry), then delete the folder.
+Unzip `controller-desktop-switcher-<version>-windows-portable.zip` anywhere in your profile, open `cds.exe`, press `t`. To remove it: `t` again in `cds` (this also removes the startup entry), then delete the folder. `cds update` replaces the portable copy by the installed version.
 
 ### Update
 
-Run the new installer: it stops the service, replaces the programs, and starts the service again. Your settings are kept.
+```powershell
+cds update
+```
+
+It downloads the installer of the latest release and runs it: the service is stopped, the programs replaced, and the service started again. Your settings are kept. Running a newer installer by hand does the same. To update automatically at every sign-in: `cds config auto-update on`.
 
 ### Uninstall
 
@@ -72,13 +94,14 @@ cd controller-desktop-switcher
 ./install.sh
 ```
 
-`install.sh` updates the clone (`git pull`), builds a real pacman package with `makepkg -si` (the build runs the test suite), enables and starts the user service, then opens `cds`.
+`install.sh` asks for your password **once** (it keeps `sudo` active during the build, which takes several minutes), updates the clone (`git pull`), builds a real pacman package with `makepkg -si` (the build runs the test suite), starts the user service, then opens `cds`. It also remembers where the clone is, for `cds update`.
 
 What the package installs:
 
 | What | Where |
 | --- | --- |
 | Programs | `/usr/bin/cds`, `/usr/bin/cds-daemon`, `/usr/bin/cds-probe` |
+| Tab completion | bash, zsh and fish, in `/usr/share/…` (dynamic: it asks `cds`) |
 | Service | `/usr/lib/systemd/user/cds-daemon.service`, enabled for graphical sessions |
 | Documentation | `/usr/share/doc/controller-desktop-switcher/` |
 | Your settings | `~/.config/controller-desktop-switcher/config.toml` (created on first save) |
@@ -88,9 +111,10 @@ What the package installs:
 ### Update
 
 ```bash
-cd controller-desktop-switcher
-./install.sh
+cds update
 ```
+
+It compares the installed package with the latest commit of `main` and, if there is something new, runs `install.sh` again (your password is asked once). Running `./install.sh` in the clone does the same. To be offered updates every time `cds` opens: `cds config auto-update on`. `cds update` needs the GitHub CLI signed in (`gh auth login`); if the clone has been deleted, it clones the repository again into `~/.local/share/controller-desktop-switcher/source`.
 
 ### Uninstall
 
@@ -113,4 +137,5 @@ cargo build --release --locked
 | `cds` shows `SERVICE NOT INSTALLED` | the package is not installed: `pacman -Q controller-desktop-switcher` |
 | `SERVICE OFF` after login | `systemctl --user status cds-daemon`; start it with `t` in `cds` |
 | `git pull` refuses (local changes) | `git status`; `git stash`, then `./install.sh` again |
+| The password is still asked twice | your `sudo` is set to forget immediately (`timestamp_timeout=0`); `install.sh` cannot change that |
 | Controller "missing permissions" | `cds-probe info <N>`; log out and back in after plugging it the first time |

@@ -21,6 +21,8 @@ Run without installing:
 ```bash
 ./target/release/cds-daemon --dry-run      # foreground; gestures are logged, nothing is executed
 ./target/release/cds                       # settings interface
+./target/release/cds help                  # command line
+./target/release/cds __complete --current=st --    # what Tab would propose after "cds st"
 ./target/release/cds-probe list
 ```
 
@@ -48,11 +50,12 @@ Third-party actions are pinned to commit hashes. Update them deliberately.
 ## Packaging
 
 - **Arch / Omarchy:** `packaging/arch/PKGBUILD` builds from the local checkout (`makepkg -si`, wrapped by `install.sh`). `check()` runs the tests. `pkgver()` derives the version from `Cargo.toml` and the git history.
-- **Windows:** `packaging/windows/cds.iss` (Inno Setup 6), per-user, no administrator rights. Built in CI with `ISCC /DAppVersion=<version>`.
+- **Arch completion scripts** are generated at package time by `cds completions bash|zsh|fish`.
+- **Windows:** `packaging/windows/cds.iss` (Inno Setup 6), per-user, no administrator rights, optional user `Path` entry. Built in CI with `ISCC /DAppVersion=<version>`. `install.ps1` installs the latest release in one command.
 
 ## Releasing
 
 1. Update `version` in the root `Cargo.toml` and run `cargo build` so `Cargo.lock` follows.
 2. Run every check above. Run the relevant hardware checks in [TESTING.md](TESTING.md) and record the results in [RESULTS.md](RESULTS.md).
 3. Commit, then `git tag v<version> && git push origin v<version>`.
-4. CI publishes the release with the Windows installer and the portable zip. Linux users update with `./install.sh`.
+4. CI publishes the release with the Windows installer and the portable zip. Windows users get it with `cds update` (or automatically at sign-in). Linux users follow `main`: `cds update` rebuilds from its latest commit, whatever the tag.

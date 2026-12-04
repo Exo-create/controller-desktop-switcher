@@ -3,7 +3,7 @@
 Controller Desktop Switcher turns controller gestures (a double click on R3, a combo such as View + R3…) into desktop actions: bring an app to the front, go back to the game, and on Hyprland switch workspaces. Two programs are involved:
 
 - **the service** (`cds-daemon`), which listens to your controllers in the background and does the actions;
-- **`cds`**, the settings window, which runs in a terminal. You only need it to change settings.
+- **`cds`**: without a command it opens the settings window (in a terminal); with a command (`cds status`, `cds update`…) it is the command line. `cds help` lists everything.
 
 Installation: see [INSTALL.md](../INSTALL.md).
 
@@ -52,7 +52,7 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 
 ### Settings
 
-`↑` / `↓` choose a setting; `Enter` to edit, `←` / `→` to adjust, `Enter` when done (`+` / `-` also adjust directly).
+`↑` / `↓` choose a setting; `Enter` to edit, `←` / `→` to adjust, `Enter` when done (`+` / `-` also adjust directly). `R` puts **everything** (settings, apps, shortcuts) back to the defaults after asking; nothing is written until you save with `s`.
 
 | Setting | What it does |
 | --- | --- |
@@ -64,6 +64,8 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 | Max actions per minute | safety limit; beyond it, shortcuts pause |
 | Look | rounded (needs a Nerd Font), square, or auto |
 | Windows focus assist | Windows only, off by default: see Troubleshooting |
+| Windows controller input | Windows only: **XInput** (Xbox and compatible, default) or **Raw Input** (HID: PlayStation and other controllers; also the fallback if `cds-probe background-check` fails with XInput) |
+| Update before each start | off by default; see [Updates](#updates) |
 
 ## How "show an app" and "back to the game" behave
 
@@ -76,7 +78,9 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 ## Supported controllers
 
 - **Linux:** any device the kernel exposes as a gamepad. Verified on real hardware: Xbox Series X|S (USB), Mamba with its 2.4 GHz dongle (Xbox 360 mode, no Share button).
-- **Windows:** XInput controllers, up to four. Windows does not report Share, the Xbox button or back paddles through XInput. **Not yet verified with a real controller.**
+- **Windows, XInput (default):** Xbox and XInput-compatible controllers, up to four. Windows does not report Share, the Xbox button or back paddles through XInput.
+- **Windows, Raw Input:** HID controllers, up to eight. PlayStation controllers (Sony) use their own button order: Cross = A, Circle = B, Square = X, Triangle = Y, Share / Create = View, Options = Menu, L2 / R2 = triggers (on or off). Other controllers use the Xbox order. The PS button and the touchpad are not used. Xbox controllers read through Raw Input share one axis for both triggers, so pressing both at once reads as neither: keep XInput for Xbox controllers.
+- **Nothing on Windows has been verified with a real controller yet** (see [RESULTS.md](RESULTS.md)).
 
 ## Editing the configuration file (optional)
 
@@ -85,30 +89,61 @@ Everything can be done in `cds`. The file is:
 - Linux: `~/.config/controller-desktop-switcher/config.toml` (`cds-daemon init-config` writes a commented default);
 - Windows: `%APPDATA%\controller-desktop-switcher\config.toml`.
 
-Gestures: `single_click`, `double_click`, `combo`. Actions: `next_workspace`, `previous_workspace`, `last_workspace`, `workspace` (with `number`), `focus_app` (with `app = "Name"`), `back_to_game`. Apps are `[[apps]]` entries with `name`, `class` (window class on Linux, executable name on Windows; case-insensitive; a trailing `*` matches a prefix), optional `launch`, and `if_focused = "back"` or `"stay"`. A shortcut or app can carry `enabled = false`. An invalid file is never applied: the service refuses it and the error names the faulty part (`cds-daemon check` shows it too). Restart the service after editing by hand (`r` in `cds`).
+Gestures: `single_click`, `double_click`, `combo`. Actions: `next_workspace`, `previous_workspace`, `last_workspace`, `workspace` (with `number`), `focus_app` (with `app = "Name"`), `back_to_game`. Apps are `[[apps]]` entries with `name`, `class` (window class on Linux, executable name on Windows; case-insensitive; a trailing `*` matches a prefix), optional `launch`, and `if_focused = "back"` or `"stay"`. A shortcut or app can carry `enabled = false`. An invalid file is never applied: the service refuses it and the error names the faulty part (`cds check` shows it too). Restart the service after editing by hand: `cds restart` (or `r` in `cds`). `cds config path` prints where the file is.
 
 ## Command line
 
-| Command | Linux | Windows |
-| --- | --- | --- |
-| what is detected (desktop, controllers, shortcuts, apps) | `cds-daemon check` | `cds-daemon.exe check` |
-| test an action without the controller | `cds-daemon action focus_app Discord`, `cds-daemon action back_to_game` | same |
-| start / stop / state of the service | `systemctl --user start\|stop\|status cds-daemon` | `cds-daemon.exe start\|stop\|status` |
-| live log | `journalctl --user -u cds-daemon -f` | `%LOCALAPPDATA%\controller-desktop-switcher\cds-daemon.log` |
-| run without doing anything (gestures are only logged) | `cds-daemon --dry-run` | — |
+`cds help` shows every command with examples; `cds help <command>` explains one. Commands, options, actions and **the names of your apps** complete with `Tab` (see [Tab completion](#tab-completion)).
 
-Diagnostics (`cds-probe`), which never perform any action:
+| Command | What it does |
+| --- | --- |
+| `cds` | open the settings window |
+| `cds status` | service state, desktop, controllers, shortcuts, apps, automatic updates, configuration file |
+| `cds start` · `cds stop` · `cds restart` | control the background service (Windows: also turns starting with Windows on / off) |
+| `cds check` | what is detected and whether each shortcut can work here (executes nothing) |
+| `cds action <action> [app or number]` | run one action now, e.g. `cds action focus_app Discord`, `cds action back_to_game`, `cds action workspace 3` (Linux) |
+| `cds logs [-f] [-n N]` | what the service did; `-f` keeps following |
+| `cds update [--check] [--yes]` | look for a new version and install it (see [Updates](#updates)) |
+| `cds config path` · `show` · `reset` · `auto-update [on\|off]` | the configuration file |
+| `cds report [-o FILE]` | diagnostic report to share when something does not work |
+| `cds completions <bash\|zsh\|fish\|powershell>` | print the tab-completion script |
+
+The lower-level programs are still there: `cds-daemon` (the service; `cds-daemon --dry-run` on Linux runs it without executing anything) and `cds-probe`, which never performs any action:
 
 | Linux | Windows | Purpose |
 | --- | --- | --- |
-| `cds-probe list` (`--all`) | `cds-probe.exe list` | detected controllers |
+| `cds-probe list` (`--all`) | `cds-probe list` | detected controllers (Windows: XInput and Raw Input) |
 | `cds-probe info N` | — | details of `/dev/input/eventN` |
-| `cds-probe monitor N` | `cds-probe.exe monitor [seconds]` | live button events |
+| `cds-probe monitor N` | `cds-probe monitor [--seconds N]` | live button presses |
 | `cds-probe passive-check N` | — | proves two readers receive the same events |
-| — | `cds-probe.exe background-check [seconds]` | checks that the controller is still read while another window is in front |
+| — | `cds-probe background-check [--seconds N]` | checks that the controller is still read while another window is in front |
 | `cds-probe identify N --output pad.toml` | — | press each button to identify it |
-| `cds-probe gestures N` | — | shows recognised gestures, executes nothing |
-| `cds-probe report --output report.txt` | — | report for troubleshooting (no serial numbers) |
+| `cds-probe gestures N` | `cds-probe gestures [--seconds N]` | shows recognised gestures, executes nothing (Windows: your own shortcuts) |
+| `cds-probe report --output report.txt` | `cds-probe report --output report.txt` | report for troubleshooting (no serial numbers, no window titles) |
+
+On Windows, add `--xinput` or `--rawinput` to `list`, `monitor`, `background-check` and `gestures` to choose how controllers are read (default: your setting).
+
+### Tab completion
+
+- **Linux:** installed by the package for bash, zsh and fish; open a new terminal. (bash needs the `bash-completion` package, present on Omarchy.)
+- **Windows (PowerShell):** `install.ps1` adds one line to your PowerShell profiles. By hand: `Add-Content $PROFILE 'cds completions powershell | Out-String | Invoke-Expression'`. PowerShell only runs profiles if its execution policy allows it; if completion does not appear, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` (no administrator rights needed).
+
+Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the actions available on this system and the apps currently in your configuration.
+
+## Updates
+
+`cds update` looks for a new version and installs it. It needs the **GitHub CLI** signed in, because the repository is private: `gh auth login` once.
+
+| | Linux (Omarchy) | Windows |
+| --- | --- | --- |
+| What counts as new | the latest commit of the `main` branch | the latest published release |
+| How it installs | rebuilds the pacman package with `install.sh` (your password is asked once) | downloads the installer and runs it (no administrator rights); the service is restarted |
+| `cds update --check` | only tells you | only tells you |
+
+**Automatic updates** (`cds config auto-update on`, or Settings → "Update before each start"):
+
+- **Windows:** at every sign-in, before the service starts, a new release is downloaded and installed silently. If GitHub cannot be reached (it tries twice, 15 s apart), the service starts as usual. What happened is written in the log.
+- **Linux:** every time you open `cds`, it tells you when a new version exists and asks before installing it. Installing a package needs your password, so it is never done silently.
 
 ## Troubleshooting
 
@@ -120,6 +155,9 @@ Diagnostics (`cds-probe`), which never perform any action:
 | Linux: "Hyprland not found" | Workspaces and app focus need Hyprland. Other desktops are not supported. |
 | Windows: the app's taskbar button blinks but the app does not come forward | Windows refused to give the focus to a background program. Try again from the game, or enable **Windows focus assist** in Settings (see [SECURITY.md](../SECURITY.md#windows-foreground-lock)). |
 | Windows: the game minimises when the app appears | The game uses exclusive fullscreen. Switch it to borderless windowed. |
-| Windows: nothing happens while a game is in front | Run `cds-probe.exe background-check`; report the result if it says `FAILED`. |
+| Windows: nothing happens while a game is in front | Run `cds-probe background-check`. If it says `FAILED`, try `cds-probe background-check --rawinput`; if that passes, choose Raw Input in Settings. |
+| Windows: a PlayStation controller is not seen | Settings → Windows controller input → Raw Input, then `s`. Check with `cds-probe list`. |
+| `cds update` says the GitHub CLI is missing or not signed in | Linux: `sudo pacman -S github-cli`; Windows: `winget install --id GitHub.cli`. Then `gh auth login`. |
+| Something else | `cds report -o report.txt` and send the file. |
 | Boxes or question marks in `cds` | Settings → Look → square (or `NERD_FONTS=0`). |
 | Colours look wrong | `cds` uses true colour when the terminal announces it (`COLORTERM`), otherwise 16 colours. `NO_COLOR=1` turns colours off. |

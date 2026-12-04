@@ -83,3 +83,35 @@ Install with `controller-desktop-switcher-<version>-windows-setup.exe` (CI artif
 - [ ] W.11 CPU: Task Manager shows `cds-daemon.exe` near 0 %.
 - [ ] W.12 Run the installer again (update): no error about files in use, settings kept, service running afterwards.
 - [ ] W.13 Settings → Apps → Uninstall: no administrator prompt; the service stops; `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` no longer has `ControllerDesktopSwitcher`; answering "Yes" removes `%APPDATA%\controller-desktop-switcher` and `%LOCALAPPDATA%\controller-desktop-switcher`.
+
+## C. Command line, completion, updates
+
+Linux:
+
+- [ ] C.1 `./install.sh` asks for the password **once**, even though the build takes several minutes.
+- [ ] C.2 `cds help` and `cds help action` are readable, in colour; `cds stauts` suggests `status`.
+- [ ] C.3 New terminal: `cds <Tab>` lists the commands; `cds action focus_app <Tab>` lists your apps (bash, zsh, fish).
+- [ ] C.4 `cds status`, `cds logs -n 5`, `cds check`, `cds action back_to_game` work.
+- [ ] C.5 `cds update --check` says "Up to date" right after `./install.sh`; after a new commit on `main`, it says "New version available" and `cds update` installs it (password once).
+- [ ] C.6 `cds config auto-update on`, then open `cds`: when a new commit exists, it asks before installing; answering no opens `cds` normally.
+- [ ] C.7 Settings → `R` → `y`: everything is back to the defaults; `q` without saving keeps the old file.
+
+Windows:
+
+- [ ] C.8 The one-command install (INSTALL.md) works on a machine without `gh`: winget installs it, `gh auth login`, then the installer runs without questions; a new terminal knows `cds`.
+- [ ] C.9 `cds <Tab>` and `cds action focus_app <Tab>` complete in PowerShell 7 and in Windows PowerShell 5.1.
+- [ ] C.10 After publishing a newer release: `cds update` installs it; the service runs again afterwards; settings are kept.
+- [ ] C.11 `cds config auto-update on`, publish a newer release, sign out and in: the new version is installed silently and the service runs; the log shows `[cds-service] automatic update: installing …`.
+- [ ] C.12 Without network at sign-in: the service still starts (after about 15 s); the log says why the update was skipped.
+- [ ] C.13 Uninstall removes the folder from the user `Path`.
+
+## R. Raw Input (Windows)
+
+- [ ] R.1 `cds-probe list` shows the controller under Raw Input (and under XInput for an Xbox controller).
+- [ ] R.2 `cds-probe monitor --rawinput`: with a PlayStation controller, Cross prints `BTN_SOUTH`, Circle `BTN_EAST`, Options `BTN_START`, the D-pad `BTN_DPAD_*`.
+- [ ] R.3 `cds-probe background-check --rawinput`: `PASSED`.
+- [ ] R.4 Settings → Windows controller input → Raw Input, `s`: the dashboard lists the controller; a shortcut shows Discord while a game is in front.
+- [ ] R.5 The game still receives the controller normally while the service reads it with Raw Input.
+- [ ] R.6 `cds-probe gestures` shows your shortcuts being recognised and says "not executed".
+- [ ] R.7 `cds report -o report.txt` contains no user name, no window title and no launch command.
+

@@ -370,8 +370,11 @@ fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32,
     for l in &all[all.len().saturating_sub(lines)..] {
         println!("{l}");
     }
+    if !follow {
+        return Ok(0);
+    }
     let mut pos = file.stream_position().map_err(|e| e.to_string())?;
-    while follow {
+    loop {
         std::thread::sleep(std::time::Duration::from_millis(500));
         let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         if len < pos {
@@ -385,7 +388,6 @@ fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32,
         print!("{new}");
         let _ = std::io::stdout().flush();
     }
-    Ok(0)
 }
 
 fn update(check_only: bool, yes: bool) -> Result<i32, String> {

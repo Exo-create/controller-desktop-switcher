@@ -12,8 +12,9 @@ The controller is only **listened to**: the game keeps receiving every press exa
 | Back to the game (same gesture again, or its own gesture) | yes | yes |
 | Next / previous / numbered workspace | yes | no: Windows has no public API for virtual desktops |
 | Gestures: single click, double click, combo (hold + press), triggers | yes | yes |
-| Controllers | anything the kernel exposes as a gamepad (evdev) | XInput controllers (Xbox and XInput-mode pads) |
-| Settings window (`cds`, in a terminal) | yes | yes |
+| Controllers | anything the kernel exposes as a gamepad (evdev) | XInput (Xbox and XInput-mode pads), or Raw Input (PlayStation and other HID controllers) |
+| Settings window and command line (`cds`, with tab completion) | yes | yes |
+| `cds update`, optional automatic updates | yes (asks for your password) | yes (silent, per user) |
 | Runs in the background, starts with the session | systemd user service | per-user startup entry |
 | Administrator / root needed | no (only to install the package) | no |
 
@@ -24,14 +25,15 @@ A safety switch is always available: hold **View + Menu for 3 seconds** to turn 
 - **The game also receives your presses.** Pick buttons or gestures your game does not use (a double click on R3, or a combo with View, are good candidates). `cds` warns you when a button is commonly used by games.
 - **Windows:** apps only, no workspaces. Windows does not report Share, the Xbox button or back paddles through XInput. Windows may refuse to bring a window to the front from a background program (its taskbar button blinks instead); an opt-in setting allows a workaround. Fullscreen-exclusive games are minimised when another window comes to the front: use borderless windowed mode.
 - **Linux:** workspaces and app focus need **Hyprland**. Other desktops are detected and reported as unsupported; nothing is pretended.
-- Hardware verification so far: see [docs/RESULTS.md](docs/RESULTS.md). The Windows version is built and unit-tested on Windows by CI, but **has not yet been run with a real controller**.
+- **Updates** need the GitHub CLI (`gh`) signed in, because the repository is private.
+- Hardware verification so far: see [docs/RESULTS.md](docs/RESULTS.md). The Windows version (XInput and Raw Input) is built and unit-tested on Windows by CI, but **has not yet been run with a real controller**.
 
 ## Install
 
-- **Windows:** download the installer and run it, no administrator rights needed. See [INSTALL.md](INSTALL.md#windows).
-- **Omarchy / Arch Linux:** `./install.sh` builds and installs a pacman package. See [INSTALL.md](INSTALL.md#omarchy--hyprland).
+- **Windows:** one PowerShell command (`install.ps1`), or the installer; no administrator rights needed. See [INSTALL.md](INSTALL.md#windows).
+- **Omarchy / Arch Linux:** `./install.sh` builds and installs a pacman package (password asked once). See [INSTALL.md](INSTALL.md#omarchy--hyprland).
 
-Then open **cds** (Start menu on Windows, `cds` in a terminal on Linux) and follow [the user guide](docs/USER_GUIDE.md).
+Then type `cds` in a terminal (or use the Start menu entry on Windows) and follow [the user guide](docs/USER_GUIDE.md). `cds help` lists the commands; `cds update` updates.
 
 ## Documentation
 
