@@ -1,73 +1,184 @@
-# Installe ou met à jour Controller Desktop Switcher sous Windows, en une commande,
-# sans droits administrateur pour le programme lui-même.
-#
-# Le dépôt est privé : tout passe par la CLI GitHub (gh), installée avec winget si besoin.
-# Depuis une copie du dépôt :   .\install.ps1
-# Sans copie (une seule ligne, gh déjà connecté) :
-#   gh api -H "Accept: application/vnd.github.raw" repos/Exo-create/controller-desktop-switcher/contents/install.ps1 | Out-String | Invoke-Expression
-#
-# Ensuite, les mises à jour se font avec :  cds update
+<#
+.SYNOPSIS
+Installe, met à jour ou retire Controller Desktop Switcher sous Windows, depuis cette copie du
+dépôt (git clone), pour l'utilisateur seul et sans droits administrateur. Même principe que
+install.sh sous Linux : git pull, construction, installation.
 
-& {
-    $Repo = 'Exo-create/controller-desktop-switcher'
+.EXAMPLE
+.\install.ps1              install or update, then open cds
+.\install.ps1 -Update      what "cds update" runs: no questions, cds is not opened
+.\install.ps1 -Uninstall   remove it (asks whether to delete your settings too;
+                           -KeepSettings: keep them without asking)
+#>
+param(
+    [switch] $Update,
+    [switch] $NoOpen,
+    [switch] $Uninstall,
+    [switch] $KeepSettings
+)
 
-    function Say([string] $text) { Write-Host "==> $text" -ForegroundColor Cyan }
-    function Fail([string] $text) { Write-Host "error: $text" -ForegroundColor Red; throw $text }
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 3
 
-    # 1. La CLI GitHub.
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            Fail 'winget is not available: install "App Installer" from the Microsoft Store, then run this again.'
-        }
-        Say 'Installing the GitHub CLI with winget (Windows may ask for approval once: this is for gh, not for Controller Desktop Switcher)'
-        winget install --id GitHub.cli --exact --source winget --accept-package-agreements --accept-source-agreements
-        # Cette fenêtre ne voit pas encore le nouveau PATH : on le relit.
-        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-            Fail 'the GitHub CLI was installed but is not visible yet: open a new terminal and run this again.'
-        }
-    }
+$App = 'Controller Desktop Switcher'
+$Dest = Join-Path $env:LOCALAPPDATA "Programs\$App"
+$State = Join-Path $env:LOCALAPPDATA 'controller-desktop-switcher'
+$Settings = Join-Path $env:APPDATA 'controller-desktop-switcher'
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$App.lnk"
+# Chaîne d'outils GNU : elle n'a pas besoin de Visual Studio (ni de droits administrateur).
+$Toolchain = 'stable-x86_64-pc-windows-gnu'
+$Programs = 'cds.exe', 'cds-daemon.exe', 'cds-service.exe', 'cds-probe.exe'
+$ProfileMarker = '# Controller Desktop Switcher'
 
-    # 2. Connexion à GitHub (le dépôt est privé).
-    gh auth status 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        Say 'Signing in to GitHub'
-        gh auth login
-        if ($LASTEXITCODE -ne 0) { Fail 'GitHub sign-in did not succeed.' }
-    }
+function Say([string] $text) { Write-Host "==> $text" -ForegroundColor Cyan }
+function Assert-Ok([string] $what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)." } }
+# Fichier texte en UTF-8 sans BOM (lu par cds ; Set-Content de PowerShell 5.1 écrirait en ANSI).
+function Write-Text([string] $path, [string] $text) { [IO.File]::WriteAllText($path, $text) }
 
-    # 3. Dernier installateur publié.
-    Say 'Downloading the latest release'
-    $dir = Join-Path $env:TEMP 'controller-desktop-switcher-update'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    Remove-Item -Path (Join-Path $dir '*-windows-setup.exe') -ErrorAction SilentlyContinue
-    gh release download --repo $Repo --pattern '*-windows-setup.exe' --dir $dir --clobber
-    if ($LASTEXITCODE -ne 0) { Fail 'download failed (has a release been published on GitHub?).' }
-    $setup = Get-ChildItem -Path $dir -Filter '*-windows-setup.exe' | Select-Object -First 1
-    if (-not $setup) { Fail 'the release has no Windows installer.' }
+# ---- PATH de l'utilisateur (HKCU\Environment, sans développer les %VARIABLES%) ----
+function Get-UserPath { [string] (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
+function Set-UserPath([string] $value) {
+    Set-ItemProperty -Path 'HKCU:\Environment' -Name Path -Value $value -Type ExpandString
+    # Prévenir les programmes ouverts (nouveaux terminaux) : .NET diffuse le changement.
+    [Environment]::SetEnvironmentVariable('CDS_PATH_REFRESH', '1', 'User')
+    [Environment]::SetEnvironmentVariable('CDS_PATH_REFRESH', $null, 'User')
+}
+function Test-SameDir([string] $a, [string] $b) { $a.TrimEnd('\') -ieq $b.TrimEnd('\') }
+function Get-PathEntries { @((Get-UserPath) -split ';' | Where-Object { $_ }) }
 
-    # 4. Installation sans questions ; le service démarre, cds est ajouté au PATH.
-    Say "Installing $($setup.Name)"
-    $process = Start-Process -FilePath $setup.FullName -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=startservice,addtopath' -Wait -PassThru
-    if ($process.ExitCode -ne 0) { Fail "the installer failed (exit code $($process.ExitCode))." }
+function Stop-Cds {
+    $daemon = Join-Path $Dest 'cds-daemon.exe'
+    if (Test-Path $daemon) { & $daemon stop | Out-Null }
+}
 
-    # 5. Autocomplétion de cds dans PowerShell : une ligne dans les profils, ajoutée une seule fois.
-    $line = 'if (Get-Command cds -ErrorAction SilentlyContinue) { cds completions powershell | Out-String | Invoke-Expression }  # Controller Desktop Switcher'
+function Test-CdsRunning {
+    $daemon = Join-Path $Dest 'cds-daemon.exe'
+    (Test-Path $daemon) -and ((& $daemon status) -match 'cds-daemon: running')
+}
+
+function Get-ProfilePaths {
     $documents = [Environment]::GetFolderPath('MyDocuments')
-    foreach ($folder in 'PowerShell', 'WindowsPowerShell') {
-        $profilePath = Join-Path (Join-Path $documents $folder) 'Microsoft.PowerShell_profile.ps1'
-        $present = (Test-Path $profilePath) -and (Select-String -Path $profilePath -SimpleMatch 'cds completions powershell' -Quiet)
-        if (-not $present) {
-            New-Item -ItemType Directory -Force -Path (Split-Path $profilePath) | Out-Null
-            Add-Content -Path $profilePath -Value $line
+    'PowerShell', 'WindowsPowerShell' | ForEach-Object { Join-Path (Join-Path $documents $_) 'Microsoft.PowerShell_profile.ps1' }
+}
+
+# ---- désinstallation ---------------------------------------------------------
+if ($Uninstall) {
+    Say "Removing $App"
+    Stop-Cds   # arrête le service et retire le démarrage avec Windows
+    if (@(Get-PathEntries | Where-Object { Test-SameDir $_ $Dest }).Count -gt 0) {
+        Set-UserPath ((Get-PathEntries | Where-Object { -not (Test-SameDir $_ $Dest) }) -join ';')
+    }
+    Remove-Item $Shortcut -ErrorAction SilentlyContinue
+    Remove-Item $Dest -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($p in Get-ProfilePaths) {
+        if (Test-Path $p) {
+            $kept = @(Get-Content $p | Where-Object { $_ -notlike "*$ProfileMarker" })
+            Set-Content -Path $p -Value $kept -Encoding UTF8
         }
     }
-    $policy = Get-ExecutionPolicy -Scope CurrentUser
-    if ($policy -eq 'Undefined') { $policy = Get-ExecutionPolicy }
-    if ($policy -in 'Restricted', 'AllSigned') {
-        Write-Host "Note: PowerShell does not run profile scripts with the '$policy' execution policy, so tab completion stays off." -ForegroundColor Yellow
-        Write-Host '      To turn it on (no administrator rights): Set-ExecutionPolicy -Scope CurrentUser RemoteSigned' -ForegroundColor Yellow
+    $answer = if ($KeepSettings) { 'n' } else { Read-Host 'Also delete your settings and log? [y/N]' }
+    if ($answer -match '^(y|yes)$') {
+        Remove-Item $Settings, $State -Recurse -Force -ErrorAction SilentlyContinue
+    } else {
+        Remove-Item (Join-Path $State 'source-dir') -ErrorAction SilentlyContinue
     }
+    Say 'Done.'
+    return
+}
 
-    Say 'Done. Open a new terminal and type: cds   (or cds help)'
+# ---- installation / mise à jour -----------------------------------------------
+Set-Location $PSScriptRoot
+
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'git is needed: winget install --id Git.Git' }
+Say 'Getting the latest version'
+git pull --ff-only
+Assert-Ok 'git pull'
+
+# Rust (rustup), installé pour l'utilisateur s'il manque.
+$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) { $env:Path = "$cargoBin;$env:Path" }
+if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    Say 'Installing Rust (rustup) with winget, for your user'
+    # Hôte GNU : rustup ne propose pas d'installer Visual Studio (gros, et droits administrateur).
+    winget install --id Rustlang.Rustup --exact --source winget --accept-package-agreements --accept-source-agreements `
+        --override '-y --default-host x86_64-pc-windows-gnu --default-toolchain stable --profile minimal'
+    Assert-Ok 'winget install Rustlang.Rustup'
+    if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+        throw 'rustup was installed but is not visible yet: open a new terminal and run this again.'
+    }
+}
+Say "Preparing the Rust toolchain ($Toolchain)"
+rustup toolchain install $Toolchain --profile minimal
+Assert-Ok 'rustup toolchain install'
+
+Say 'Building (several minutes the first time)'
+cargo "+$Toolchain" build --release --locked
+Assert-Ok 'cargo build'
+$built = Join-Path $PSScriptRoot 'target\release'
+
+$wasRunning = Test-CdsRunning
+Stop-Cds
+New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+foreach ($exe in $Programs) {
+    $target = Join-Path $Dest $exe
+    if (Test-Path $target) {
+        Remove-Item "$target.old" -Force -ErrorAction SilentlyContinue
+        # Un programme en cours d'exécution (cds.exe qui lance cette mise à jour) ne peut pas
+        # être supprimé, mais il peut être renommé : la copie suivante le remplace.
+        try { Remove-Item $target -Force } catch { Rename-Item $target "$exe.old" -Force }
+    }
+    Copy-Item (Join-Path $built $exe) $target
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $Dest 'docs') | Out-Null
+Copy-Item README.md, LICENSE, INSTALL.md, SECURITY.md $Dest
+Copy-Item docs\USER_GUIDE.md (Join-Path $Dest 'docs')
+Write-Text (Join-Path $Dest 'installed-commit') ((git rev-parse HEAD).Trim())
+
+# Pour « cds update » : où se trouve cette copie du dépôt.
+New-Item -ItemType Directory -Force -Path $State | Out-Null
+Write-Text (Join-Path $State 'source-dir') $PSScriptRoot
+
+if (@(Get-PathEntries | Where-Object { Test-SameDir $_ $Dest }).Count -eq 0) {
+    Say 'Adding cds to your PATH (your user only)'
+    Set-UserPath ((@(Get-PathEntries) + $Dest) -join ';')
+}
+if (-not (($env:Path -split ';') | Where-Object { $_ -and (Test-SameDir $_ $Dest) })) { $env:Path = "$env:Path;$Dest" }
+
+# Entrée du menu Démarrer.
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut($Shortcut)
+$link.TargetPath = Join-Path $Dest 'cds.exe'
+$link.WorkingDirectory = $Dest
+$link.Description = 'Settings and status'
+$link.Save()
+
+# Autocomplétion de cds dans PowerShell : une ligne par profil, ajoutée une seule fois.
+$line = "if (Get-Command cds -ErrorAction SilentlyContinue) { cds completions powershell | Out-String | Invoke-Expression }  $ProfileMarker"
+foreach ($p in Get-ProfilePaths) {
+    $present = (Test-Path $p) -and (Select-String -Path $p -SimpleMatch $ProfileMarker -Quiet)
+    if (-not $present) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+        Add-Content -Path $p -Value $line -Encoding UTF8
+    }
+}
+
+# Service : démarré à la première installation ; après une mise à jour, seulement s'il tournait.
+if (-not $Update -or $wasRunning) {
+    Say 'Starting the service (and with Windows from now on)'
+    & (Join-Path $Dest 'cds-daemon.exe') start
+    Assert-Ok 'cds-daemon start'
+}
+
+$policy = Get-ExecutionPolicy -Scope CurrentUser
+if ($policy -eq 'Undefined') { $policy = Get-ExecutionPolicy }
+if (-not $Update -and $policy -in 'Restricted', 'AllSigned') {
+    Write-Host "Note: PowerShell does not run profile scripts with the '$policy' execution policy, so tab completion stays off." -ForegroundColor Yellow
+    Write-Host '      To turn it on (no administrator rights): Set-ExecutionPolicy -Scope CurrentUser RemoteSigned' -ForegroundColor Yellow
+}
+
+if ($Update -or $NoOpen) {
+    Say 'Done.'
+} else {
+    Say 'Done. Opening the interface (q to quit). Later, in any new terminal: cds'
+    & (Join-Path $Dest 'cds.exe')
 }

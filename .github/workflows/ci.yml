@@ -48,6 +48,35 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --release --workspace --locked
+      # Installation par git, comme un utilisateur : construit avec la chaîne GNU, installe pour
+      # l'utilisateur, vérifie cds, la mise à jour et l'autocomplétion PowerShell, puis désinstalle.
+      - name: install.ps1 end to end
+        shell: pwsh
+        run: |
+          .\install.ps1 -NoOpen
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dest = "$env:LOCALAPPDATA\Programs\Controller Desktop Switcher"
+          foreach ($exe in 'cds.exe', 'cds-daemon.exe', 'cds-service.exe', 'cds-probe.exe', 'installed-commit') {
+            if (-not (Test-Path "$dest\$exe")) { throw "missing $exe" }
+          }
+          cds --version
+          cds status
+          if ($LASTEXITCODE) { throw 'cds status failed' }
+          cds update --check
+          if ($LASTEXITCODE) { throw 'cds update --check failed' }
+          $test = {
+            . ([ScriptBlock]::Create((cds completions powershell | Out-String)))
+            $a = (TabExpansion2 -inputScript 'cds sta' -cursorColumn 7).CompletionMatches.CompletionText
+            $b = (TabExpansion2 -inputScript 'cds action ' -cursorColumn 11).CompletionMatches.CompletionText
+            if ($a -notcontains 'status' -or $b -notcontains 'focus_app') { throw "completion: [$a] [$b]" }
+            "completion OK in PowerShell $($PSVersionTable.PSVersion)"
+          }
+          & $test
+          powershell -NoProfile -Command $test.ToString()
+          if ($LASTEXITCODE) { throw 'completion failed in Windows PowerShell 5.1' }
+          .\install.ps1 -Uninstall -KeepSettings
+          if (Test-Path $dest) { throw 'uninstall left the program folder' }
+          if (((Get-Item 'HKCU:\Environment').GetValue('Path', '') -split ';') -contains $dest) { throw 'uninstall left PATH' }
       - name: Portable zip
         shell: pwsh
         run: |

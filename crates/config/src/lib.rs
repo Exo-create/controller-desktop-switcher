@@ -50,8 +50,7 @@ focus_assist = false
 input = "xinput"
 
 [updates]
-# Look for a new version before each start. Linux: when cds opens, with git, and it asks
-# before installing. Windows: at sign-in, installed silently (needs the GitHub CLI, gh).
+# Every time cds opens, ask git whether main has a new commit and offer to install it.
 auto = false
 
 # Applications that a shortcut can show (easier to add from the cds interface, Apps tab).

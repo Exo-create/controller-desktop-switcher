@@ -7,51 +7,47 @@
 
 ## Windows
 
-**Requirements:** Windows 10 or 11 (64-bit), an Xbox or XInput-compatible controller. No administrator rights, no development tools.
+**Requirements:** Windows 10 or 11 (64-bit), **git**, and a controller (Xbox / XInput, or PlayStation / HID with Raw Input). No administrator rights.
 
-### Install in one command
+Like on Linux, the program is built from your clone of the repository, so installing and updating only need git, with your usual access to the repository (SSH key or HTTPS credentials). It works the same wherever the repository is hosted (GitHub, GitLab…).
+
+### Install
 
 In **PowerShell** (Windows Terminal):
 
 ```powershell
-winget install --id GitHub.cli --exact     # once; Windows may ask for approval (for gh only)
+git clone git@github.com:Exo-create/controller-desktop-switcher.git   # or the HTTPS URL; your usual git access
+cd controller-desktop-switcher
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Open a **new** terminal (so it finds `gh`), then:
+(`-ExecutionPolicy Bypass` only applies to that one run: by default Windows refuses to run any script. If your policy already allows local scripts, `.\install.ps1` is enough.)
 
-```powershell
-gh auth login                              # once: the repository is private
-gh api -H "Accept: application/vnd.github.raw" repos/Exo-create/controller-desktop-switcher/contents/install.ps1 | Out-String | Invoke-Expression
-```
+`install.ps1`:
 
-`install.ps1` downloads the installer of the latest release and runs it without questions: it installs for your user only, starts the service (and from now on at every sign-in), adds `cds` to your PATH and turns on tab completion in PowerShell. Then open a new terminal and type `cds`.
+1. runs `git pull`;
+2. installs Rust for your user if it is missing (with winget, the GNU toolchain: no Visual Studio, no administrator rights; about 300 MB);
+3. builds the programs (a few minutes the first time);
+4. installs them for your user, adds `cds` to your PATH, a Start menu entry and tab completion in PowerShell;
+5. starts the service (and from now on at every sign-in), then opens `cds`.
 
-**A release must have been published** on GitHub (CI does it for every `v…` tag); before that, use the installer from a CI run, below.
-
-### Install by hand (installer)
-
-1. Get `controller-desktop-switcher-<version>-windows-setup.exe`:
-   - from the repository's **Releases** page, or
-   - from **Actions** → the latest green **ci** run → artifact **controller-desktop-switcher-windows** (a zip that contains the installer and a portable zip).
-2. Run it. Windows SmartScreen may warn that the publisher is unknown, because the installer is not code-signed. Click **More info → Run anyway** only if you downloaded it from this repository.
-3. Keep both boxes checked: **"Start the service now and every time Windows starts"** and **"Add cds to PATH"**. Click **Install**, then **Finish** (this opens the settings window).
-
-The installer writes only to your user profile:
+What it writes (your user profile only):
 
 | What | Where |
 | --- | --- |
-| Programs | `%LOCALAPPDATA%\Programs\Controller Desktop Switcher` |
+| Programs | `%LOCALAPPDATA%\Programs\Controller Desktop Switcher` (with `installed-commit`, the commit they were built from) |
 | Start menu entry | "Controller Desktop Switcher" (opens `cds.exe`) |
+| `cds` in any terminal | the folder is added to your user `Path` (`HKCU\Environment`) |
+| Tab completion | one line in your PowerShell profiles, marked `# Controller Desktop Switcher` |
 | Settings | `%APPDATA%\controller-desktop-switcher\config.toml` (created on first save) |
-| Log | `%LOCALAPPDATA%\controller-desktop-switcher\cds-daemon.log` (at most two files of 1 MB) |
+| Log, location of your clone | `%LOCALAPPDATA%\controller-desktop-switcher\` (log: at most two files of 1 MB) |
 | Start with Windows | value `ControllerDesktopSwitcher` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
-| `cds` in any terminal | the folder is added to your user `Path` (`HKCU\Environment`), if that box was checked |
 
 ### First launch
 
-Open **Controller Desktop Switcher** from the Start menu. The top bar shows `SERVICE ON` when the background service runs. If it shows `SERVICE OFF`, press `t`.
+Type `cds` in a new terminal (or use the Start menu entry). The top bar shows `SERVICE ON` when the background service runs. If it shows `SERVICE OFF`, press `t`.
 
-Before relying on it, check once that Windows lets the service read your controller while another window is in front. In the installation folder, open a terminal and run:
+Before relying on it, check once that Windows lets the service read your controller while another window is in front:
 
 ```powershell
 cds-probe background-check
@@ -59,21 +55,25 @@ cds-probe background-check
 
 Click another window, press buttons, wait for the result. `PASSED` means it works. With `FAILED`, try `cds-probe background-check --rawinput`; if that passes, choose **Raw Input** in `cds` → Settings → Windows controller input. PlayStation controllers always need Raw Input.
 
-### Portable version (no installer)
-
-Unzip `controller-desktop-switcher-<version>-windows-portable.zip` anywhere in your profile, open `cds.exe`, press `t`. To remove it: `t` again in `cds` (this also removes the startup entry), then delete the folder. `cds update` replaces the portable copy by the installed version.
-
 ### Update
 
 ```powershell
 cds update
 ```
 
-It downloads the installer of the latest release and runs it: the service is stopped, the programs replaced, and the service started again. Your settings are kept. Running a newer installer by hand does the same. To update automatically at every sign-in: `cds config auto-update on`.
+It asks git for the latest commit of `main` (`git ls-remote` in your clone) and, if there is something new, runs `install.ps1` from your clone again: `git pull`, build, replace the programs, restart the service if it was running. Your settings are kept. Running `.\install.ps1` in the clone does the same. To be offered updates every time `cds` opens: `cds config auto-update on`.
 
 ### Uninstall
 
-**Settings → Apps → Installed apps → Controller Desktop Switcher → Uninstall.** The service is stopped and its startup entry removed. You are asked whether to also delete your settings and log.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
+```
+
+Stops the service, removes the startup entry, the programs, the PATH entry, the Start menu entry and the completion line, then asks whether to also delete your settings and log.
+
+### Without git: installer or portable zip
+
+For someone who does not use git, the CI also builds an installer and a portable zip (**Actions** → a green **ci** run → artifact **controller-desktop-switcher-windows**, or a release when a `v…` tag is pushed on GitHub). The installer works without administrator rights, is not code-signed (SmartScreen: **More info → Run anyway**), and is removed from **Settings → Apps**. Such a copy is **not** updated by `cds update` (there is no clone to build from): run a newer installer instead.
 
 ---
 

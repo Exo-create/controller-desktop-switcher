@@ -31,7 +31,7 @@ const EXAMPLES: &str = "\x1b[1;33mExamples:\x1b[0m
   cds status                   is the service running? which controllers?
   cds action focus_app Discord bring Discord to the front now
   cds update                   install the latest version
-  cds config auto-update on    look for updates at every Windows sign-in
+  cds config auto-update on    be offered updates every time cds opens
   cds report -o report.txt     diagnostic report to share
 
 Tab completion (PowerShell):  cds completions powershell | Out-String | Invoke-Expression
@@ -45,7 +45,7 @@ const EXAMPLES: &str = "\x1b[1;33mExamples:\x1b[0m
   cds action focus_app Discord bring Discord to the front now
   cds logs -f                  follow what the service does
   cds update                   install the latest version (asks your password once)
-  cds config auto-update on    look for updates every time cds opens
+  cds config auto-update on    be offered updates every time cds opens
 
 Tab completion is installed for bash, zsh and fish by the package.
 More help: cds help <command>  ·  /usr/share/doc/controller-desktop-switcher/USER_GUIDE.md";
@@ -138,7 +138,7 @@ pub enum ConfigCmd {
         #[arg(short, long)]
         yes: bool,
     },
-    /// Look for updates before each start: show, or turn on / off
+    /// Offer updates every time cds opens: show, or turn on / off
     AutoUpdate {
         /// on or off (nothing: show the current value)
         state: Option<OnOff>,
@@ -198,9 +198,9 @@ fn action_help() -> String {
 
 fn update_help() -> &'static str {
     if cfg!(windows) {
-        "Downloads the installer of the latest GitHub release and runs it (no administrator rights).\nNeeds the GitHub CLI signed in: winget install --id GitHub.cli, then gh auth login."
+        "Asks git for the latest commit of main (in your clone, with your usual git access), then runs\ninstall.ps1 from your clone: git pull, build, install for your user (no administrator rights)."
     } else {
-        "Compares the installed package with the latest commit of main (git ls-remote, with your own git\naccess), then rebuilds it with ./install.sh from your clone (pacman asks your password once)."
+        "Asks git for the latest commit of main (in your clone, with your usual git access), then runs\n./install.sh from your clone: git pull, build, install the package (password asked once)."
     }
 }
 
@@ -393,10 +393,7 @@ fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32,
 fn update(check_only: bool, yes: bool) -> Result<i32, String> {
     use platform::update::{self, Check};
     println!("Looking for a new version…");
-    #[cfg(windows)]
-    let (check, release) = update::check_release(VERSION).map_err(|e| e.to_string())?;
-    #[cfg(not(windows))]
-    let (check, dir) = update::check_main().map_err(|e| e.to_string())?;
+    let (check, dir) = update::check().map_err(|e| e.to_string())?;
     let (current, latest) = match check {
         Check::UpToDate { current } => {
             println!("{} ({current}).", ok("Up to date"));
@@ -413,23 +410,10 @@ fn update(check_only: bool, yes: bool) -> Result<i32, String> {
         println!("Not installed.");
         return Ok(0);
     }
-    #[cfg(windows)]
-    {
-        println!("Downloading {}…", release.tag);
-        let installer = update::download_installer(&release, &update::download_dir()).map_err(|e| e.to_string())?;
-        let was_running = platform::is_running();
-        update::launch_installer(&installer, false, was_running).map_err(|e| e.to_string())?;
-        println!("The installer is running: it stops the service, updates it and starts it again. You can close this window.");
-        // L'installateur remplace aussi cds.exe : se terminer tout de suite.
-        std::process::exit(0);
-    }
-    #[cfg(not(windows))]
-    {
-        println!("Updating from {}", dir.display());
-        update::run_install_script(&dir).map_err(|e| e.to_string())?;
-        println!("{}", ok("Updated."));
-        Ok(0)
-    }
+    println!("Updating from {}", dir.display());
+    update::run_install_script(&dir).map_err(|e| e.to_string())?;
+    println!("{}", ok("Updated."));
+    Ok(0)
 }
 
 fn config_cmd(cmd: &ConfigCmd) -> Result<i32, String> {
@@ -461,11 +445,7 @@ fn config_cmd(cmd: &ConfigCmd) -> Result<i32, String> {
                 cfg.auto_update = *state == OnOff::On;
                 config::save(&cfg, &path)?;
             }
-            let when = if cfg!(windows) {
-                "at every Windows sign-in, before the service starts (installed silently)"
-            } else {
-                "every time cds opens (you are asked before installing)"
-            };
+            let when = "every time cds opens, you are asked before installing";
             if cfg.auto_update {
                 println!("Automatic updates: {} — {when}.", ok("on"));
             } else {
@@ -516,31 +496,45 @@ pub fn run(cmd: Cmd) -> Result<i32, String> {
     }
 }
 
-/// Avant d'ouvrir l'interface sous Linux, si les mises à jour automatiques sont activées :
-/// proposer la nouvelle version, l'installer, puis relancer `cds`. Jamais bloquant.
-#[cfg(target_os = "linux")]
+/// Avant d'ouvrir l'interface, si les mises à jour automatiques sont activées : proposer
+/// la nouvelle version, l'installer, puis ouvrir la nouvelle version de `cds`. Jamais bloquant.
 pub fn auto_update_before_ui(cfg: &Config) {
     use platform::update::{self, Check};
     if !cfg.auto_update || !std::io::stdin().is_terminal() {
         return;
     }
-    let Ok((Check::Available { current, latest }, dir)) = update::check_main() else { return };
+    let Ok((Check::Available { current, latest }, dir)) = update::check() else { return };
     println!("{} {current} → {}", warn("New version available:"), bold(&latest));
-    if !ask("Install it now? (your password is asked once)", true) {
+    let question = if cfg!(windows) { "Install it now?" } else { "Install it now? (your password is asked once)" };
+    if !ask(question, true) {
         return;
     }
-    let result = update::run_install_script(&dir);
-    match result {
+    match update::run_install_script(&dir) {
         Ok(()) => {
-            use std::os::unix::process::CommandExt;
             println!("{}", ok("Updated. Opening the new version…"));
-            let err = Command::new("cds").exec();
-            eprintln!("cannot restart cds: {err}");
+            reopen();
         }
         Err(e) => {
             eprintln!("{} {e}", bad("Update failed:"));
             let _ = ask("Press Enter to open cds anyway.", true);
         }
+    }
+}
+
+/// Remplace ce processus par le nouveau `cds` (Linux) ou le lance puis se termine (Windows).
+fn reopen() {
+    let me = std::env::current_exe().unwrap_or_default();
+    let new = platform::sibling_exe(&me, "cds");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = Command::new(&new).exec();
+        eprintln!("cannot open the new cds: {err}");
+    }
+    #[cfg(windows)]
+    {
+        let code = Command::new(&new).status().map(|s| s.code().unwrap_or(0)).unwrap_or(1);
+        std::process::exit(code);
     }
 }
 

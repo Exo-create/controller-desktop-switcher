@@ -256,13 +256,14 @@ fn gestures_test(args: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-fn gh_available() -> bool {
-    std::process::Command::new("gh")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+/// D'où vient la copie installée : clone git (mise à jour par `cds update`) ou installateur.
+fn install_source() -> String {
+    use platform::update;
+    match (update::installed(), update::source_dir()) {
+        (Ok((version, _)), Ok(dir)) => format!("git clone {} — {version}", dir.display()),
+        (Ok((version, _)), Err(e)) => format!("git ({version}), but: {e}"),
+        (Err(_), _) => "installer or zip (updated by running a newer installer)".into(),
+    }
 }
 
 fn report(args: &[String]) -> Result<i32, String> {
@@ -283,7 +284,7 @@ fn report(args: &[String]) -> Result<i32, String> {
             .map(|i| (i, xinput::subtype(i).map(xinput::subtype_name).unwrap_or("controller").to_string()))
             .collect(),
         hid: input::rawinput::list_devices().iter().map(|d| d.name()).collect(),
-        gh_available: gh_available(),
+        install_source: install_source(),
         log_tail: log,
     };
     let text = render(&r);

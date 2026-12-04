@@ -42,7 +42,7 @@ Run without installing:
 | --- | --- |
 | `linux` | `cargo fmt --check`, tests, clippy `-D warnings` |
 | `audit` | `cargo audit --deny warnings` |
-| `windows` | tests, clippy, release build, portable zip, Inno Setup installer; uploads the artifact `controller-desktop-switcher-windows` |
+| `windows` | tests, clippy, release build, **`install.ps1` end to end** (GNU build, install, `cds status`, `cds update --check`, PowerShell 7 and 5.1 completion, uninstall), portable zip, Inno Setup installer; uploads the artifact `controller-desktop-switcher-windows` |
 | `release` | only on `v*` tags: creates a GitHub release with the installer and the portable zip |
 
 Third-party actions are pinned to commit hashes. Update them deliberately.
@@ -51,11 +51,11 @@ Third-party actions are pinned to commit hashes. Update them deliberately.
 
 - **Arch / Omarchy:** `packaging/arch/PKGBUILD` builds from the local checkout (`makepkg -si`, wrapped by `install.sh`). `check()` runs the tests. `pkgver()` derives the version from `Cargo.toml` and the git history.
 - **Arch completion scripts** are generated at package time by `cds completions bash|zsh|fish`.
-- **Windows:** `packaging/windows/cds.iss` (Inno Setup 6), per-user, no administrator rights, optional user `Path` entry. Built in CI with `ISCC /DAppVersion=<version>`. `install.ps1` installs the latest release in one command.
+- **Windows:** `packaging/windows/cds.iss` (Inno Setup 6), per-user, no administrator rights, optional user `Path` entry. Built in CI with `ISCC /DAppVersion=<version>`. Most users install with `install.ps1` instead (build from the clone, GNU toolchain); CI runs it end to end on Windows.
 
 ## Releasing
 
 1. Update `version` in the root `Cargo.toml` and run `cargo build` so `Cargo.lock` follows.
 2. Run every check above. Run the relevant hardware checks in [TESTING.md](TESTING.md) and record the results in [RESULTS.md](RESULTS.md).
 3. Commit, then `git tag v<version> && git push origin v<version>`.
-4. CI publishes the release with the Windows installer and the portable zip. Windows users get it with `cds update` (or automatically at sign-in). Linux users follow `main`: `cds update` rebuilds from its latest commit, whatever the tag.
+4. CI publishes the release with the Windows installer and the portable zip, for people without git. Everyone else follows `main`: `cds update` rebuilds from its latest commit, on Linux and Windows, whatever the tag.

@@ -472,7 +472,7 @@ impl App {
                 };
                 self.windows_only(name)
             }),
-            ("Update before each start".into(), (if self.config.auto_update { "on" } else { "off" }).to_string()),
+            ("Offer updates when cds opens".into(), (if self.config.auto_update { "on" } else { "off" }).to_string()),
         ]
     }
 
@@ -1122,7 +1122,7 @@ pub fn setting_help(i: usize) -> &'static str {
         6 => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
         7 => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
         8 => "Windows only. XInput reads Xbox and XInput controllers. Raw Input also reads PlayStation and other HID controllers; use it for those, or if `cds-probe background-check` fails with XInput.",
-        _ => "Look for a new version before each start. Linux: when cds opens, it checks your clone's remote with git and asks before installing (your password is needed). Windows: at sign-in, the latest release is installed silently (needs the GitHub CLI, gh, signed in).",
+        _ => "Every time cds opens, ask git whether main has a new commit (in your clone, with your usual git access) and offer to install it. Nothing is installed without your answer.",
     }
 }
 

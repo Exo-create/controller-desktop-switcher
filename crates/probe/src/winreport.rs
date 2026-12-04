@@ -20,7 +20,8 @@ pub struct WinReport {
     pub xinput: Vec<(u32, String)>,
     /// Manettes HID vues par Raw Input.
     pub hid: Vec<String>,
-    pub gh_available: bool,
+    /// Comment la copie installée se met à jour (commit installé et copie du dépôt, ou installateur).
+    pub install_source: String,
     pub log_tail: Vec<String>,
 }
 
@@ -44,7 +45,7 @@ pub fn render(r: &WinReport) -> String {
     line(format!("System             : {}", r.windows));
     line(format!("Service running    : {}", on(r.service_running)));
     line(format!("Starts with Windows: {}", on(r.autostart)));
-    line(format!("GitHub CLI (gh)    : {}", if r.gh_available { "found (updates possible)" } else { "not found" }));
+    line(format!("Installed from     : {}", r.install_source));
     line(format!("Configuration      : {}", r.config_path));
     match &r.config {
         Err(e) => line(format!("  INVALID, not applied: {e}")),
@@ -146,7 +147,7 @@ mod tests {
             config: Ok(cfg()),
             xinput: vec![(0, "gamepad".into())],
             hid: vec!["PlayStation controller 054c:0ce6 (PlayStation layout)".into()],
-            gh_available: false,
+            install_source: "git clone (commit 42cd251)".into(),
             log_tail: tail("a\nb\nc", 2),
         };
         let text = render(&r);

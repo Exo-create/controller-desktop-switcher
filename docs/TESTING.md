@@ -98,12 +98,11 @@ Linux:
 
 Windows:
 
-- [ ] C.8 The one-command install (INSTALL.md) works on a machine without `gh`: winget installs it, `gh auth login`, then the installer runs without questions; a new terminal knows `cds`.
-- [ ] C.9 `cds <Tab>` and `cds action focus_app <Tab>` complete in PowerShell 7 and in Windows PowerShell 5.1.
-- [ ] C.10 After publishing a newer release: `cds update` installs it; the service runs again afterwards; settings are kept.
-- [ ] C.11 `cds config auto-update on`, publish a newer release, sign out and in: the new version is installed silently and the service runs; the log shows `[cds-service] automatic update: installing …`.
-- [ ] C.12 Without network at sign-in: the service still starts (after about 15 s); the log says why the update was skipped.
-- [ ] C.13 Uninstall removes the folder from the user `Path`.
+- [ ] C.8 On a machine without Rust: `powershell -ExecutionPolicy Bypass -File .\install.ps1` installs Rust with winget (no administrator prompt, no Visual Studio), builds, installs; a new terminal knows `cds`.
+- [ ] C.9 `cds <Tab>` and `cds action focus_app <Tab>` complete in PowerShell 7 and in Windows PowerShell 5.1 (CI checks the completer itself; this checks your profiles).
+- [ ] C.10 After a new commit on `main`: `cds update` (from a terminal, while the service runs) rebuilds and installs; the service runs again afterwards; settings are kept.
+- [ ] C.11 `cds config auto-update on`, new commit on `main`, open `cds`: it asks before installing; answering no opens `cds` normally.
+- [ ] C.12 `.\install.ps1 -Uninstall` removes the programs, the Start menu entry, the PATH entry and the profile line; answering "y" also removes the settings.
 
 ## R. Raw Input (Windows)
 

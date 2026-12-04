@@ -47,7 +47,6 @@ fn run() -> Result<(), String> {
         Err(e) => (config::Config::platform_defaults(), Some(format!("Your configuration file has an error, showing defaults: {e}"))),
     };
 
-    #[cfg(target_os = "linux")]
     cli::auto_update_before_ui(&cfg);
 
     let mut app = App::new(cfg, path, note);

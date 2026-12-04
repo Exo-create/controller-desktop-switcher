@@ -65,7 +65,7 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 | Look | rounded (needs a Nerd Font), square, or auto |
 | Windows focus assist | Windows only, off by default: see Troubleshooting |
 | Windows controller input | Windows only: **XInput** (Xbox and compatible, default) or **Raw Input** (HID: PlayStation and other controllers; also the fallback if `cds-probe background-check` fails with XInput) |
-| Update before each start | off by default; see [Updates](#updates) |
+| Offer updates when cds opens | off by default; see [Updates](#updates) |
 
 ## How "show an app" and "back to the game" behave
 
@@ -132,18 +132,14 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 
 ## Updates
 
-`cds update` looks for a new version and installs it, with the access you already have to the private repository: **git** on Linux, the **GitHub CLI** (`gh auth login` once) on Windows.
+`cds update` looks for a new version and installs it, the same way on Linux and Windows, with **git only** (your usual access to the repository: SSH key or HTTPS credentials; any host, GitHub or GitLab):
 
-| | Linux (Omarchy) | Windows |
-| --- | --- | --- |
-| What counts as new | the latest commit of the `main` branch (`git ls-remote` in your clone) | the latest published release |
-| How it installs | rebuilds the pacman package with `install.sh` from your clone (your password is asked once) | downloads the installer with `gh` and runs it (no administrator rights); the service is restarted |
-| `cds update --check` | only tells you | only tells you |
+1. it asks git for the latest commit of `main` (`git ls-remote` in the clone you installed from);
+2. if it differs from the installed one, it runs the installation script of that clone again: `git pull`, build, install (Linux: `install.sh`, your password is asked once for `pacman`; Windows: `install.ps1`, no administrator rights). The service is restarted if it was running.
 
-**Automatic updates** (`cds config auto-update on`, or Settings → "Update before each start"):
+`cds update --check` only tells you. `cds update` works for copies installed with `install.sh` / `install.ps1`; a copy installed with the Windows installer is updated by running a newer installer.
 
-- **Windows:** at every sign-in, before the service starts, a new release is downloaded and installed silently. If GitHub cannot be reached (it tries twice, 15 s apart), the service starts as usual. What happened is written in the log.
-- **Linux:** every time you open `cds`, it tells you when a new version exists and asks before installing it. Installing a package needs your password, so it is never done silently.
+**Automatic updates** (`cds config auto-update on`, or Settings → "Offer updates when cds opens"): every time you open `cds`, it tells you when a new version exists and asks before installing it. Nothing is installed in the background, so a build never slows down a game.
 
 ## Troubleshooting
 
@@ -157,9 +153,8 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 | Windows: the game minimises when the app appears | The game uses exclusive fullscreen. Switch it to borderless windowed. |
 | Windows: nothing happens while a game is in front | Run `cds-probe background-check`. If it says `FAILED`, try `cds-probe background-check --rawinput`; if that passes, choose Raw Input in Settings. |
 | Windows: a PlayStation controller is not seen | Settings → Windows controller input → Raw Input, then `s`. Check with `cds-probe list`. |
-| Linux: `cds update` says git cannot reach the repository | your git access is the one used: try `git fetch` in your clone (SSH key loaded? token still valid?). |
-| Linux: `cds update` does not know where your clone is | run `./install.sh` from your clone once. |
-| Windows: `cds update` says the GitHub CLI is missing or not signed in | `winget install --id GitHub.cli`, then `gh auth login`. |
+| `cds update` says git cannot reach the repository | your git access is the one used: try `git fetch` in your clone (SSH key loaded? token still valid?). |
+| `cds update` does not know where your clone is | run `install.sh` / `install.ps1` from your clone once (it records the location). |
 | Something else | `cds report -o report.txt` and send the file. |
 | Boxes or question marks in `cds` | Settings → Look → square (or `NERD_FONTS=0`). |
 | Colours look wrong | `cds` uses true colour when the terminal announces it (`COLORTERM`), otherwise 16 colours. `NO_COLOR=1` turns colours off. |
