@@ -472,7 +472,7 @@ impl App {
                 };
                 self.windows_only(name)
             }),
-            ("Offer updates when cds opens".into(), (if self.config.auto_update { "on" } else { "off" }).to_string()),
+            ("Updates".into(), self.config.updates.describe().to_string()),
         ]
     }
 
@@ -507,7 +507,7 @@ impl App {
             6 => self.config.look = if delta > 0 { self.config.look.next() } else { self.config.look.previous() },
             7 => self.config.windows_focus_assist = !self.config.windows_focus_assist,
             8 => self.config.windows_input = self.config.windows_input.toggled(),
-            _ => self.config.auto_update = !self.config.auto_update,
+            _ => self.config.updates = self.config.updates.step(delta),
         }
     }
 
@@ -1122,7 +1122,7 @@ pub fn setting_help(i: usize) -> &'static str {
         6 => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
         7 => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
         8 => "Windows only. XInput reads Xbox and XInput controllers. Raw Input also reads PlayStation and other HID controllers; use it for those, or if `cds-probe background-check` fails with XInput.",
-        _ => "Every time cds opens, ask git whether main has a new commit (in your clone, with your usual git access) and offer to install it. Nothing is installed without your answer.",
+        _ => "How new versions (new commits on main, checked with git in your clone) are installed. off: never. ask: every time cds opens, you are asked. auto: on Windows at sign-in, built in the background at low priority and installed silently; on Linux when cds opens, without the question (pacman still asks your password).",
     }
 }
 
@@ -1709,7 +1709,12 @@ mod tests {
         assert_eq!(a.config.windows_input, config::WindowsInput::RawInput);
         a.on_key(Key::Down);
         a.on_key(Key::Char('+'));
-        assert!(a.config.auto_update);
-        assert!(a.setting_rows()[9].1 == "on");
+        assert_eq!(a.config.updates, config::UpdateMode::Ask);
+        assert_eq!(a.setting_rows()[9].1, "ask when cds opens");
+        a.on_key(Key::Char('+'));
+        assert_eq!(a.config.updates, config::UpdateMode::Auto);
+        a.on_key(Key::Char('-'));
+        a.on_key(Key::Char('-'));
+        assert_eq!(a.config.updates, config::UpdateMode::Off);
     }
 }

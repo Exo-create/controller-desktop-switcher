@@ -10,6 +10,10 @@
 //!    (Linux : `install.sh`, `pacman` demande le mot de passe ; Windows : `install.ps1`,
 //!    pour l'utilisateur seul, sans droits administrateur).
 //!
+//! Mode « auto » de Windows : à l'ouverture de session, le lanceur du service vérifie puis lance
+//! `install.ps1 -Update` sans fenêtre et en priorité basse (ralentit le moins possible un jeu).
+//! En arrière-plan, git ne demande jamais rien (ni identifiant, ni phrase de passe SSH) : il échoue.
+//!
 //! Aucun client HTTP, aucun jeton : rien d'autre que git. Les fonctions pures sont testées partout.
 
 use std::io::Read;
@@ -145,12 +149,21 @@ pub fn is_source_dir(dir: &Path) -> bool {
 
 // ---- appels système ---------------------------------------------------------
 
+/// Sans personne devant l'écran : git échoue au lieu de demander un identifiant HTTPS
+/// ou la phrase de passe d'une clé SSH (un agent SSH déjà chargé reste utilisé).
+fn no_questions(cmd: &mut Command, background: bool) {
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    if background && std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+}
+
 /// Lance git sans console et attend au plus `timeout` ; `Err` interne = message d'erreur de git.
-fn git(args: &[&str], timeout: Duration) -> Result<Result<String, String>, UpdateError> {
+fn git(args: &[&str], timeout: Duration, background: bool) -> Result<Result<String, String>, UpdateError> {
     let mut cmd = Command::new("git");
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Jamais de question cachée (identifiant HTTPS) : échouer plutôt que d'attendre.
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    no_questions(&mut cmd, background);
     no_console(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -246,20 +259,21 @@ pub fn source_dir() -> Result<PathBuf, UpdateError> {
     }
 }
 
-/// Dernier commit de `main` sur le dépôt d'origine de la copie `dir`.
-pub fn latest_commit(dir: &Path) -> Result<String, UpdateError> {
+/// Dernier commit de `main` sur le dépôt d'origine de la copie `dir`
+/// (`background` : personne pour répondre à une question de git).
+pub fn latest_commit(dir: &Path, background: bool) -> Result<String, UpdateError> {
     let dir_text = dir.to_string_lossy();
-    let out = git(&["-C", &dir_text, "ls-remote", "--heads", "origin", BRANCH], CHECK_TIMEOUT)?
+    let out = git(&["-C", &dir_text, "ls-remote", "--heads", "origin", BRANCH], CHECK_TIMEOUT, background)?
         .map_err(|stderr| classify_git_error(&stderr, dir))?;
     parse_ls_remote(&out, BRANCH)
         .ok_or_else(|| UpdateError::Failed(format!("branch {BRANCH} not found on the remote of {}", dir.display())))
 }
 
 /// Compare la version installée au dernier commit de `main` ; renvoie aussi la copie du dépôt.
-pub fn check() -> Result<(Check, PathBuf), UpdateError> {
+pub fn check(background: bool) -> Result<(Check, PathBuf), UpdateError> {
     let (current, installed) = installed()?;
     let dir = source_dir()?;
-    let latest = latest_commit(&dir)?;
+    let latest = latest_commit(&dir, background)?;
     let short: String = latest.chars().take(7).collect();
     let check = if same_commit(&installed, &latest) {
         Check::UpToDate { current }
@@ -290,6 +304,33 @@ pub fn run_install_script(dir: &Path) -> Result<(), UpdateError> {
     } else {
         Err(UpdateError::Failed(format!("{INSTALL_SCRIPT} failed ({status}); the installed version is unchanged.")))
     }
+}
+
+/// Mode « auto » (Windows) : lance `install.ps1 -Update` sans fenêtre, en priorité basse
+/// (les compilateurs lancés par le script en héritent), et rend la main tout de suite.
+/// Sa sortie va dans `output`.
+#[cfg(windows)]
+pub fn spawn_background_update(dir: &Path, output: &Path) -> Result<(), UpdateError> {
+    use std::os::windows::process::CommandExt;
+    /// `IDLE_PRIORITY_CLASS` : ne prend que le processeur que personne d'autre n'utilise.
+    const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let fail = |e: std::io::Error| UpdateError::Failed(format!("cannot start the background update: {e}"));
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    let log = std::fs::File::create(output).map_err(fail)?;
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(dir.join(INSTALL_SCRIPT))
+        .arg("-Update")
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(fail)?)
+        .stderr(log)
+        .creation_flags(CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS);
+    no_questions(&mut cmd, true);
+    cmd.spawn().map(|_| ()).map_err(fail)
 }
 
 #[cfg(test)]

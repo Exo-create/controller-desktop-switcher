@@ -201,9 +201,12 @@ mod win {
 
     /// Lance le service en arrière-plan, sans fenêtre.
     pub fn spawn_background(daemon: &Path) -> Result<(), String> {
+        /// Priorité normale, explicitement : lancé par une mise à jour en priorité basse, le
+        /// service en hériterait et pourrait rater des appuis pendant un jeu.
+        const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
         Command::new(daemon)
             .arg("--background")
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS)
             .spawn()
             .map(|_| ())
             .map_err(|e| format!("cannot start {}: {e}", daemon.display()))

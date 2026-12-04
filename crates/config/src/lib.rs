@@ -50,8 +50,10 @@ focus_assist = false
 input = "xinput"
 
 [updates]
-# Every time cds opens, ask git whether main has a new commit and offer to install it.
-auto = false
+# "off": never look. "ask": every time cds opens, look (git) and ask before installing.
+# "auto": Windows, at sign-in, in the background at low priority, silently;
+#         Linux, when cds opens, without asking (pacman still asks your password).
+mode = "off"
 
 # Applications that a shortcut can show (easier to add from the cds interface, Apps tab).
 # class: the window class (see "hyprctl clients"); a trailing * matches any class starting with it.
@@ -343,8 +345,8 @@ pub struct Config {
     pub windows_focus_assist: bool,
     /// Windows : lecture des manettes par XInput (défaut) ou par Raw Input (HID).
     pub windows_input: WindowsInput,
-    /// Chercher une nouvelle version avant chaque démarrage.
-    pub auto_update: bool,
+    /// Mises à jour : jamais, proposées, ou automatiques.
+    pub updates: UpdateMode,
     pub engine: EngineConfig,
     pub emergency: (Target, Target),
     pub cycle: Cycle,
@@ -403,7 +405,54 @@ struct RawWindows {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawUpdates {
+    mode: Option<String>,
+    /// Ancienne forme (0.11.0) : `auto = true` = proposer à l'ouverture de cds.
     auto: Option<bool>,
+}
+
+/// Mises à jour par git.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateMode {
+    /// Ne jamais chercher.
+    #[default]
+    Off,
+    /// À chaque ouverture de cds, chercher et demander avant d'installer.
+    Ask,
+    /// Windows : à l'ouverture de session, en arrière-plan, sans rien demander.
+    /// Linux : à l'ouverture de cds, sans question (pacman demande quand même le mot de passe).
+    Auto,
+}
+
+impl UpdateMode {
+    pub const ALL: [UpdateMode; 3] = [UpdateMode::Off, UpdateMode::Ask, UpdateMode::Auto];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UpdateMode::Off => "off",
+            UpdateMode::Ask => "ask",
+            UpdateMode::Auto => "auto",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<UpdateMode> {
+        UpdateMode::ALL.into_iter().find(|m| m.name() == text)
+    }
+
+    /// Choix suivant (ou précédent) dans l'ordre off → ask → auto.
+    pub fn step(self, delta: i64) -> UpdateMode {
+        let i = UpdateMode::ALL.iter().position(|m| *m == self).unwrap_or(0) as i64;
+        UpdateMode::ALL[(i + delta).rem_euclid(UpdateMode::ALL.len() as i64) as usize]
+    }
+
+    /// Ce que fait ce choix sur ce système, en clair.
+    pub fn describe(self) -> &'static str {
+        match self {
+            UpdateMode::Off => "off",
+            UpdateMode::Ask => "ask when cds opens",
+            UpdateMode::Auto if cfg!(windows) => "automatic (at sign-in, in the background, silent)",
+            UpdateMode::Auto => "automatic (when cds opens, no question; pacman asks your password)",
+        }
+    }
 }
 
 /// Lecture des manettes sous Windows.
@@ -654,6 +703,14 @@ impl Config {
             shortcuts.push(Shortcut { gesture, action, enabled: r.enabled.unwrap_or(true) });
         }
 
+        let updates = match (raw.updates.mode.as_deref(), raw.updates.auto) {
+            (Some(text), _) => match UpdateMode::parse(text) {
+                Some(m) => m,
+                None => return err(format!("[updates]: unknown mode \"{text}\" (use \"off\", \"ask\" or \"auto\").")),
+            },
+            (None, Some(true)) => UpdateMode::Ask,
+            (None, _) => UpdateMode::Off,
+        };
         let windows_input = match raw.windows.input.as_deref() {
             None | Some("xinput") => WindowsInput::XInput,
             Some("rawinput") => WindowsInput::RawInput,
@@ -664,7 +721,7 @@ impl Config {
             look,
             windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
             windows_input,
-            auto_update: raw.updates.auto.unwrap_or(false),
+            updates,
             engine,
             emergency,
             cycle,
@@ -844,7 +901,7 @@ impl Config {
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
         s.push_str(&format!("\n[interface]\nlook = \"{}\"\n", self.look.name()));
         s.push_str(&format!("\n[windows]\nfocus_assist = {}\ninput = \"{}\"\n", self.windows_focus_assist, self.windows_input.name()));
-        s.push_str(&format!("\n[updates]\nauto = {}\n", self.auto_update));
+        s.push_str(&format!("\n[updates]\nmode = \"{}\"\n", self.updates.name()));
         for app in &self.apps {
             s.push_str(&format!("\n[[apps]]\nname = {}\nclass = {}\n", toml_string(&app.name), toml_string(&app.class)));
             if let Some(launch) = &app.launch {
@@ -1084,7 +1141,7 @@ mod tests {
         c.look = Look::Square;
         c.windows_focus_assist = true;
         c.windows_input = WindowsInput::RawInput;
-        c.auto_update = true;
+        c.updates = UpdateMode::Auto;
         c.only = vec![(0x045e, 0x0b12)];
         c.ignore_virtual = false;
         c.engine.double_click_window_ms = 350;
@@ -1277,11 +1334,18 @@ mod tests {
 
     #[test]
     fn windows_input_and_updates() {
-        let c = Config::from_toml("[windows]\ninput = \"rawinput\"\n[updates]\nauto = true\n").unwrap();
+        let c = Config::from_toml("[windows]\ninput = \"rawinput\"\n[updates]\nmode = \"auto\"\n").unwrap();
         assert_eq!(c.windows_input, WindowsInput::RawInput);
-        assert!(c.auto_update);
+        assert_eq!(c.updates, UpdateMode::Auto);
         let d = Config::defaults();
-        assert_eq!((d.windows_input, d.auto_update), (WindowsInput::XInput, false), "off by default");
+        assert_eq!((d.windows_input, d.updates), (WindowsInput::XInput, UpdateMode::Off), "off by default");
+        let legacy = Config::from_toml("[updates]\nauto = true\n").unwrap();
+        assert_eq!(legacy.updates, UpdateMode::Ask, "0.11.0 files keep working");
+        let e = Config::from_toml("[updates]\nmode = \"daily\"\n").unwrap_err().to_string();
+        assert!(e.contains("off") && e.contains("ask") && e.contains("auto"), "{e}");
+        assert_eq!(UpdateMode::Off.step(1), UpdateMode::Ask);
+        assert_eq!(UpdateMode::Off.step(-1), UpdateMode::Auto, "wraps around");
+        assert_eq!(UpdateMode::Auto.step(1), UpdateMode::Off);
         let e = Config::from_toml("[windows]\ninput = \"dinput\"\n").unwrap_err().to_string();
         assert!(e.contains("xinput") && e.contains("rawinput"), "{e}");
     }

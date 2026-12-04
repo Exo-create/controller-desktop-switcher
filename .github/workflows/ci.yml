@@ -74,6 +74,24 @@ jobs:
           & $test
           powershell -NoProfile -Command $test.ToString()
           if ($LASTEXITCODE) { throw 'completion failed in Windows PowerShell 5.1' }
+          # Mode « auto » : simuler une version installée plus ancienne, lancer ce que Windows
+          # lance à l'ouverture de session, attendre la mise à jour en arrière-plan.
+          cds config updates auto
+          if ($LASTEXITCODE) { throw 'cds config updates auto failed' }
+          $head = (git rev-parse HEAD).Trim()
+          [IO.File]::WriteAllText("$dest\installed-commit", '0000000000000000000000000000000000000000')
+          cds update --check
+          Start-Process -FilePath "$dest\cds-service.exe" -Wait
+          $deadline = (Get-Date).AddMinutes(15)
+          while ((Get-Content "$dest\installed-commit") -ne $head) {
+            if ((Get-Date) -gt $deadline) { Get-Content "$env:LOCALAPPDATA\controller-desktop-switcher\update.log" -ErrorAction SilentlyContinue; throw 'background update did not finish' }
+            Start-Sleep -Seconds 5
+          }
+          Start-Sleep -Seconds 3
+          Select-String -Path "$env:LOCALAPPDATA\controller-desktop-switcher\cds-daemon.log" -Pattern '\[updates\]'
+          $daemon = Get-Process cds-daemon -ErrorAction Stop
+          "service after the update: priority $($daemon.PriorityClass)"
+          if ($daemon.PriorityClass -ne 'Normal') { throw 'the service must run at normal priority' }
           .\install.ps1 -Uninstall -KeepSettings
           if (Test-Path $dest) { throw 'uninstall left the program folder' }
           if (((Get-Item 'HKCU:\Environment').GetValue('Path', '') -split ';') -contains $dest) { throw 'uninstall left PATH' }

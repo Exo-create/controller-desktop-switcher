@@ -31,7 +31,7 @@ const EXAMPLES: &str = "\x1b[1;33mExamples:\x1b[0m
   cds status                   is the service running? which controllers?
   cds action focus_app Discord bring Discord to the front now
   cds update                   install the latest version
-  cds config auto-update on    be offered updates every time cds opens
+  cds config updates auto      update automatically at every sign-in (silent)
   cds report -o report.txt     diagnostic report to share
 
 Tab completion (PowerShell):  cds completions powershell | Out-String | Invoke-Expression
@@ -45,7 +45,7 @@ const EXAMPLES: &str = "\x1b[1;33mExamples:\x1b[0m
   cds action focus_app Discord bring Discord to the front now
   cds logs -f                  follow what the service does
   cds update                   install the latest version (asks your password once)
-  cds config auto-update on    be offered updates every time cds opens
+  cds config updates ask       be asked about new versions when cds opens
 
 Tab completion is installed for bash, zsh and fish by the package.
 More help: cds help <command>  ·  /usr/share/doc/controller-desktop-switcher/USER_GUIDE.md";
@@ -138,19 +138,32 @@ pub enum ConfigCmd {
         #[arg(short, long)]
         yes: bool,
     },
-    /// Offer updates every time cds opens: show, or turn on / off
-    AutoUpdate {
-        /// on or off (nothing: show the current value)
-        state: Option<OnOff>,
+    /// How updates are installed: show, or choose off, ask or auto
+    Updates {
+        /// off, ask or auto (nothing: show the current choice)
+        mode: Option<UpdateChoice>,
     },
 }
 
+/// Choix des mises à jour (les explications servent à l'aide et à l'autocomplétion).
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnOff {
-    /// Turn it on
-    On,
-    /// Turn it off
+pub enum UpdateChoice {
+    /// Never look for updates
     Off,
+    /// Every time cds opens, look and ask before installing
+    Ask,
+    /// Windows: at sign-in, in the background, silently. Linux: when cds opens, without asking
+    Auto,
+}
+
+impl UpdateChoice {
+    fn mode(self) -> config::UpdateMode {
+        match self {
+            UpdateChoice::Off => config::UpdateMode::Off,
+            UpdateChoice::Ask => config::UpdateMode::Ask,
+            UpdateChoice::Auto => config::UpdateMode::Auto,
+        }
+    }
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,7 +324,13 @@ fn status() -> Result<i32, String> {
         row("Shortcuts", &format!("{active} active{}", if off > 0 { format!(", {off} disabled") } else { String::new() }));
         let apps: Vec<&str> = cfg.apps.iter().map(|a| a.name.as_str()).collect();
         row("Apps", &if apps.is_empty() { dim("none (Apps tab in cds)") } else { apps.join(", ") });
-        row("Auto-update", &if cfg.auto_update { ok("on") } else { format!("off {}", dim("(cds config auto-update on)")) });
+        row(
+            "Updates",
+            &match cfg.updates {
+                config::UpdateMode::Off => format!("off {}", dim("(cds config updates ask | auto)")),
+                m => ok(m.describe()),
+            },
+        );
     }
     row("Config", &format!("{}{}", path.display(), if path.exists() { "" } else { " (not written yet: defaults)" }));
     if let Some(n) = note {
@@ -393,7 +412,7 @@ fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32,
 fn update(check_only: bool, yes: bool) -> Result<i32, String> {
     use platform::update::{self, Check};
     println!("Looking for a new version…");
-    let (check, dir) = update::check().map_err(|e| e.to_string())?;
+    let (check, dir) = update::check(false).map_err(|e| e.to_string())?;
     let (current, latest) = match check {
         Check::UpToDate { current } => {
             println!("{} ({current}).", ok("Up to date"));
@@ -439,17 +458,16 @@ fn config_cmd(cmd: &ConfigCmd) -> Result<i32, String> {
             }
             restart_if_running()?;
         }
-        ConfigCmd::AutoUpdate { state } => {
+        ConfigCmd::Updates { mode } => {
             let (mut cfg, path) = load_config()?;
-            if let Some(state) = state {
-                cfg.auto_update = *state == OnOff::On;
+            if let Some(choice) = mode {
+                cfg.updates = choice.mode();
                 config::save(&cfg, &path)?;
             }
-            let when = "every time cds opens, you are asked before installing";
-            if cfg.auto_update {
-                println!("Automatic updates: {} — {when}.", ok("on"));
-            } else {
-                println!("Automatic updates: {} (cds config auto-update on).", warn("off"));
+            let text = cfg.updates.describe();
+            match cfg.updates {
+                config::UpdateMode::Off => println!("Updates: {} (cds config updates ask | auto).", warn(text)),
+                _ => println!("Updates: {}.", ok(text)),
             }
         }
     }
@@ -496,18 +514,27 @@ pub fn run(cmd: Cmd) -> Result<i32, String> {
     }
 }
 
-/// Avant d'ouvrir l'interface, si les mises à jour automatiques sont activées : proposer
-/// la nouvelle version, l'installer, puis ouvrir la nouvelle version de `cds`. Jamais bloquant.
+/// Avant d'ouvrir l'interface, selon le choix des mises à jour : « ask » propose la nouvelle
+/// version ; « auto » sous Linux l'installe sans question (sous Windows, « auto » se fait à
+/// l'ouverture de session, par le lanceur du service). Puis ouvre la nouvelle version de `cds`.
 pub fn auto_update_before_ui(cfg: &Config) {
+    use config::UpdateMode;
     use platform::update::{self, Check};
-    if !cfg.auto_update || !std::io::stdin().is_terminal() {
+    let silent = match cfg.updates {
+        UpdateMode::Ask => false,
+        UpdateMode::Auto if !cfg!(windows) => true,
+        _ => return,
+    };
+    if !std::io::stdin().is_terminal() {
         return;
     }
-    let Ok((Check::Available { current, latest }, dir)) = update::check() else { return };
+    let Ok((Check::Available { current, latest }, dir)) = update::check(false) else { return };
     println!("{} {current} → {}", warn("New version available:"), bold(&latest));
-    let question = if cfg!(windows) { "Install it now?" } else { "Install it now? (your password is asked once)" };
-    if !ask(question, true) {
-        return;
+    if !silent {
+        let question = if cfg!(windows) { "Install it now?" } else { "Install it now? (your password is asked once)" };
+        if !ask(question, true) {
+            return;
+        }
     }
     match update::run_install_script(&dir) {
         Ok(()) => {
@@ -552,8 +579,8 @@ mod tests {
     fn parses_commands() {
         let c = Cli::try_parse_from(["cds", "action", "focus_app", "Discord"]).unwrap();
         assert_eq!(c.command, Some(Cmd::Action { action: "focus_app".into(), value: Some("Discord".into()) }));
-        let c = Cli::try_parse_from(["cds", "config", "auto-update", "on"]).unwrap();
-        assert_eq!(c.command, Some(Cmd::Config { command: ConfigCmd::AutoUpdate { state: Some(OnOff::On) } }));
+        let c = Cli::try_parse_from(["cds", "config", "updates", "auto"]).unwrap();
+        assert_eq!(c.command, Some(Cmd::Config { command: ConfigCmd::Updates { mode: Some(UpdateChoice::Auto) } }));
         assert_eq!(Cli::try_parse_from(["cds"]).unwrap().command, None, "no command: the window");
         let e = Cli::try_parse_from(["cds", "stauts"]).unwrap_err().to_string();
         assert!(e.contains("status"), "suggests the right command: {e}");

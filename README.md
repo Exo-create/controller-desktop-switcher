@@ -14,7 +14,7 @@ The controller is only **listened to**: the game keeps receiving every press exa
 | Gestures: single click, double click, combo (hold + press), triggers | yes | yes |
 | Controllers | anything the kernel exposes as a gamepad (evdev) | XInput (Xbox and XInput-mode pads), or Raw Input (PlayStation and other HID controllers) |
 | Settings window and command line (`cds`, with tab completion) | yes | yes |
-| `cds update` with git, optional update offers when `cds` opens | yes (asks for your password) | yes (per user, no admin) |
+| `cds update` with git; updates off, offered, or automatic | yes (automatic still asks for your password) | yes (automatic = silent at sign-in, per user, no admin) |
 | Runs in the background, starts with the session | systemd user service | per-user startup entry |
 | Administrator / root needed | no (only to install the package) | no |
 

@@ -65,7 +65,7 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 | Look | rounded (needs a Nerd Font), square, or auto |
 | Windows focus assist | Windows only, off by default: see Troubleshooting |
 | Windows controller input | Windows only: **XInput** (Xbox and compatible, default) or **Raw Input** (HID: PlayStation and other controllers; also the fallback if `cds-probe background-check` fails with XInput) |
-| Offer updates when cds opens | off by default; see [Updates](#updates) |
+| Updates | off (default), ask, or auto; see [Updates](#updates) |
 
 ## How "show an app" and "back to the game" behave
 
@@ -98,13 +98,13 @@ Gestures: `single_click`, `double_click`, `combo`. Actions: `next_workspace`, `p
 | Command | What it does |
 | --- | --- |
 | `cds` | open the settings window |
-| `cds status` | service state, desktop, controllers, shortcuts, apps, automatic updates, configuration file |
+| `cds status` | service state, desktop, controllers, shortcuts, apps, update mode, configuration file |
 | `cds start` · `cds stop` · `cds restart` | control the background service (Windows: also turns starting with Windows on / off) |
 | `cds check` | what is detected and whether each shortcut can work here (executes nothing) |
 | `cds action <action> [app or number]` | run one action now, e.g. `cds action focus_app Discord`, `cds action back_to_game`, `cds action workspace 3` (Linux) |
 | `cds logs [-f] [-n N]` | what the service did; `-f` keeps following |
 | `cds update [--check] [--yes]` | look for a new version and install it (see [Updates](#updates)) |
-| `cds config path` · `show` · `reset` · `auto-update [on\|off]` | the configuration file |
+| `cds config path` · `show` · `reset` · `updates [off\|ask\|auto]` | the configuration file, how updates happen |
 | `cds report [-o FILE]` | diagnostic report to share when something does not work |
 | `cds completions <bash\|zsh\|fish\|powershell>` | print the tab-completion script |
 
@@ -139,7 +139,15 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 
 `cds update --check` only tells you. `cds update` works for copies installed with `install.sh` / `install.ps1`; a copy installed with the Windows installer is updated by running a newer installer.
 
-**Automatic updates** (`cds config auto-update on`, or Settings → "Offer updates when cds opens"): every time you open `cds`, it tells you when a new version exists and asks before installing it. Nothing is installed in the background, so a build never slows down a game.
+**Choose how updates happen** with `cds config updates <mode>` or `cds` → Settings → Updates:
+
+| Mode | Linux | Windows |
+| --- | --- | --- |
+| `off` (default) | only when you run `cds update` | same |
+| `ask` | every time `cds` opens, it looks and asks before installing | same |
+| `auto` | every time `cds` opens, it installs without asking; `pacman` still asks your password, so it cannot be silent | **silent, at every sign-in**: after the service has started, a new commit is built and installed in the background, without a window and at the lowest priority, then the service restarts |
+
+With `auto` on Windows, git must reach the repository without asking anything (an SSH agent with your key loaded, or saved HTTPS credentials, as Git for Windows does by default). If it cannot, or if there is no network (it tries twice, 15 s apart), nothing is installed and the reason is written in the log (`cds logs`, lines starting with `[updates]`); the build output goes to `%LOCALAPPDATA%\controller-desktop-switcher\update.log`. The build uses CPU for a few minutes; at the lowest priority it gives way to a game, but you can keep `ask` if you prefer to choose the moment.
 
 ## Troubleshooting
 

@@ -256,8 +256,8 @@ mod tests {
 
     #[test]
     fn nested_subcommands_options_and_values() {
-        assert!(values(&["config"], "").contains(&"auto-update".to_string()));
-        assert_eq!(values(&["config", "auto-update"], ""), vec!["on", "off"]);
+        assert!(values(&["config"], "").contains(&"updates".to_string()));
+        assert_eq!(values(&["config", "updates"], ""), vec!["off", "ask", "auto"]);
         assert_eq!(values(&["completions"], "p"), vec!["powershell"]);
         let flags = values(&["logs"], "--");
         assert!(flags.contains(&"--follow".to_string()) && flags.contains(&"--lines".to_string()), "{flags:?}");

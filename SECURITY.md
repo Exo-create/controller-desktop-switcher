@@ -6,7 +6,7 @@ Controller Desktop Switcher runs in the background next to games. It has to be h
 
 - Runs as **your own user**, with no privileges beyond yours. Normal use needs no root and no administrator rights. On Linux, `pacman` needs root only to install the package. On Windows, the installer is per-user (`PrivilegesRequired=lowest`).
 - Trusts **your own configuration file** and the windows of **your own session**. It does not defend against another program that already runs as you: such a program could do far more than this one.
-- Has no telemetry and no listening socket. The only network access is **updates**, through git with your own access to the repository: when you run `cds update`, or when `cds` opens if you turned automatic update offers on (off by default). See "Updates" below.
+- Has no telemetry and no listening socket. The only network access is **updates**, through git with your own access to the repository: when you run `cds update`, when `cds` opens (update mode `ask`, or `auto` on Linux), or at sign-in (mode `auto` on Windows). Updates are off by default. See "Updates" below.
 
 ## What it never does (enforced by code and tests)
 
@@ -32,7 +32,7 @@ Controller Desktop Switcher runs in the background next to games. It has to be h
 - Updates use **git only**, in your own clone of the repository, with your own access (SSH key or HTTPS credentials): `git ls-remote` to compare, then the installation script runs `git pull` and builds. The program contains no HTTP client, stores no token, and depends on no hosting service. git is never allowed to ask for a user name in the background (`GIT_TERMINAL_PROMPT=0`): it fails instead.
 - **Linux:** the package is rebuilt by `install.sh` from the clone it was last run from. Root is only used by `pacman`, which asks for your password; the program never runs `sudo` silently. `install.sh` keeps `sudo` active during the build so that the password is asked once; the background refresh stops when the script ends.
 - **Windows:** `install.ps1` builds and installs for your user only (no administrator rights). If Rust is missing, it installs it with winget for your user (GNU toolchain, so no Visual Studio). It adds `cds` to your user `Path`, a Start menu entry and one line to your PowerShell profiles (tab completion). `cds update` starts it with `powershell -ExecutionPolicy Bypass -File <your clone>\install.ps1`: Windows refuses local scripts by default, and the bypass applies to that one run of your own script only; the policy itself is never changed.
-- Automatic updates never install in the background: `cds` asks first, every time.
+- Update modes: `off` (default), `ask`, `auto`. Only `auto` on Windows installs without a question: at sign-in, after the service has started, `install.ps1 -Update` runs without a window at the lowest priority (`IDLE_PRIORITY_CLASS`). The service it restarts is explicitly started at normal priority. In the background, git is never allowed to ask for anything (`GIT_TERMINAL_PROMPT=0`, SSH `BatchMode=yes`): it fails instead and the reason is logged. On Linux, `auto` still goes through `pacman`, which asks for your password.
 - The Windows installer (for people without git) is **not code-signed**: you trust whoever can publish it.
 
 ## Windows foreground lock
@@ -49,7 +49,7 @@ The setting **Windows focus assist** (`[windows] focus_assist = true`, off by de
 | Hyprland's `exec` runs your `launch` command through a shell | It is your own configuration, applied with your own rights, exactly as Hyprland does for its config. |
 | `systemctl`, `journalctl`, `fc-list`, `omarchy-font-current` are looked up in `PATH` (Linux, `cds` interface and service control) | Your `PATH` is under your control; only read-only queries and your own user service are involved. |
 | Installer and executables are not code-signed | SmartScreen warns on first run. Download only from this repository. |
-| Updates run code published in the repository | Anyone who can push to `main` can ship code to people who update. Updates are always confirmed by the user. |
+| Updates run code published in the repository | Anyone who can push to `main` can ship code to people who update; with `auto` on Windows, without a confirmation. Updates are off by default and `ask` keeps a confirmation. |
 
 ## Dependencies
 

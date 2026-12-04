@@ -52,7 +52,7 @@ pub fn render(r: &WinReport) -> String {
         Ok(cfg) => {
             line(format!("  controller input : {}", input::source::source_name(cfg.windows_input == WindowsInput::RawInput)));
             line(format!("  focus assist     : {}", on(cfg.windows_focus_assist)));
-            line(format!("  automatic update : {}", on(cfg.auto_update)));
+            line(format!("  updates          : {}", cfg.updates.describe()));
             line(format!(
                 "  double click     : {} ms, pause between actions {} ms",
                 cfg.engine.double_click_window_ms, cfg.engine.cooldown_ms

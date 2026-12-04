@@ -61,7 +61,9 @@ Click another window, press buttons, wait for the result. `PASSED` means it work
 cds update
 ```
 
-It asks git for the latest commit of `main` (`git ls-remote` in your clone) and, if there is something new, runs `install.ps1` from your clone again: `git pull`, build, replace the programs, restart the service if it was running. Your settings are kept. Running `.\install.ps1` in the clone does the same. To be offered updates every time `cds` opens: `cds config auto-update on`.
+It asks git for the latest commit of `main` (`git ls-remote` in your clone) and, if there is something new, runs `install.ps1` from your clone again: `git pull`, build, replace the programs, restart the service if it was running. Your settings are kept. Running `.\install.ps1` in the clone does the same.
+
+To choose how updates happen: `cds config updates off | ask | auto` (or `cds` → Settings → Updates). With `auto`, Windows updates **silently at every sign-in**: once the service has started, git is asked for a new commit and, if there is one, `install.ps1` runs in the background, without a window and at low priority, then restarts the service. Details go to `%LOCALAPPDATA%\controller-desktop-switcher\update.log`.
 
 ### Uninstall
 
@@ -113,7 +115,9 @@ What the package installs:
 cds update
 ```
 
-It asks git for the latest commit of `main` (`git ls-remote` in your clone, with your usual git access: SSH key or HTTPS credentials) and compares it with the installed package. If there is something new, it runs `install.sh` from your clone again (your password is asked once). Running `./install.sh` in the clone does the same. To be offered updates every time `cds` opens: `cds config auto-update on`.
+It asks git for the latest commit of `main` (`git ls-remote` in your clone, with your usual git access: SSH key or HTTPS credentials) and compares it with the installed package. If there is something new, it runs `install.sh` from your clone again (your password is asked once). Running `./install.sh` in the clone does the same.
+
+To choose how updates happen: `cds config updates off | ask | auto` (or `cds` → Settings → Updates). On Linux, `auto` installs without asking when `cds` opens; it cannot be fully silent, because installing a package needs your password (`pacman`).
 
 `cds update` uses the clone `install.sh` was last run from (it records the location). If you move or delete the clone, clone it again and run `./install.sh` from it once.
 
