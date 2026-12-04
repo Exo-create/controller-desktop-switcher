@@ -34,7 +34,11 @@ sudo -v
 (
     while kill -0 "$$" 2>/dev/null; do
         sudo -n -v 2>/dev/null || exit 0
-        sleep 50
+        # Pauses d'une seconde : rien ne traîne plus d'une seconde après la fin du script.
+        for _ in $(seq 50); do
+            kill -0 "$$" 2>/dev/null || exit 0
+            sleep 1
+        done
     done
 ) &
 KEEPALIVE=$!
