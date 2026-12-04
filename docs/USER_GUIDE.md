@@ -132,12 +132,12 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 
 ## Updates
 
-`cds update` looks for a new version and installs it. It needs the **GitHub CLI** signed in, because the repository is private: `gh auth login` once.
+`cds update` looks for a new version and installs it, with the access you already have to the private repository: **git** on Linux, the **GitHub CLI** (`gh auth login` once) on Windows.
 
 | | Linux (Omarchy) | Windows |
 | --- | --- | --- |
-| What counts as new | the latest commit of the `main` branch | the latest published release |
-| How it installs | rebuilds the pacman package with `install.sh` (your password is asked once) | downloads the installer and runs it (no administrator rights); the service is restarted |
+| What counts as new | the latest commit of the `main` branch (`git ls-remote` in your clone) | the latest published release |
+| How it installs | rebuilds the pacman package with `install.sh` from your clone (your password is asked once) | downloads the installer with `gh` and runs it (no administrator rights); the service is restarted |
 | `cds update --check` | only tells you | only tells you |
 
 **Automatic updates** (`cds config auto-update on`, or Settings → "Update before each start"):
@@ -157,7 +157,9 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 | Windows: the game minimises when the app appears | The game uses exclusive fullscreen. Switch it to borderless windowed. |
 | Windows: nothing happens while a game is in front | Run `cds-probe background-check`. If it says `FAILED`, try `cds-probe background-check --rawinput`; if that passes, choose Raw Input in Settings. |
 | Windows: a PlayStation controller is not seen | Settings → Windows controller input → Raw Input, then `s`. Check with `cds-probe list`. |
-| `cds update` says the GitHub CLI is missing or not signed in | Linux: `sudo pacman -S github-cli`; Windows: `winget install --id GitHub.cli`. Then `gh auth login`. |
+| Linux: `cds update` says git cannot reach the repository | your git access is the one used: try `git fetch` in your clone (SSH key loaded? token still valid?). |
+| Linux: `cds update` does not know where your clone is | run `./install.sh` from your clone once. |
+| Windows: `cds update` says the GitHub CLI is missing or not signed in | `winget install --id GitHub.cli`, then `gh auth login`. |
 | Something else | `cds report -o report.txt` and send the file. |
 | Boxes or question marks in `cds` | Settings → Look → square (or `NERD_FONTS=0`). |
 | Colours look wrong | `cds` uses true colour when the terminal announces it (`COLORTERM`), otherwise 16 colours. `NO_COLOR=1` turns colours off. |

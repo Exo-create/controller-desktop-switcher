@@ -6,7 +6,7 @@ Controller Desktop Switcher runs in the background next to games. It has to be h
 
 - Runs as **your own user**, with no privileges beyond yours. Normal use needs no root and no administrator rights. On Linux, `pacman` needs root only to install the package. On Windows, the installer is per-user (`PrivilegesRequired=lowest`).
 - Trusts **your own configuration file** and the windows of **your own session**. It does not defend against another program that already runs as you: such a program could do far more than this one.
-- Has no telemetry and no listening socket. The only network access is **updates**, and only through the GitHub CLI (`gh`) with your own GitHub sign-in: when you run `cds update`, or before each start if you turned automatic updates on (off by default). See "Updates" below.
+- Has no telemetry and no listening socket. The only network access is **updates**, with your own access to the repository (git on Linux, the GitHub CLI `gh` on Windows): when you run `cds update`, or before each start if you turned automatic updates on (off by default). See "Updates" below.
 
 ## What it never does (enforced by code and tests)
 
@@ -29,9 +29,9 @@ Controller Desktop Switcher runs in the background next to games. It has to be h
 
 ## Updates
 
-- Updates go through the **GitHub CLI** (`gh`), signed in with your own account. The program contains no HTTP client and stores no token.
+- The program contains no HTTP client and stores no token. On Linux, updates use **git** in your own clone (`git ls-remote`, then `install.sh` runs `git pull`), with your SSH key or HTTPS credentials; git is never allowed to ask for a user name in the background. On Windows, they use the **GitHub CLI** (`gh`), signed in with your account, because downloading a release file from a private repository needs a GitHub sign-in that git does not provide.
 - **Windows:** the installer of the latest release is downloaded over HTTPS to `%TEMP%\controller-desktop-switcher-update` and run for your user only (no administrator rights). Inno Setup checks the integrity of its own data before installing. The installer is **not code-signed**: you trust whoever can publish releases in the repository.
-- **Linux:** the package is rebuilt from the latest `main` by `install.sh`, from your clone (or a fresh clone in `~/.local/share/controller-desktop-switcher/source`). Root is only used by `pacman`, which asks for your password. The program never runs `sudo` silently, which is why automatic updates on Linux always ask first.
+- **Linux:** the package is rebuilt from the latest `main` by `install.sh`, from the clone it was last run from. Root is only used by `pacman`, which asks for your password. The program never runs `sudo` silently, which is why automatic updates on Linux always ask first.
 - `install.sh` keeps `sudo` active during the build so that the password is asked once. The background refresh stops when the script ends.
 - `install.ps1` installs the GitHub CLI with winget if it is missing. It adds `cds` to your user `Path` and one line to your PowerShell profiles (tab completion). It never changes the execution policy: it only tells you how, if completion cannot load.
 

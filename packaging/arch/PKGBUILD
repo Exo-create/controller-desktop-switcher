@@ -9,10 +9,9 @@ pkgdesc="Show apps, go back to the game and switch Hyprland workspaces with a ga
 arch=('x86_64' 'aarch64')
 url="https://github.com/Exo-create/controller-desktop-switcher"
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'systemd')
+depends=('gcc-libs' 'glibc' 'systemd' 'git')  # git : cds update
 makedepends=('cargo' 'git')
-optdepends=('github-cli: cds update (the repository is private)'
-            'bash-completion: tab completion in bash')
+optdepends=('bash-completion: tab completion in bash')
 install=controller-desktop-switcher.install
 options=('!debug')
 

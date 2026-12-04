@@ -88,8 +88,7 @@ It downloads the installer of the latest release and runs it: the service is sto
 ### Install
 
 ```bash
-sudo pacman -S --needed github-cli && gh auth login     # once: the repository is private
-gh repo clone Exo-create/controller-desktop-switcher
+git clone git@github.com:Exo-create/controller-desktop-switcher.git   # or the HTTPS URL; your usual git access
 cd controller-desktop-switcher
 ./install.sh
 ```
@@ -114,7 +113,9 @@ What the package installs:
 cds update
 ```
 
-It compares the installed package with the latest commit of `main` and, if there is something new, runs `install.sh` again (your password is asked once). Running `./install.sh` in the clone does the same. To be offered updates every time `cds` opens: `cds config auto-update on`. `cds update` needs the GitHub CLI signed in (`gh auth login`); if the clone has been deleted, it clones the repository again into `~/.local/share/controller-desktop-switcher/source`.
+It asks git for the latest commit of `main` (`git ls-remote` in your clone, with your usual git access: SSH key or HTTPS credentials) and compares it with the installed package. If there is something new, it runs `install.sh` from your clone again (your password is asked once). Running `./install.sh` in the clone does the same. To be offered updates every time `cds` opens: `cds config auto-update on`.
+
+`cds update` uses the clone `install.sh` was last run from (it records the location). If you move or delete the clone, clone it again and run `./install.sh` from it once.
 
 ### Uninstall
 

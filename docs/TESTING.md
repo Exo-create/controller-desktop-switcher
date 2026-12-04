@@ -92,7 +92,7 @@ Linux:
 - [ ] C.2 `cds help` and `cds help action` are readable, in colour; `cds stauts` suggests `status`.
 - [ ] C.3 New terminal: `cds <Tab>` lists the commands; `cds action focus_app <Tab>` lists your apps (bash, zsh, fish).
 - [ ] C.4 `cds status`, `cds logs -n 5`, `cds check`, `cds action back_to_game` work.
-- [ ] C.5 `cds update --check` says "Up to date" right after `./install.sh`; after a new commit on `main`, it says "New version available" and `cds update` installs it (password once).
+- [ ] C.5 `cds update --check` says "Up to date" right after `./install.sh`; after a new commit on `main`, it says "New version available" and `cds update` installs it (password once). No `gh` needed.
 - [ ] C.6 `cds config auto-update on`, then open `cds`: when a new commit exists, it asks before installing; answering no opens `cds` normally.
 - [ ] C.7 Settings → `R` → `y`: everything is back to the defaults; `q` without saving keeps the old file.
 

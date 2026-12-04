@@ -1122,7 +1122,7 @@ pub fn setting_help(i: usize) -> &'static str {
         6 => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
         7 => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
         8 => "Windows only. XInput reads Xbox and XInput controllers. Raw Input also reads PlayStation and other HID controllers; use it for those, or if `cds-probe background-check` fails with XInput.",
-        _ => "Look for a new version before each start (needs the GitHub CLI, gh, signed in). Windows: at sign-in, installed silently. Linux: when cds opens, it asks before installing (your password is needed).",
+        _ => "Look for a new version before each start. Linux: when cds opens, it checks your clone's remote with git and asks before installing (your password is needed). Windows: at sign-in, the latest release is installed silently (needs the GitHub CLI, gh, signed in).",
     }
 }
 

@@ -200,7 +200,7 @@ fn update_help() -> &'static str {
     if cfg!(windows) {
         "Downloads the installer of the latest GitHub release and runs it (no administrator rights).\nNeeds the GitHub CLI signed in: winget install --id GitHub.cli, then gh auth login."
     } else {
-        "Rebuilds the package from the latest version of the main branch with ./install.sh\n(pacman asks your password once). Needs the GitHub CLI signed in: gh auth login."
+        "Compares the installed package with the latest commit of main (git ls-remote, with your own git\naccess), then rebuilds it with ./install.sh from your clone (pacman asks your password once)."
     }
 }
 
@@ -396,7 +396,7 @@ fn update(check_only: bool, yes: bool) -> Result<i32, String> {
     #[cfg(windows)]
     let (check, release) = update::check_release(VERSION).map_err(|e| e.to_string())?;
     #[cfg(not(windows))]
-    let check = update::check_main().map_err(|e| e.to_string())?;
+    let (check, dir) = update::check_main().map_err(|e| e.to_string())?;
     let (current, latest) = match check {
         Check::UpToDate { current } => {
             println!("{} ({current}).", ok("Up to date"));
@@ -425,7 +425,6 @@ fn update(check_only: bool, yes: bool) -> Result<i32, String> {
     }
     #[cfg(not(windows))]
     {
-        let dir = update::source_dir().map_err(|e| e.to_string())?;
         println!("Updating from {}", dir.display());
         update::run_install_script(&dir).map_err(|e| e.to_string())?;
         println!("{}", ok("Updated."));
@@ -525,12 +524,12 @@ pub fn auto_update_before_ui(cfg: &Config) {
     if !cfg.auto_update || !std::io::stdin().is_terminal() {
         return;
     }
-    let Ok(Check::Available { current, latest }) = update::check_main() else { return };
+    let Ok((Check::Available { current, latest }, dir)) = update::check_main() else { return };
     println!("{} {current} → {}", warn("New version available:"), bold(&latest));
     if !ask("Install it now? (your password is asked once)", true) {
         return;
     }
-    let result = update::source_dir().and_then(|dir| update::run_install_script(&dir));
+    let result = update::run_install_script(&dir);
     match result {
         Ok(()) => {
             use std::os::unix::process::CommandExt;

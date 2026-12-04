@@ -1,11 +1,13 @@
-//! Mises à jour, par la CLI GitHub (`gh`) : le dépôt est privé, `gh` porte déjà
-//! la connexion de l'utilisateur. Aucun client HTTP n'est embarqué.
+//! Mises à jour. Aucun client HTTP n'est embarqué : on passe par les outils qui portent
+//! déjà l'accès de l'utilisateur au dépôt privé.
 //!
-//! - Windows : dernière *release* publiée (installateur par utilisateur, sans droits administrateur).
-//! - Linux : dernier commit de `main`, reconstruit en paquet pacman par `install.sh`
-//!   (c'est `pacman` qui demande le mot de passe, jamais ce programme).
+//! - Linux : `git`, dans la copie du dépôt d'où `install.sh` a été lancé (ses identifiants,
+//!   SSH ou HTTPS, sont ceux de l'utilisateur). Dernier commit de `main`, reconstruit en
+//!   paquet pacman par `install.sh` (c'est `pacman` qui demande le mot de passe).
+//! - Windows : la CLI GitHub (`gh`), car télécharger le fichier d'une *release* d'un dépôt
+//!   privé demande une connexion à GitHub, ce que `git` ne fait pas.
 //!
-//! Les fonctions pures (versions, réponses de `gh`) sont testées partout.
+//! Les fonctions pures (versions, réponses de git et de gh) sont testées partout.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -29,8 +31,8 @@ const WAIT_STEP: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateError {
-    /// `gh` n'est pas installé.
-    NoGh,
+    /// Programme nécessaire absent (`git` ou `gh`).
+    Missing(&'static str),
     /// `gh` n'est pas connecté à GitHub.
     NotSignedIn,
     /// Aucune release publiée (Windows).
@@ -45,10 +47,11 @@ pub enum UpdateError {
 impl std::fmt::Display for UpdateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            UpdateError::NoGh => {
-                let how = if cfg!(windows) { "winget install --id GitHub.cli" } else { "sudo pacman -S github-cli" };
-                write!(f, "the GitHub CLI (gh) is needed to download updates: install it with `{how}`, then run `gh auth login`.")
-            }
+            UpdateError::Missing("gh") => write!(
+                f,
+                "the GitHub CLI (gh) is needed to download releases of the private repository: install it with `winget install --id GitHub.cli`, then run `gh auth login`."
+            ),
+            UpdateError::Missing(program) => write!(f, "{program} is needed for updates: install it with `sudo pacman -S {program}`."),
             UpdateError::NotSignedIn => write!(f, "the GitHub CLI is not signed in: run `gh auth login` (the repository is private)."),
             UpdateError::NoRelease => write!(f, "no release has been published yet on GitHub."),
             UpdateError::Timeout => write!(f, "GitHub did not answer in time (no network?)."),
@@ -114,6 +117,41 @@ pub fn same_commit(installed: &str, remote: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a.starts_with(&b) || b.starts_with(&a))
 }
 
+/// Première ligne non vide d'un message d'erreur.
+fn first_line(stderr: &str) -> &str {
+    stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("unknown error")
+}
+
+/// `git ls-remote` : identifiant du commit au bout de la branche demandée.
+pub fn parse_ls_remote(text: &str, branch: &str) -> Option<String> {
+    let wanted = format!("refs/heads/{branch}");
+    text.lines().find_map(|l| {
+        let (sha, name) = l.split_once('\t')?;
+        (name.trim() == wanted && sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| sha.to_string())
+    })
+}
+
+/// Comment `git` a échoué, avec ce qu'il faut vérifier.
+pub fn classify_git_error(stderr: &str, dir: &Path) -> UpdateError {
+    let low = stderr.to_ascii_lowercase();
+    let access = [
+        "permission denied",
+        "authentication failed",
+        "could not read username",
+        "could not read from remote",
+        "terminal prompts disabled",
+    ];
+    if access.iter().any(|a| low.contains(a)) {
+        UpdateError::Failed(format!(
+            "git cannot reach the repository with your credentials ({}). Check with: git -C {} fetch",
+            first_line(stderr),
+            dir.display()
+        ))
+    } else {
+        UpdateError::Failed(format!("git: {}", first_line(stderr)))
+    }
+}
+
 /// Comment `gh` a échoué, d'après son message.
 pub fn classify_gh_error(stderr: &str) -> UpdateError {
     let low = stderr.to_ascii_lowercase();
@@ -122,8 +160,7 @@ pub fn classify_gh_error(stderr: &str) -> UpdateError {
     } else if low.contains("release not found") {
         UpdateError::NoRelease
     } else {
-        let first = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("unknown error");
-        UpdateError::Failed(format!("gh: {first}"))
+        UpdateError::Failed(format!("gh: {}", first_line(stderr)))
     }
 }
 
@@ -138,17 +175,20 @@ pub fn installer_args(quiet: bool, start_service: bool) -> Vec<&'static str> {
     args
 }
 
-// ---- appels à gh ------------------------------------------------------------
+// ---- lancement de git / gh ----------------------------------------------------
 
-/// Lance `gh` sans console et attend au plus `timeout`.
-pub fn gh(args: &[&str], timeout: Duration) -> Result<String, UpdateError> {
-    let mut cmd = Command::new("gh");
+/// Lance `program` sans console, attend au plus `timeout`. Renvoie la sortie si le programme
+/// réussit, sinon son message d'erreur (`Err` interne) ; l'`Err` externe = lancement impossible.
+fn run(program: &'static str, args: &[&str], timeout: Duration) -> Result<Result<String, String>, UpdateError> {
+    let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Jamais de question cachée (identifiant HTTPS) : échouer plutôt que d'attendre.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
     no_console(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(UpdateError::NoGh),
-        Err(e) => return Err(UpdateError::Failed(format!("cannot run gh: {e}"))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(UpdateError::Missing(program)),
+        Err(e) => return Err(UpdateError::Failed(format!("cannot run {program}: {e}"))),
     };
     // Lecture dans des fils : un tube plein ne doit jamais bloquer gh.
     let mut out = child.stdout.take().map(reader);
@@ -163,16 +203,17 @@ pub fn gh(args: &[&str], timeout: Duration) -> Result<String, UpdateError> {
                 return Err(UpdateError::Timeout);
             }
             Ok(None) => std::thread::sleep(WAIT_STEP),
-            Err(e) => return Err(UpdateError::Failed(format!("gh: {e}"))),
+            Err(e) => return Err(UpdateError::Failed(format!("{program}: {e}"))),
         }
     };
     let stdout = out.take().map(|h| h.join().unwrap_or_default()).unwrap_or_default();
     let stderr = err.take().map(|h| h.join().unwrap_or_default()).unwrap_or_default();
-    if status.success() {
-        Ok(stdout)
-    } else {
-        Err(classify_gh_error(&stderr))
-    }
+    Ok(if status.success() { Ok(stdout) } else { Err(stderr) })
+}
+
+/// Lance la CLI GitHub (Windows : releases).
+pub fn gh(args: &[&str], timeout: Duration) -> Result<String, UpdateError> {
+    run("gh", args, timeout)?.map_err(|stderr| classify_gh_error(&stderr))
 }
 
 fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
@@ -260,29 +301,29 @@ pub fn installed_package() -> Result<String, UpdateError> {
     Ok(text.split_whitespace().nth(1).unwrap_or_default().to_string())
 }
 
-/// Dernier commit de `main` sur GitHub.
-pub fn latest_commit() -> Result<String, UpdateError> {
-    let sha = gh(&["api", &format!("repos/{REPO}/commits/{BRANCH}"), "--jq", ".sha"], CHECK_TIMEOUT)?;
-    let sha = sha.trim().to_string();
-    if sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        Ok(sha)
-    } else {
-        Err(UpdateError::Failed("unexpected answer from gh api".into()))
-    }
+/// Dernier commit de `main` sur le dépôt d'origine de la copie `dir` (identifiants git de l'utilisateur).
+pub fn latest_commit(dir: &Path) -> Result<String, UpdateError> {
+    let dir_text = dir.to_string_lossy();
+    let out = run("git", &["-C", &dir_text, "ls-remote", "--heads", "origin", BRANCH], CHECK_TIMEOUT)?
+        .map_err(|stderr| classify_git_error(&stderr, dir))?;
+    parse_ls_remote(&out, BRANCH)
+        .ok_or_else(|| UpdateError::Failed(format!("branch {BRANCH} not found on the remote of {}", dir.display())))
 }
 
-/// Compare le paquet installé au dernier commit de `main`.
-pub fn check_main() -> Result<Check, UpdateError> {
+/// Compare le paquet installé au dernier commit de `main` ; renvoie aussi la copie du dépôt à utiliser.
+pub fn check_main() -> Result<(Check, PathBuf), UpdateError> {
     let pkgver = installed_package()?;
     let installed = commit_of_pkgver(&pkgver)
         .ok_or_else(|| UpdateError::NotPackaged(format!("cannot tell which commit package {pkgver} was built from.")))?;
-    let latest = latest_commit()?;
+    let dir = source_dir()?;
+    let latest = latest_commit(&dir)?;
     let short = latest.chars().take(7).collect::<String>();
-    Ok(if same_commit(&installed, &latest) {
+    let check = if same_commit(&installed, &latest) {
         Check::UpToDate { current: pkgver }
     } else {
         Check::Available { current: pkgver, latest: format!("{BRANCH} @ {short}") }
-    })
+    };
+    Ok((check, dir))
 }
 
 /// Fichier où `install.sh` note l'emplacement de sa copie du dépôt.
@@ -295,27 +336,22 @@ pub fn is_source_dir(dir: &Path) -> bool {
     dir.join("install.sh").is_file() && dir.join(".git").exists()
 }
 
-/// Copie du dépôt à mettre à jour : celle de la dernière installation, sinon une copie
-/// clonée dans `~/.local/share/controller-desktop-switcher/source`.
+/// Copie du dépôt d'où `install.sh` a été lancé la dernière fois (il note son emplacement).
 pub fn source_dir() -> Result<PathBuf, UpdateError> {
     let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| UpdateError::Failed("HOME is not set".into()))?;
     let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-    if let Ok(text) = std::fs::read_to_string(source_dir_record(&home, state.as_deref())) {
-        let dir = PathBuf::from(text.trim());
-        if is_source_dir(&dir) {
-            return Ok(dir);
-        }
+    let record = source_dir_record(&home, state.as_deref());
+    let dir = std::fs::read_to_string(&record).map(|t| PathBuf::from(t.trim())).ok();
+    match dir {
+        Some(dir) if is_source_dir(&dir) => Ok(dir),
+        Some(dir) => Err(UpdateError::NotPackaged(format!(
+            "your copy of the repository is no longer at {}: clone it again with git, then run ./install.sh from it once.",
+            dir.display()
+        ))),
+        None => Err(UpdateError::NotPackaged(
+            "cds does not know where your copy of the repository is yet: run ./install.sh from it once (it records its location).".into(),
+        )),
     }
-    let dir = home.join(".local/share").join(crate::APP_DIR).join("source");
-    if !is_source_dir(&dir) {
-        if let Some(parent) = dir.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| UpdateError::Failed(format!("cannot create {}: {e}", parent.display())))?;
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-        let target = dir.to_string_lossy();
-        gh(&["repo", "clone", REPO, &target], DOWNLOAD_TIMEOUT)?;
-    }
-    Ok(dir)
 }
 
 /// Lance `install.sh --update` dans le terminal (pacman demande le mot de passe une fois).
@@ -374,7 +410,21 @@ mod tests {
         assert_eq!(classify_gh_error("To get started with GitHub CLI, please run:  gh auth login"), UpdateError::NotSignedIn);
         assert_eq!(classify_gh_error("release not found"), UpdateError::NoRelease);
         assert!(classify_gh_error("\nHTTP 502\n").to_string().contains("HTTP 502"));
-        assert!(UpdateError::NoGh.to_string().contains("gh auth login"));
+        assert!(UpdateError::Missing("gh").to_string().contains("gh auth login"));
+        assert!(UpdateError::Missing("git").to_string().contains("pacman -S git"));
+    }
+
+    #[test]
+    fn git_answers_and_errors() {
+        let out = "16a6fb5c0ffee16a6fb5c0ffee16a6fb5c0ffee1\trefs/heads/main\n";
+        assert_eq!(parse_ls_remote(out, "main").as_deref(), Some("16a6fb5c0ffee16a6fb5c0ffee16a6fb5c0ffee1"));
+        assert_eq!(parse_ls_remote("abcdef1234\trefs/heads/main-old\n", "main"), None, "exact branch only");
+        assert_eq!(parse_ls_remote("", "main"), None);
+        let dir = Path::new("/home/a/cds");
+        let e = classify_git_error("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", dir);
+        let text = e.to_string();
+        assert!(text.contains("credentials") && text.contains("git -C /home/a/cds fetch"), "{text}");
+        assert!(classify_git_error("fatal: unable to access: Could not resolve host", dir).to_string().starts_with("git: fatal"));
     }
 
     #[test]
