@@ -1,6 +1,10 @@
 //! cds : interface en terminal de Controller Desktop Switcher.
 
 mod app;
+#[cfg(any(target_os = "linux", windows))]
+mod cli;
+#[cfg(any(target_os = "linux", windows))]
+mod complete;
 mod fonts;
 mod notify;
 #[cfg(target_os = "linux")]
@@ -43,6 +47,9 @@ fn run() -> Result<(), String> {
         Err(e) => (config::Config::platform_defaults(), Some(format!("Your configuration file has an error, showing defaults: {e}"))),
     };
 
+    #[cfg(target_os = "linux")]
+    cli::auto_update_before_ui(&cfg);
+
     let mut app = App::new(cfg, path, note);
     app.probe = fonts::probe();
     app.windows_mode = cfg!(windows);
@@ -60,7 +67,7 @@ fn run() -> Result<(), String> {
         }
     }
     let journal = system::Journal::follow();
-    let mut pads = pads::Pads::new();
+    let mut pads = pads::Pads::open(&app.config);
     let mut last_refresh: Option<Instant> = None;
     let mut last_service = Instant::now();
     let mut last_draw: Option<Instant> = None;
@@ -142,9 +149,24 @@ fn run() -> Result<(), String> {
 
 #[cfg(any(target_os = "linux", windows))]
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
+    use clap::Parser;
+
+    let args: Vec<String> = std::env::args().collect();
+    // Autocomplétion : appelée à chaque Tab par le shell, avant toute analyse.
+    if args.get(1).map(String::as_str) == Some("__complete") {
+        print!("{}", complete::run(&args[2..]));
+        return;
+    }
+    let code = match cli::Cli::parse().command {
+        None | Some(cli::Cmd::Ui) => run().map(|()| 0),
+        Some(cmd) => cli::run(cmd),
+    };
+    match code {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
     }
 }
 

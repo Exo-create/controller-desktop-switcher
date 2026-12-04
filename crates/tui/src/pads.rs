@@ -45,6 +45,11 @@ pub fn presses(events: &[RawEvent], triggers: &mut [(u16, (i32, i32), TriggerThr
 }
 
 impl Pads {
+    /// Même signature que sous Windows (la source y dépend de la configuration).
+    pub fn open(_: &config::Config) -> Self {
+        Self::new()
+    }
+
     pub fn new() -> Self {
         Self { pads: Vec::new(), last_scan: None }
     }

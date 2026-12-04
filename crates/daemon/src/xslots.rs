@@ -9,7 +9,6 @@ use config::Config;
 use gestures::evdev::{EvdevAdapter, EvdevEvent};
 use gestures::{Engine, Input, Output};
 
-use crate::pipeline::prepare;
 use input::xinput::{self, PadState};
 
 /// Un emplacement XInput occupé.
@@ -23,7 +22,7 @@ pub struct XSlot {
 impl XSlot {
     /// Prépare l'emplacement ; renvoie aussi les remarques à journaliser.
     pub fn new(index: u32, first: PadState, cfg: &Config) -> (XSlot, Vec<String>) {
-        let (adapter, engine, notes) = prepare(cfg, &xinput::keys(), &xinput::axes(), |_| Some((0, 255)));
+        let (adapter, engine, notes) = cfg.engine_for(&xinput::keys(), &xinput::axes(), |_| Some((0, 255)));
         // L'état au branchement sert de référence : un bouton déjà enfoncé ne compte pas comme un appui.
         (XSlot { index, last: first, adapter, engine }, notes)
     }

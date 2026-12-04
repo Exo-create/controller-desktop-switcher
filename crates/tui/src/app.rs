@@ -187,6 +187,8 @@ pub enum Effect {
 pub enum Confirm {
     DeleteShortcut(usize),
     DeleteApp(usize),
+    /// Tout remettre par défaut (réglages, applications, raccourcis).
+    ResetAll,
     Quit,
 }
 
@@ -231,7 +233,7 @@ pub fn describe_gesture(g: GestureSpec) -> String {
 }
 
 /// Réglages modifiables : (libellé, valeur affichée).
-pub const SETTINGS_COUNT: usize = 8;
+pub const SETTINGS_COUNT: usize = 10;
 
 pub struct App {
     pub tab: Tab,
@@ -361,6 +363,7 @@ impl App {
         }
         match self.confirm {
             Some(Confirm::Quit) => return vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "stay")],
+            Some(Confirm::ResetAll) => return vec![("y", "reset"), ("n", "cancel")],
             Some(_) => return vec![("y", "delete"), ("n", "keep")],
             None => {}
         }
@@ -406,7 +409,7 @@ impl App {
                     keys.push(("a", "add app"));
                 }
             }
-            Tab::Settings => keys.extend([("↑/↓", "choose"), ("Enter", "change")]),
+            Tab::Settings => keys.extend([("↑/↓", "choose"), ("Enter", "change"), ("R", "reset all")]),
         }
         if self.dirty() {
             keys.push(("s", "save"));
@@ -461,15 +464,25 @@ impl App {
                     other => other.name().to_string(),
                 }
             }),
-            ("Windows focus assist".into(), {
-                let on = if self.config.windows_focus_assist { "on" } else { "off" };
-                if self.windows_mode {
-                    on.to_string()
-                } else {
-                    format!("{on} (Windows only)")
-                }
+            ("Windows focus assist".into(), self.windows_only(if self.config.windows_focus_assist { "on" } else { "off" })),
+            ("Windows controller input".into(), {
+                let name = match self.config.windows_input {
+                    config::WindowsInput::XInput => "XInput (Xbox and compatible)",
+                    config::WindowsInput::RawInput => "Raw Input (PlayStation, other HID)",
+                };
+                self.windows_only(name)
             }),
+            ("Update before each start".into(), (if self.config.auto_update { "on" } else { "off" }).to_string()),
         ]
+    }
+
+    /// Valeur d'un réglage propre à Windows, signalée comme telle ailleurs.
+    fn windows_only(&self, value: &str) -> String {
+        if self.windows_mode {
+            value.to_string()
+        } else {
+            format!("{value} (Windows only)")
+        }
     }
 
     fn step(value: u64, delta: i64, step: u64, min: u64, max: u64) -> u64 {
@@ -492,7 +505,9 @@ impl App {
             4 => self.config.ignore_virtual = !self.config.ignore_virtual,
             5 => e.max_actions_per_minute = Self::step(u64::from(e.max_actions_per_minute), delta, 5, 5, 60) as u32,
             6 => self.config.look = if delta > 0 { self.config.look.next() } else { self.config.look.previous() },
-            _ => self.config.windows_focus_assist = !self.config.windows_focus_assist,
+            7 => self.config.windows_focus_assist = !self.config.windows_focus_assist,
+            8 => self.config.windows_input = self.config.windows_input.toggled(),
+            _ => self.config.auto_update = !self.config.auto_update,
         }
     }
 
@@ -830,6 +845,9 @@ impl App {
                     n => format!("Delete {name} and its {n} shortcuts?"),
                 }
             }
+            Some(Confirm::ResetAll) => {
+                "Reset ALL settings, apps and shortcuts to the defaults? Nothing is written until you save (s).".into()
+            }
             Some(Confirm::Quit) => "You have unsaved changes.".into(),
             None => String::new(),
         }
@@ -868,6 +886,17 @@ impl App {
                     };
                     self.notify(Level::Success, text);
                 }
+            }
+            Confirm::ResetAll if yes => {
+                self.confirm = None;
+                self.config = Config { mode: self.config.mode, ..Config::platform_defaults() };
+                self.shortcut_sel = 0;
+                self.app_sel = 0;
+                self.notify(Level::Success, "Everything is back to the defaults. Press s to save, or q to quit without saving.");
+            }
+            Confirm::ResetAll if no => {
+                self.confirm = None;
+                self.notify(Level::Info, "Nothing changed.");
             }
             _ if no => {
                 self.confirm = None;
@@ -967,6 +996,7 @@ impl App {
                 Key::Enter => self.setting_edit = true,
                 Key::Char('-') => self.adjust_setting(-1),
                 Key::Char('+') => self.adjust_setting(1),
+                Key::Char('R') => self.confirm = Some(Confirm::ResetAll),
                 _ => {}
             },
         }
@@ -1068,6 +1098,7 @@ impl App {
                 ("↑/↓", "choose a setting"),
                 ("Enter", "change it: ←/→ adjust, Enter when done"),
                 ("+/-", "adjust without entering edit mode"),
+                ("R", "reset everything (settings, apps, shortcuts) to the defaults; asks first, saved only with s"),
             ],
         };
         lines.extend([
@@ -1089,7 +1120,9 @@ pub fn setting_help(i: usize) -> &'static str {
         4 => "Steam Input creates virtual controllers that copy your real one; ignoring them avoids double actions.",
         5 => "Safety limit: beyond this many actions in one minute, shortcuts pause (protection against loops).",
         6 => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
-        _ => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
+        7 => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
+        8 => "Windows only. XInput reads Xbox and XInput controllers. Raw Input also reads PlayStation and other HID controllers; use it for those, or if `cds-probe background-check` fails with XInput.",
+        _ => "Look for a new version before each start (needs the GitHub CLI, gh, signed in). Windows: at sign-in, installed silently. Linux: when cds opens, it asks before installing (your password is needed).",
     }
 }
 
@@ -1647,5 +1680,36 @@ mod tests {
         assert_eq!(suggest_name("com.spotify.Client"), "Client");
         assert_eq!(suggest_name("Spotify"), "Spotify");
         assert_eq!(suggest_name(""), "App");
+    }
+
+    #[test]
+    fn reset_all_asks_then_restores_defaults_unsaved() {
+        let mut a = app("reset");
+        a.on_key(Key::Char('4'));
+        a.config.engine.double_click_window_ms = 450;
+        a.on_key(Key::Char('R'));
+        assert_eq!(a.confirm, Some(Confirm::ResetAll));
+        assert!(a.footer_keys().contains(&("y", "reset")));
+        a.on_key(Key::Char('n'));
+        assert_eq!(a.config.engine.double_click_window_ms, 450, "n keeps everything");
+        a.on_key(Key::Char('R'));
+        a.on_key(Key::Char('y'));
+        assert_eq!(a.config, Config::platform_defaults());
+        assert!(a.dirty() || a.saved == Config::platform_defaults(), "written only with s");
+    }
+
+    #[test]
+    fn new_settings_toggle() {
+        let mut a = app("newsettings");
+        a.on_key(Key::Char('4'));
+        for _ in 0..8 {
+            a.on_key(Key::Down);
+        }
+        a.on_key(Key::Char('+'));
+        assert_eq!(a.config.windows_input, config::WindowsInput::RawInput);
+        a.on_key(Key::Down);
+        a.on_key(Key::Char('+'));
+        assert!(a.config.auto_update);
+        assert!(a.setting_rows()[9].1 == "on");
     }
 }

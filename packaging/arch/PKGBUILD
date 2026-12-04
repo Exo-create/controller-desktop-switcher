@@ -5,12 +5,14 @@
 pkgname=controller-desktop-switcher
 pkgver=0.4.0
 pkgrel=1
-pkgdesc="Switch workspaces with a game controller on Hyprland, without getting in the way of the game"
+pkgdesc="Show apps, go back to the game and switch Hyprland workspaces with a game controller, without getting in the way of the game"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Exo-create/controller-desktop-switcher"
 license=('MIT')
 depends=('gcc-libs' 'glibc' 'systemd')
 makedepends=('cargo' 'git')
+optdepends=('github-cli: cds update (the repository is private)'
+            'bash-completion: tab completion in bash')
 install=controller-desktop-switcher.install
 options=('!debug')
 
@@ -49,4 +51,11 @@ package() {
         install -Dm644 "${_root}/${doc}" "${pkgdir}/usr/share/doc/${pkgname}/$(basename "${doc}")"
     done
     install -Dm644 "${_root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    # Autocomplétion (dynamique : les scripts interrogent « cds __complete »).
+    local cds="${srcdir}/target/release/cds"
+    install -d "${pkgdir}/usr/share/bash-completion/completions" "${pkgdir}/usr/share/zsh/site-functions" \
+        "${pkgdir}/usr/share/fish/vendor_completions.d"
+    "${cds}" completions bash >"${pkgdir}/usr/share/bash-completion/completions/cds"
+    "${cds}" completions zsh >"${pkgdir}/usr/share/zsh/site-functions/_cds"
+    "${cds}" completions fish >"${pkgdir}/usr/share/fish/vendor_completions.d/cds.fish"
 }

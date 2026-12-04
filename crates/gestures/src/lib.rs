@@ -89,6 +89,17 @@ pub enum SuppressReason {
     Disabled,
 }
 
+impl SuppressReason {
+    /// Explication pour les journaux.
+    pub fn describe(self) -> &'static str {
+        match self {
+            SuppressReason::Cooldown => "cooldown",
+            SuppressReason::RateLimit => "too many actions in one minute (loop protection)",
+            SuppressReason::Disabled => "shortcuts turned off with the emergency combo",
+        }
+    }
+}
+
 /// Sortie du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {

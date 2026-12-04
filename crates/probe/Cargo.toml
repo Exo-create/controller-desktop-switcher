@@ -12,11 +12,12 @@ path = "src/main.rs"
 
 [dependencies]
 cds-input = { path = "../input" }
-
-[target.'cfg(unix)'.dependencies]
 cds-gestures = { path = "../gestures" }
 cds-config = { path = "../config" }
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
+cds-platform = { path = "../platform" }

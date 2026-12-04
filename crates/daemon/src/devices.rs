@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use config::Config;
 use gestures::evdev::{EvdevAdapter, EvdevEvent};
 
-use crate::pipeline::prepare;
 use gestures::{Engine, Input, Output};
 use input::codes::bus_name;
 use input::linux::{DeviceInfo, PassiveDevice};
@@ -78,7 +77,7 @@ impl Slot {
             _ => return Err("could not confirm read-only access: controller skipped for safety".into()),
         }
         let (adapter, engine, mut notes) =
-            prepare(cfg, &info.sysfs.keys, &info.sysfs.abs, |c| info.abs_info.iter().find(|a| a.code == c).map(|a| (a.min, a.max)));
+            cfg.engine_for(&info.sysfs.keys, &info.sysfs.abs, |c| info.abs_info.iter().find(|a| a.code == c).map(|a| (a.min, a.max)));
         notes.insert(0, format!("{} connection, {} driver", bus_name(info.sysfs.bustype), info.sysfs.driver.as_deref().unwrap_or("?")));
         Ok((Slot { info: info.clone(), dev, adapter, engine }, notes))
     }

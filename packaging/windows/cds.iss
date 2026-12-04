@@ -28,9 +28,16 @@ LicenseFile=..\..\LICENSE
 UninstallDisplayName=Controller Desktop Switcher
 UninstallDisplayIcon={app}\cds.exe
 CloseApplications=no
+; Le dossier est ajouté au PATH de l'utilisateur : prévenir les programmes ouverts.
+ChangesEnvironment=yes
 
 [Tasks]
 Name: "startservice"; Description: "Start the service now and every time Windows starts"; Flags: checkedonce
+Name: "addtopath"; Description: "Add cds to PATH (use cds from any terminal, with tab completion)"; Flags: checkedonce
+
+[Registry]
+; PATH de l'utilisateur seulement (HKCU) : aucun droit administrateur.
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath(ExpandConstant('{app}'))
 
 [Files]
 Source: "..\..\target\release\cds.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -66,9 +73,39 @@ begin
   Result := '';
 end;
 
-// Désinstallation : proposer de supprimer aussi les réglages et le journal.
+// Le dossier est-il déjà dans le PATH de l'utilisateur ?
+function NeedsAddPath(Dir: String): Boolean;
+var
+  Paths: String;
+begin
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Paths) then
+    Result := True
+  else
+    Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Paths) + ';') = 0;
+end;
+
+// Retire le dossier du PATH de l'utilisateur (désinstallation).
+procedure RemoveFromPath(Dir: String);
+var
+  Paths, S: String;
+  P: Integer;
+begin
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Paths) then
+    exit;
+  S := ';' + Paths + ';';
+  P := Pos(';' + Uppercase(Dir) + ';', Uppercase(S));
+  if P = 0 then
+    exit;
+  Delete(S, P, Length(Dir) + 1);
+  S := Copy(S, 2, Length(S) - 2);
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', S);
+end;
+
+// Désinstallation : retirer le PATH, puis proposer de supprimer aussi les réglages et le journal.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+    RemoveFromPath(ExpandConstant('{app}'));
   if CurUninstallStep = usPostUninstall then
     if (not UninstallSilent()) and (MsgBox('Also delete your settings and log files?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
     begin

@@ -5,6 +5,7 @@
 
 #[cfg(target_os = "linux")]
 mod linux_main;
+mod winreport;
 
 #[cfg(target_os = "linux")]
 fn main() {

@@ -7,8 +7,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use gestures::evdev::{axis_button, key_button};
-use gestures::{Binding, BindingId, ButtonId, EngineConfig, Gesture};
+use gestures::evdev::{axis_button, key_button, EvdevAdapter};
+use gestures::{Binding, BindingId, ButtonId, Engine, EngineConfig, Gesture};
 use input::codes::{abs_name, key_name, parse_abs_code, parse_key_code};
 use serde::Deserialize;
 
@@ -45,6 +45,14 @@ look = "auto"                  # cds look: "auto" (rounded with a Nerd Font), "r
 # (AttachThreadInput) that briefly attaches to the foreground window's input queue.
 # Off by default because it works around a Windows protection. Ignored on Linux.
 focus_assist = false
+# How controllers are read: "xinput" (Xbox and XInput controllers, default) or
+# "rawinput" (HID: PlayStation and other non-XInput controllers). Ignored on Linux.
+input = "xinput"
+
+[updates]
+# Look for a new version before each start (Windows: at sign-in, installed silently;
+# Linux: when cds opens, it asks before installing). Needs the GitHub CLI (gh), signed in.
+auto = false
 
 # Applications that a shortcut can show (easier to add from the cds interface, Apps tab).
 # class: the window class (see "hyprctl clients"); a trailing * matches any class starting with it.
@@ -334,6 +342,10 @@ pub struct Config {
     /// Windows : autoriser le rattachement de fil (`AttachThreadInput`) quand Windows refuse
     /// le premier plan. Désactivé par défaut : contourne une protection du système.
     pub windows_focus_assist: bool,
+    /// Windows : lecture des manettes par XInput (défaut) ou par Raw Input (HID).
+    pub windows_input: WindowsInput,
+    /// Chercher une nouvelle version avant chaque démarrage.
+    pub auto_update: bool,
     pub engine: EngineConfig,
     pub emergency: (Target, Target),
     pub cycle: Cycle,
@@ -386,6 +398,39 @@ struct RawInterface {
 #[serde(deny_unknown_fields)]
 struct RawWindows {
     focus_assist: Option<bool>,
+    input: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawUpdates {
+    auto: Option<bool>,
+}
+
+/// Lecture des manettes sous Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowsInput {
+    /// XInput : manettes Xbox et compatibles XInput.
+    #[default]
+    XInput,
+    /// Raw Input (HID) : manettes PlayStation et autres manettes non XInput.
+    RawInput,
+}
+
+impl WindowsInput {
+    pub fn name(self) -> &'static str {
+        match self {
+            WindowsInput::XInput => "xinput",
+            WindowsInput::RawInput => "rawinput",
+        }
+    }
+
+    pub fn toggled(self) -> WindowsInput {
+        match self {
+            WindowsInput::XInput => WindowsInput::RawInput,
+            WindowsInput::RawInput => WindowsInput::XInput,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -456,6 +501,8 @@ struct RawConfig {
     interface: RawInterface,
     #[serde(default)]
     windows: RawWindows,
+    #[serde(default)]
+    updates: RawUpdates,
     #[serde(default)]
     apps: Vec<RawApp>,
     #[serde(default)]
@@ -608,10 +655,17 @@ impl Config {
             shortcuts.push(Shortcut { gesture, action, enabled: r.enabled.unwrap_or(true) });
         }
 
+        let windows_input = match raw.windows.input.as_deref() {
+            None | Some("xinput") => WindowsInput::XInput,
+            Some("rawinput") => WindowsInput::RawInput,
+            Some(other) => return err(format!("[windows]: unknown input \"{other}\" (use \"xinput\" or \"rawinput\").")),
+        };
         Ok(Config {
             mode: Mode::Active,
             look,
             windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
+            windows_input,
+            auto_update: raw.updates.auto.unwrap_or(false),
             engine,
             emergency,
             cycle,
@@ -740,6 +794,31 @@ fn toml_string(s: &str) -> String {
 }
 
 impl Config {
+    /// Moteur de gestes et convertisseur evdev pour une manette qui annonce `keys` / `abs`
+    /// (service et diagnostic). `range` donne la plage d'une gâchette (0 à 255 si inconnue).
+    /// Renvoie aussi les remarques à afficher (raccourcis indisponibles sur cette manette).
+    pub fn engine_for(&self, keys: &[u16], abs: &[u16], range: impl Fn(u16) -> Option<(i32, i32)>) -> (EvdevAdapter, Engine, Vec<String>) {
+        let mut notes: Vec<String> = self
+            .unavailable_on(keys, abs)
+            .iter()
+            .map(|s| format!("shortcut not available on this controller: {} (button not reported)", s.gesture.describe()))
+            .collect();
+        let emergency = if self.emergency_available(keys, abs) {
+            Some(self.emergency_ids())
+        } else {
+            notes.push(format!(
+                "emergency combo not available on this controller ({} + {})",
+                self.emergency.0.name(),
+                self.emergency.1.name()
+            ));
+            None
+        };
+        let axes: Vec<(u16, Option<(i32, i32)>)> = self.trigger_axes().into_iter().map(|c| (c, range(c))).collect();
+        (EvdevAdapter::new(&axes), Engine::new(self.engine.clone(), &self.bindings(), emergency), notes)
+    }
+}
+
+impl Config {
     /// Écrit la configuration au format du fichier (utilisé par l'interface `cds`).
     pub fn to_toml(&self) -> String {
         let e = &self.engine;
@@ -765,7 +844,8 @@ impl Config {
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
         s.push_str(&format!("\n[interface]\nlook = \"{}\"\n", self.look.name()));
-        s.push_str(&format!("\n[windows]\nfocus_assist = {}\n", self.windows_focus_assist));
+        s.push_str(&format!("\n[windows]\nfocus_assist = {}\ninput = \"{}\"\n", self.windows_focus_assist, self.windows_input.name()));
+        s.push_str(&format!("\n[updates]\nauto = {}\n", self.auto_update));
         for app in &self.apps {
             s.push_str(&format!("\n[[apps]]\nname = {}\nclass = {}\n", toml_string(&app.name), toml_string(&app.class)));
             if let Some(launch) = &app.launch {
@@ -1004,6 +1084,8 @@ mod tests {
         c.cycle = Cycle::All;
         c.look = Look::Square;
         c.windows_focus_assist = true;
+        c.windows_input = WindowsInput::RawInput;
+        c.auto_update = true;
         c.only = vec![(0x045e, 0x0b12)];
         c.ignore_virtual = false;
         c.engine.double_click_window_ms = 350;
@@ -1192,5 +1274,16 @@ mod tests {
             Some(PathBuf::from("/x/controller-desktop-switcher/config.toml"))
         );
         assert_eq!(default_path(Some(Path::new("relatif")), None), None);
+    }
+
+    #[test]
+    fn windows_input_and_updates() {
+        let c = Config::from_toml("[windows]\ninput = \"rawinput\"\n[updates]\nauto = true\n").unwrap();
+        assert_eq!(c.windows_input, WindowsInput::RawInput);
+        assert!(c.auto_update);
+        let d = Config::defaults();
+        assert_eq!((d.windows_input, d.auto_update), (WindowsInput::XInput, false), "off by default");
+        let e = Config::from_toml("[windows]\ninput = \"dinput\"\n").unwrap_err().to_string();
+        assert!(e.contains("xinput") && e.contains("rawinput"), "{e}");
     }
 }

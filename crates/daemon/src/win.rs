@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use config::{Action, Config, Mode};
+use config::{Action, Config, Mode, WindowsInput};
 use gestures::Output;
+use input::source::{self, PadSource};
 use input::xinput::{self, PadState};
 use wm::Desktop;
 
@@ -49,11 +50,6 @@ fn is_workspace(action: &Action) -> bool {
     !matches!(action, Action::FocusApp(_) | Action::BackToGame)
 }
 
-fn slot_name(index: u32) -> String {
-    let kind = xinput::subtype(index).map(xinput::subtype_name).unwrap_or("controller");
-    format!("XInput #{} ({kind})", index + 1)
-}
-
 pub fn run(loaded: Loaded, background: bool) -> Result<(), String> {
     let instance = platform::Instance::acquire()?;
     let cfg = loaded.config;
@@ -67,12 +63,17 @@ pub fn run(loaded: Loaded, background: bool) -> Result<(), String> {
         Mode::DryRun => log("DRY RUN: gestures are recognised and logged, nothing is executed."),
     }
     log_shortcuts(&cfg, &log, false);
+    let raw_input = cfg.windows_input == WindowsInput::RawInput;
+    let pads: Box<dyn PadSource> = source::open(raw_input)?;
+    log(&format!("Controllers are read with {} (read-only).", source::source_name(raw_input)));
 
     let (queue, _worker) =
         ActionQueue::start(cfg.mode, Box::new(WinExecutor::new(cfg.apps.clone(), cfg.windows_focus_assist)), Arc::clone(&log))?;
     let t0 = Instant::now();
     let now_ms = || t0.elapsed().as_millis() as u64;
-    let mut slots: Vec<Option<XSlot>> = (0..xinput::SLOTS).map(|_| None).collect();
+    let count = pads.slots();
+    let mut slots: Vec<Option<XSlot>> = (0..count).map(|_| None).collect();
+    let mut names: Vec<String> = (0..count).map(|i| pads.name(i)).collect();
     let mut next_empty_check = 0u64;
     let mut dedup = Dedup::default();
     let mut waiting_announced = false;
@@ -85,16 +86,17 @@ pub fn run(loaded: Loaded, background: bool) -> Result<(), String> {
         let now = now_ms();
         let check_empty = now >= next_empty_check;
         let mut outputs: Vec<(u32, Output)> = Vec::new();
-        for i in 0..xinput::SLOTS {
+        for i in 0..count {
             let slot = &mut slots[i as usize];
             if slot.is_none() && !check_empty {
                 continue;
             }
-            match (xinput::read(i), slot.as_mut()) {
+            match (pads.read(i), slot.as_mut()) {
                 (Some(state), Some(s)) => outputs.extend(s.feed(state, now).into_iter().map(|o| (i, o))),
                 (Some(state), None) => {
                     let (s, notes) = XSlot::new(i, state, &cfg);
-                    log(&format!("[+] controller connected (read-only): {}", slot_name(i)));
+                    names[i as usize] = pads.name(i);
+                    log(&format!("[+] controller connected (read-only): {}", names[i as usize]));
                     for n in notes {
                         log(&format!("    {n}"));
                     }
@@ -104,7 +106,7 @@ pub fn run(loaded: Loaded, background: bool) -> Result<(), String> {
                     if let Some(mut s) = slot.take() {
                         outputs.extend(s.disconnect(now).into_iter().map(|o| (i, o)));
                     }
-                    log(&format!("[-] controller lost (unplugged): XInput #{} — gestures in progress cancelled", i + 1));
+                    log(&format!("[-] controller lost (unplugged): {} — gestures in progress cancelled", names[i as usize]));
                 }
                 (None, None) => {}
             }
@@ -121,18 +123,19 @@ pub fn run(loaded: Loaded, background: bool) -> Result<(), String> {
                 if !dedup.accept(binding.0, index, now) {
                     let s = cfg.shortcuts[binding.0 as usize];
                     log(&format!(
-                        "[IGNORED] {} (XInput #{}): same press already seen on another slot (Steam Input virtual copy?)",
+                        "[IGNORED] {} ({}): same press already seen on another slot (Steam Input virtual copy?)",
                         s.gesture.describe(),
-                        index + 1
+                        names[index as usize]
                     ));
                     continue;
                 }
             }
-            render(out, &cfg, &format!("XInput #{}", index + 1), &queue, &log);
+            render(out, &cfg, &names[index as usize], &queue, &log);
         }
         let connected = slots.iter().any(Option::is_some);
         if !connected && !waiting_announced {
-            log("No controller found. Waiting: plug one in (Xbox and XInput-compatible controllers).");
+            let which = if raw_input { "HID controllers, Raw Input" } else { "Xbox and XInput-compatible controllers" };
+            log(&format!("No controller found. Waiting: plug one in ({which}; with Raw Input, press a button)."));
             waiting_announced = true;
         } else if connected {
             waiting_announced = false;
@@ -159,17 +162,27 @@ pub fn check_report(cfg: &Config, source: &str) -> String {
     if let Some(p) = log_file() {
         line(format!("Log file      : {}", p.display()));
     }
-    line("Controllers (XInput):".into());
+    let raw_input = cfg.windows_input == WindowsInput::RawInput;
+    line(format!("Controllers ({}):", source::source_name(raw_input)));
     let mut any = false;
-    for i in 0..xinput::SLOTS {
-        if let Some(state) = xinput::read(i) {
+    if raw_input {
+        for d in input::rawinput::list_devices() {
             any = true;
-            let held = if state == PadState::default() { "" } else { " — a button is held right now" };
-            line(format!("  {}{held}", slot_name(i)));
+            line(format!("  {}", d.name()));
+        }
+    } else {
+        let pads = source::XInputSource;
+        for i in 0..pads.slots() {
+            if let Some(state) = pads.read(i) {
+                any = true;
+                let held = if state == PadState::default() { "" } else { " — a button is held right now" };
+                line(format!("  {}{held}", pads.name(i)));
+            }
         }
     }
     if !any {
-        line("  none: plug in an Xbox or XInput-compatible controller".into());
+        let hint = if raw_input { "plug in a controller (HID)" } else { "plug in an Xbox or XInput-compatible controller" };
+        line(format!("  none: {hint}"));
     }
     line("Shortcuts:".into());
     if cfg.shortcuts.is_empty() {
@@ -182,7 +195,7 @@ pub fn check_report(cfg: &Config, source: &str) -> String {
         } else if is_workspace(&sc.action) {
             "  (NOT AVAILABLE on Windows: no virtual desktops)"
         } else if !sc.gesture.available(&keys, &abs) {
-            "  (NOT AVAILABLE: Windows does not report this button through XInput)"
+            "  (NOT AVAILABLE: Windows does not report this button to programs (XInput / Raw Input))"
         } else {
             ""
         };

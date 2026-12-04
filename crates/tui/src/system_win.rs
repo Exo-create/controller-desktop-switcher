@@ -129,14 +129,15 @@ pub fn open_windows() -> Vec<OpenWindow> {
 pub fn controller_rows(cfg: &Config) -> Vec<ControllerRow> {
     let (keys, abs) = (xinput::keys(), xinput::axes());
     let missing: Vec<String> = cfg.unavailable_on(&keys, &abs).iter().map(|s| crate::app::describe_gesture(s.gesture)).collect();
+    let note = if missing.is_empty() { "used".to_string() } else { format!("used · not available here: {}", missing.join(", ")) };
+    let row = |node: String, name: String| ControllerRow { node, name, vid_pid: String::new(), used: true, note: note.clone() };
+    if cfg.windows_input == config::WindowsInput::RawInput {
+        return input::rawinput::list_devices().iter().enumerate().map(|(i, d)| row(format!("HID #{}", i + 1), d.name())).collect();
+    }
     (0..xinput::SLOTS)
         .filter(|&i| xinput::read(i).is_some())
-        .map(|i| ControllerRow {
-            node: format!("XInput #{}", i + 1),
-            name: format!("XInput {}", xinput::subtype(i).map(xinput::subtype_name).unwrap_or("controller")),
-            vid_pid: String::new(),
-            used: true,
-            note: if missing.is_empty() { "used".into() } else { format!("used · not available here: {}", missing.join(", ")) },
+        .map(|i| {
+            row(format!("XInput #{}", i + 1), format!("XInput {}", xinput::subtype(i).map(xinput::subtype_name).unwrap_or("controller")))
         })
         .collect()
 }

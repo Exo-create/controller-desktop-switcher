@@ -824,6 +824,15 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
                 ]),
             ],
         ),
+        Confirm::ResetAll => (
+            "Reset",
+            t.warn,
+            vec![
+                Line::from(Span::styled(question, t.title)),
+                Line::from(""),
+                Line::from(vec![Span::styled("y", t.accent), Span::raw(" reset   "), Span::styled("n", t.accent), Span::raw(" cancel")]),
+            ],
+        ),
         _ => (
             "Delete",
             t.bad,

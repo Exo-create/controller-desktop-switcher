@@ -1,22 +1,28 @@
-//! Windows : lecture XInput par l'interface (capturer un bouton, derniers appuis).
-//! Lecture seule, comme le service.
+//! Windows : lecture des manettes par l'interface (capturer un bouton, derniers appuis),
+//! avec la même source que le service (XInput ou Raw Input). Lecture seule, comme le service.
 
 use std::time::Instant;
 
-use config::Target;
+use config::{Config, Target, WindowsInput};
 use gestures::{normalize, Edge, TriggerThreshold};
+use input::source::{self, PadSource, XInputSource};
 use input::xinput::{self, PadState, EV_ABS, EV_KEY};
 
 pub struct Pads {
+    source: Box<dyn PadSource>,
     last: Vec<Option<PadState>>,
     triggers: Vec<[TriggerThreshold; 2]>,
     last_empty_check: Option<Instant>,
 }
 
 impl Pads {
-    pub fn new() -> Self {
-        let n = xinput::SLOTS as usize;
+    /// Même source que le service ; XInput si Raw Input ne démarre pas.
+    pub fn open(cfg: &Config) -> Self {
+        let raw = cfg.windows_input == WindowsInput::RawInput;
+        let source = source::open(raw).unwrap_or_else(|_| Box::new(XInputSource));
+        let n = source.slots() as usize;
         Self {
+            source,
             last: vec![None; n],
             triggers: (0..n).map(|_| [TriggerThreshold::default(), TriggerThreshold::default()]).collect(),
             last_empty_check: None,
@@ -31,14 +37,14 @@ impl Pads {
             self.last_empty_check = Some(Instant::now());
         }
         let mut out = Vec::new();
-        for i in 0..xinput::SLOTS {
+        for i in 0..self.source.slots() {
             let slot = i as usize;
             if self.last[slot].is_none() && !check_empty {
                 continue;
             }
-            let now = xinput::read(i);
+            let now = self.source.read(i);
             if let (Some(prev), Some(state)) = (self.last[slot], now) {
-                let name = format!("XInput #{}", i + 1);
+                let name = self.source.name(i);
                 for e in xinput::diff(prev, state) {
                     match e.type_ {
                         EV_KEY if e.value == 1 => out.push((Target::Key(e.code), name.clone())),

@@ -11,6 +11,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub mod update;
+
 /// Nom du dossier de l'application (configuration, journal).
 pub const APP_DIR: &str = "controller-desktop-switcher";
 /// Nom de la valeur de démarrage automatique.
@@ -98,7 +100,7 @@ mod win {
 
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Registry::{
-        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, SYNCHRONIZATION_SYNCHRONIZE,
@@ -235,6 +237,42 @@ mod win {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         false
+    }
+
+    /// Texte d'une valeur de `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` (lecture seule).
+    fn windows_info(name: &str) -> Option<String> {
+        let key = wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        let value = wide(name);
+        let mut buf = [0u16; 256];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        // SAFETY: tampon de la taille annoncée ; lecture seule du registre.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if r != 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+
+    /// Version de Windows : « Windows 11 23H2 (build 22631) ». Le registre dit encore
+    /// « Windows 10 » sous Windows 11 : le numéro de build tranche (22000 et plus).
+    pub fn windows_version() -> String {
+        let product = windows_info("ProductName").unwrap_or_else(|| "Windows".into());
+        let build = windows_info("CurrentBuildNumber").unwrap_or_default();
+        let display = windows_info("DisplayVersion").unwrap_or_default();
+        let product =
+            if build.parse::<u32>().is_ok_and(|b| b >= 22000) { product.replacen("Windows 10", "Windows 11", 1) } else { product };
+        format!("{product} {display} (build {build})")
     }
 
     /// Démarrage avec Windows activé ?

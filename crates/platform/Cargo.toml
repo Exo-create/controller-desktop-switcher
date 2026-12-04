@@ -1,6 +1,6 @@
 [package]
 name = "cds-platform"
-description = "Controller Desktop Switcher: service control on Windows (single instance, stop, autostart, log file)"
+description = "Controller Desktop Switcher: service control (Windows), log file, updates"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
