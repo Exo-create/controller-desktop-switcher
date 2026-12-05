@@ -74,11 +74,11 @@ impl Notice {
     pub fn age_text(&self, now: Instant) -> String {
         let s = now.saturating_duration_since(self.at).as_secs();
         if s < 1 {
-            "just now".into()
+            t!("age-just-now").into()
         } else if s < 60 {
-            format!("{s} s ago")
+            t!("age-seconds", n = s)
         } else {
-            format!("{} min ago", s / 60)
+            t!("age-minutes", n = s / 60)
         }
     }
 }
@@ -110,7 +110,7 @@ impl ServiceCheck {
             Expect::Stopped => matches!(state, ServiceState::Stopped),
         };
         if self.expect == Expect::Running && *state == ServiceState::Failed {
-            return Some(Notice::new(Level::Error, "The service failed to start: see the activity log on the dashboard.", now));
+            return Some(Notice::new(Level::Error, t!("notice-service-failed-to-start"), now));
         }
         if reached {
             let since = *self.stable_since.get_or_insert(now);
@@ -122,11 +122,11 @@ impl ServiceCheck {
             self.stable_since = None;
         }
         if now.saturating_duration_since(self.since) > GIVE_UP_AFTER {
-            let want = match self.expect {
-                Expect::Running => "running",
-                Expect::Stopped => "stopped",
+            let text = match self.expect {
+                Expect::Running => t!("notice-service-not-running-now", now = state.describe()),
+                Expect::Stopped => t!("notice-service-not-stopped-now", now = state.describe()),
             };
-            return Some(Notice::new(Level::Error, format!("The service is not {want} (now: {}).", state.describe()), now));
+            return Some(Notice::new(Level::Error, text, now));
         }
         None
     }

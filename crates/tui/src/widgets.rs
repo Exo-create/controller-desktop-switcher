@@ -162,17 +162,27 @@ pub fn label(text: &str, width: usize) -> Span<'static> {
     muted(format!("{text:<width$}"))
 }
 
+/// Texte avec des touches : les passages entre accents graves (`a`) sont affichés comme
+/// des touches. Les traductions gardent ainsi la phrase entière, dans l'ordre de leur langue.
+pub fn rich(text: &str) -> Vec<Span<'static>> {
+    text.split('`')
+        .enumerate()
+        .filter(|(_, part)| !part.is_empty())
+        .map(|(i, part)| if i % 2 == 1 { Span::styled(crate::i18n::keys(part), th().accent) } else { Span::raw(part.to_string()) })
+        .collect()
+}
+
 /// Indication discrète en fin de ligne : « · e to disable ».
 pub fn hint(key: &'static str, text: &str) -> Vec<Span<'static>> {
-    vec![muted(format!("  {} ", g().dot)), Span::styled(key, th().accent), muted(format!(" {text}"))]
+    vec![muted(format!("  {} ", g().dot)), Span::styled(crate::i18n::keys(key), th().accent), muted(format!(" {text}"))]
 }
 
 /// État marche / arrêt : symbole et mot, jamais la couleur seule.
 pub fn state_cell(on: bool) -> Span<'static> {
     if on {
-        Span::styled("on", th().ok)
+        Span::styled(t!("state-on"), th().ok)
     } else {
-        muted("off")
+        muted(t!("state-off"))
     }
 }
 
@@ -406,8 +416,9 @@ fn ascii(c: char) -> Option<char> {
         '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼' | '╭' | '╮' | '╯' | '╰' | '╔' | '╗' | '╚' | '╝' => {
             '+'
         }
-        '▶' | '►' | '›' | '→' | '»' => '>',
-        '◀' | '◄' | '‹' | '←' | '«' => '<',
+        '▶' | '►' | '›' | '→' => '>',
+        '◀' | '◄' | '‹' | '←' => '<',
+        '«' | '»' => '"',
         '↑' => '^',
         '↓' => 'v',
         '●' | '◉' => '*',
@@ -419,6 +430,22 @@ fn ascii(c: char) -> Option<char> {
         '·' | '•' => '-',
         '±' => '+',
         '\u{e0b4}' | '\u{e0b6}' => ' ',
+        // Lettres accentuées (interface française) : la lettre de base reste lisible.
+        'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => 'a',
+        'À' | 'Â' | 'Ä' | 'Á' => 'A',
+        'ç' => 'c',
+        'Ç' => 'C',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'É' | 'È' | 'Ê' | 'Ë' => 'E',
+        'î' | 'ï' | 'í' | 'ì' => 'i',
+        'Î' | 'Ï' => 'I',
+        'ô' | 'ö' | 'ó' | 'ò' | 'õ' | 'œ' => 'o',
+        'Ô' | 'Ö' | 'Œ' => 'O',
+        'ù' | 'û' | 'ü' | 'ú' => 'u',
+        'Ù' | 'Û' | 'Ü' => 'U',
+        'ÿ' => 'y',
+        '’' | '‘' => '\'',
+        '“' | '”' => '"',
         '\u{2800}'..='\u{28ff}' => '*',
         _ => return None,
     })
@@ -447,26 +474,9 @@ pub fn ascii_pass(buf: &mut Buffer) {
 const KEY_GAP: usize = 3;
 const ZONE_GAP: usize = 4;
 
-/// Description raccourcie quand la place manque.
-pub fn short_label(label: &str) -> &str {
-    match label {
-        "stop service" => "stop",
-        "restart service" => "restart",
-        "start service" => "start",
-        "add shortcut" => "shortcut",
-        "add app" => "add",
-        "remove shortcut" => "remove",
-        "launch command" => "launch",
-        "when pressed again" => "again",
-        "delete app" => "delete",
-        "hide details" => "hide",
-        "reset all" => "reset",
-        "save and quit" => "save",
-        "quit without saving" => "don't save",
-        "press a button" => "press",
-        "close help" => "close",
-        other => other,
-    }
+/// Description raccourcie quand la place manque (attribut `.short` de la traduction).
+pub fn short_label(label: &'static str) -> &'static str {
+    crate::i18n::short(label)
 }
 
 /// Barre de commandes sur une ligne : à gauche les commandes de l'écran (par ordre
@@ -507,7 +517,7 @@ fn build_command_bar(
 ) -> (Line<'static>, Vec<(u16, u16, &'static str)>) {
     let t = th();
     let room = width.saturating_sub(2); // une colonne de marge de chaque côté
-    let item_w = |k: &str, l: &str| k.chars().count() + if l.is_empty() { 0 } else { 1 + l.chars().count() };
+    let item_w = |k: &str, l: &str| crate::i18n::keys(k).chars().count() + if l.is_empty() { 0 } else { 1 + l.chars().count() };
     let row_w = |items: &[(&str, &str)]| items.iter().map(|(k, l)| item_w(k, l)).sum::<usize>() + KEY_GAP * items.len().saturating_sub(1);
     let global_items = |full: bool| globals.iter().map(|&(k, l, _)| (k, if full { l } else { "" })).collect::<Vec<_>>();
 
@@ -520,8 +530,16 @@ fn build_command_bar(
         subsets.push(next);
     }
     let mut choice = None;
-    'search: for (full_globals, short, min_kept) in [(true, false, usize::MAX), (true, true, usize::MAX), (true, true, 2), (false, true, 0)]
-    {
+    // Paliers : tout ; descriptions courtes ; moins de commandes ; touches globales seules ;
+    // enfin les touches de l'écran sans description (Esc reste toujours visible).
+    let stages = [
+        (true, false, usize::MAX, false),
+        (true, true, usize::MAX, false),
+        (true, true, 2, false),
+        (false, true, 0, false),
+        (false, true, 0, true),
+    ];
+    'search: for (full_globals, short, min_kept, keys_only) in stages {
         let gw = row_w(&global_items(full_globals));
         for kept in &subsets {
             if min_kept != usize::MAX && kept.len() < min_kept.min(context.len()) {
@@ -530,8 +548,16 @@ fn build_command_bar(
             if min_kept == usize::MAX && kept.len() < context.len() {
                 break;
             }
-            let items: Vec<(&str, &str)> =
-                kept.iter().map(|&i| (context[i].0, if short { short_label(context[i].1) } else { context[i].1 })).collect();
+            let label = |l: &'static str| {
+                if keys_only {
+                    ""
+                } else if short {
+                    short_label(l)
+                } else {
+                    l
+                }
+            };
+            let items: Vec<(&str, &str)> = kept.iter().map(|&i| (context[i].0, label(context[i].1))).collect();
             let hidden = kept.len() < context.len();
             let cw = row_w(&items)
                 + match (hidden, items.is_empty()) {
@@ -549,7 +575,7 @@ fn build_command_bar(
     let mut spans = vec![Span::raw(" ")];
     let Some((items, hidden, full_globals, cw, gw)) = choice else {
         // Trop étroit même pour les touches globales seules : on coupe, sans déborder.
-        let keys: String = globals.iter().map(|g| g.0).collect::<Vec<_>>().join(" ");
+        let keys: String = globals.iter().map(|g| crate::i18n::keys(g.0)).collect::<Vec<_>>().join(" ");
         spans.push(Span::styled(keys.chars().take(room).collect::<String>(), t.muted.add_modifier(ratatui::style::Modifier::BOLD)));
         return (Line::from(spans), Vec::new());
     };
@@ -561,9 +587,11 @@ fn build_command_bar(
         if n > 0 {
             spans.push(Span::raw(" ".repeat(KEY_GAP)));
         }
-        place(&spans, k, k.chars().count() + 1 + l.chars().count());
-        spans.push(Span::styled(k.to_string(), t.accent));
-        spans.push(Span::raw(format!(" {l}")));
+        place(&spans, k, crate::i18n::keys(k).chars().count() + if l.is_empty() { 0 } else { 1 + l.chars().count() });
+        spans.push(Span::styled(crate::i18n::keys(k), t.accent));
+        if !l.is_empty() {
+            spans.push(Span::raw(format!(" {l}")));
+        }
     }
     if hidden {
         if !items.is_empty() {
@@ -579,9 +607,9 @@ fn build_command_bar(
         }
         let (key_style, label_style) = if on { (t.muted.add_modifier(ratatui::style::Modifier::BOLD), t.muted) } else { (off, off) };
         if on {
-            place(&spans, k, k.chars().count() + if full_globals { 1 + l.chars().count() } else { 0 });
+            place(&spans, k, crate::i18n::keys(k).chars().count() + if full_globals { 1 + l.chars().count() } else { 0 });
         }
-        spans.push(Span::styled(k.to_string(), key_style));
+        spans.push(Span::styled(crate::i18n::keys(k), key_style));
         if full_globals {
             spans.push(Span::styled(format!(" {l}"), label_style));
         }

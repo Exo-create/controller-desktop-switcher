@@ -48,7 +48,7 @@ impl Service for WinService {
         if platform::is_running() {
             platform::request_stop()?;
             if !platform::wait_running(false) {
-                return Err("the service did not stop within 3 s".into());
+                return Err(t!("service-did-not-stop").into());
             }
         }
         platform::spawn_background(&exe("cds-daemon")?)
@@ -107,7 +107,7 @@ impl Journal {
 }
 
 pub fn summary() -> String {
-    "Windows · app focus (no virtual desktops)".into()
+    t!("status-windows-summary").into()
 }
 
 /// Fenêtres ouvertes, les plus récentes d'abord ; la commande de lancement est le chemin de l'exécutable.
@@ -129,7 +129,8 @@ pub fn open_windows() -> Vec<OpenWindow> {
 pub fn controller_rows(cfg: &Config) -> Vec<ControllerRow> {
     let (keys, abs) = (xinput::keys(), xinput::axes());
     let missing: Vec<String> = cfg.unavailable_on(&keys, &abs).iter().map(|s| crate::app::describe_gesture(s.gesture)).collect();
-    let note = if missing.is_empty() { "used".to_string() } else { format!("used · not available here: {}", missing.join(", ")) };
+    let note =
+        if missing.is_empty() { t!("controller-used").to_string() } else { t!("controller-used-missing", buttons = missing.join(", ")) };
     let row = |node: String, name: String| ControllerRow { node, name, vid_pid: String::new(), used: true, note: note.clone() };
     if cfg.windows_input == config::WindowsInput::RawInput {
         return input::rawinput::list_devices().iter().enumerate().map(|(i, d)| row(format!("HID #{}", i + 1), d.name())).collect();

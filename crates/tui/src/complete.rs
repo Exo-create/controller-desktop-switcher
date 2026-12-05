@@ -6,9 +6,9 @@
 //! les valeurs dynamiques (noms des applications configurées, actions possibles
 //! sur ce système) sont calculées à chaque appui sur Tab.
 
-use clap::{Command, CommandFactory};
+use clap::Command;
 
-use crate::cli::{actions, Cli, ShellKind};
+use crate::cli::{actions, ShellKind};
 
 /// Préfixe de l'argument qui porte le mot en cours (toujours non vide, même pour un mot vide :
 /// Windows PowerShell 5.1 supprime les arguments vides des programmes externes).
@@ -42,7 +42,7 @@ pub fn run(args: &[String]) -> String {
         Some(i) => args[i + 1..].to_vec(),
         None => Vec::new(),
     };
-    let mut cmd = Cli::command();
+    let mut cmd = crate::cli::command();
     cmd.build();
     let mut out = String::new();
     for (value, help) in candidates(&cmd, &words, &current, &Dynamic::current()) {
@@ -124,8 +124,8 @@ fn positional_values(node: &Command, path: &[String], before: &[String], dynamic
     if path == ["action"] {
         return match before {
             [] => dynamic.actions.clone(),
-            [a] if a == "focus_app" => dynamic.apps.iter().map(|n| (n.clone(), "app from your configuration".into())).collect(),
-            [a] if a == "workspace" => (1..=10).map(|n| (n.to_string(), format!("workspace {n}"))).collect(),
+            [a] if a == "focus_app" => dynamic.apps.iter().map(|n| (n.clone(), t!("cli-complete-app").into())).collect(),
+            [a] if a == "workspace" => (1..=10).map(|n| (n.to_string(), t!("action-workspace", n = n))).collect(),
             _ => Vec::new(),
         };
     }
@@ -226,7 +226,7 @@ mod tests {
     }
 
     fn values(done: &[&str], current: &str) -> Vec<String> {
-        let mut cmd = Cli::command();
+        let mut cmd = crate::cli::command();
         cmd.build();
         let done: Vec<String> = done.iter().map(|s| s.to_string()).collect();
         candidates(&cmd, &done, current, &dynamic()).into_iter().map(|(v, _)| v).collect()
@@ -239,7 +239,7 @@ mod tests {
             assert!(v.contains(&c.to_string()), "{c} in {v:?}");
         }
         assert_eq!(values(&[], "st"), vec!["status", "start", "stop"]);
-        let mut cmd = Cli::command();
+        let mut cmd = crate::cli::command();
         cmd.build();
         let all = candidates(&cmd, &[], "upd", &dynamic());
         assert!(all[0].1.contains("new version"), "{all:?}");

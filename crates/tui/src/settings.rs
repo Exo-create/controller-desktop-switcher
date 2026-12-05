@@ -5,7 +5,7 @@
 //! l'autre système restent dans le fichier (une configuration copiée d'un système à
 //! l'autre est conservée telle quelle), elles ne sont simplement ni montrées ni utilisées.
 
-use config::{Colors as ColorChoice, Config, Cycle, Look as LookStyle, UpdateMode, WindowsInput};
+use config::{Colors as ColorChoice, Config, Cycle, Language as LanguageChoice, Look as LookStyle, UpdateMode, WindowsInput};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -21,19 +21,20 @@ pub enum Section {
 impl Section {
     pub fn title(self) -> &'static str {
         match self {
-            Section::Interface => "Interface",
-            Section::General => "General",
-            Section::Controller => "Controller",
-            Section::Behavior => "Behavior",
-            Section::Linux => "Linux (Hyprland)",
-            Section::Windows => "Windows",
-            Section::About => "About",
+            Section::Interface => t!("section-interface"),
+            Section::General => t!("section-general"),
+            Section::Controller => t!("section-controller"),
+            Section::Behavior => t!("section-behavior"),
+            Section::Linux => t!("section-linux"),
+            Section::Windows => t!("section-windows"),
+            Section::About => t!("section-about"),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
+    Language,
     Colors,
     Look,
     Mouse,
@@ -84,8 +85,8 @@ impl Unit {
     pub fn format(self, value: u64) -> String {
         match self {
             Unit::Ms => format!("{value} ms"),
-            Unit::Seconds => format!("{:.1} s", value as f64 / 1000.0),
-            Unit::PerMinute => format!("{value} per minute"),
+            Unit::Seconds => format!("{} s", crate::i18n::decimal(value as f64 / 1000.0, 1)),
+            Unit::PerMinute => t!("unit-per-minute", n = value),
         }
     }
 }
@@ -97,7 +98,7 @@ const fn choice(label: &'static str, text: &'static str) -> Choice {
 /// Réglages listés, dans l'ordre d'affichage, pour ce système.
 pub fn visible(windows: bool) -> Vec<Setting> {
     use Setting::*;
-    let mut list = vec![Colors, Look, Mouse, Autosave, Updates, DoubleClick, EmergencyHold, Cooldown, RateLimit];
+    let mut list = vec![Language, Colors, Look, Mouse, Autosave, Updates, DoubleClick, EmergencyHold, Cooldown, RateLimit];
     if windows {
         list.extend([ControllerInput, FocusAssist]);
     } else {
@@ -111,7 +112,7 @@ impl Setting {
     pub fn section(self) -> Section {
         use Setting::*;
         match self {
-            Colors | Look | Mouse => Section::Interface,
+            Language | Colors | Look | Mouse => Section::Interface,
             Autosave | Updates => Section::General,
             DoubleClick | EmergencyHold => Section::Controller,
             Cooldown | RateLimit => Section::Behavior,
@@ -124,20 +125,21 @@ impl Setting {
     pub fn title(self) -> &'static str {
         use Setting::*;
         match self {
-            Colors => "Colors",
-            Look => "Look",
-            Mouse => "Mouse",
-            Autosave => "Autosave",
-            Updates => "Automatic updates",
-            DoubleClick => "Double-click speed",
-            EmergencyHold => "Emergency switch",
-            Cooldown => "Pause between actions",
-            RateLimit => "Safety limit",
-            Workspaces => "Workspace switching",
-            SteamCopies => "Steam virtual controllers",
-            ControllerInput => "Controller reading",
-            FocusAssist => "Focus assist",
-            About => "Version and help",
+            Language => t!("setting-language"),
+            Colors => t!("setting-colors"),
+            Look => t!("setting-look"),
+            Mouse => t!("setting-mouse"),
+            Autosave => t!("setting-autosave"),
+            Updates => t!("setting-updates"),
+            DoubleClick => t!("setting-double-click"),
+            EmergencyHold => t!("setting-emergency"),
+            Cooldown => t!("setting-cooldown"),
+            RateLimit => t!("setting-rate-limit"),
+            Workspaces => t!("setting-workspaces"),
+            SteamCopies => t!("setting-steam-copies"),
+            ControllerInput => t!("setting-controller-input"),
+            FocusAssist => t!("setting-focus-assist"),
+            About => t!("setting-about"),
         }
     }
 
@@ -145,74 +147,78 @@ impl Setting {
     pub fn summary(self) -> &'static str {
         use Setting::*;
         match self {
-            Colors => "Colors of cds, adapted to your terminal.",
-            Look => "How cds draws its panels and symbols.",
-            Mouse => "Click, double-click and scroll in cds.",
-            Autosave => "Saves and applies your changes without pressing s.",
-            Updates => "Checks for new versions and installs them according to your preference.",
-            DoubleClick => "Longest pause between the two presses of a double click.",
-            EmergencyHold => "How long to hold the emergency combo to turn every shortcut off or back on.",
-            Cooldown => "Shortest time between two actions, so one burst of presses acts only once.",
-            RateLimit => "Shortcuts pause if more actions than this happen in one minute.",
-            Workspaces => "Which workspaces \"next\" and \"previous\" go through.",
-            SteamCopies => "What to do with the copies of your controller made by Steam Input.",
-            ControllerInput => "How cds reads your controller.",
-            FocusAssist => "Helps when Windows refuses to bring an app to the front.",
-            About => "Version, system, updates, documentation and diagnostics.",
+            Language => t!("setting-language-summary"),
+            Colors => t!("setting-colors-summary"),
+            Look => t!("setting-look-summary"),
+            Mouse => t!("setting-mouse-summary"),
+            Autosave => t!("setting-autosave-summary"),
+            Updates => t!("setting-updates-summary"),
+            DoubleClick => t!("setting-double-click-summary"),
+            EmergencyHold => t!("setting-emergency-summary"),
+            Cooldown => t!("setting-cooldown-summary"),
+            RateLimit => t!("setting-rate-limit-summary"),
+            Workspaces => t!("setting-workspaces-summary"),
+            SteamCopies => t!("setting-steam-copies-summary"),
+            ControllerInput => t!("setting-controller-input-summary"),
+            FocusAssist => t!("setting-focus-assist-summary"),
+            About => t!("setting-about-summary"),
         }
     }
 
     /// Explication supplémentaire, affichée seulement sur demande (touche i).
     pub fn more(self) -> Option<&'static str> {
         use Setting::*;
-        match self {
-            Colors => Some("Auto asks your terminal whether its background is light or dark. If colors look wrong, choose Dark or Light."),
-            Look => Some("Rounded needs a Nerd Font in your terminal. If you see boxes or question marks, choose Square, or ASCII."),
-            Mouse => Some("With the mouse on, most terminals still select text while you hold Shift."),
-            Autosave => Some("Never in the middle of a form, a question or a value being adjusted. q saves and quits."),
-            Updates => Some("New versions are new commits on main, fetched with git in your clone. Check now: cds update --check."),
-            DoubleClick => Some("Raise it if double clicks are missed. Lower it if a single press on the same button feels slow."),
-            EmergencyHold => Some("The combo is View + Menu unless you changed it in the configuration file."),
-            Cooldown => Some("0 turns the pause off."),
-            RateLimit => Some("Protects against a stuck button or a loop. Hold the emergency combo to turn shortcuts back on."),
-            SteamCopies => Some("Steam Input copies your controller; reading both makes one press act twice."),
-            ControllerInput => Some("Test it: cds-probe background-check (add --rawinput to try Raw Input)."),
-            FocusAssist => Some("It briefly attaches to the input of the window in front, and is skipped if that window does not respond."),
-            Workspaces | About => None,
-        }
+        Some(match self {
+            Language => t!("setting-language-more"),
+            Colors => t!("setting-colors-more"),
+            Look => t!("setting-look-more"),
+            Mouse => t!("setting-mouse-more"),
+            Autosave => t!("setting-autosave-more"),
+            Updates => t!("setting-updates-more"),
+            DoubleClick => t!("setting-double-click-more"),
+            EmergencyHold => t!("setting-emergency-more"),
+            Cooldown => t!("setting-cooldown-more"),
+            RateLimit => t!("setting-rate-limit-more"),
+            SteamCopies => t!("setting-steam-copies-more"),
+            ControllerInput => t!("setting-controller-input-more"),
+            FocusAssist => t!("setting-focus-assist-more"),
+            Workspaces | About => return None,
+        })
     }
 
     pub fn kind(self) -> Kind {
         use Setting::*;
         match self {
+            // Noms des langues dans leur propre langue : on reconnaît la sienne même sans la lire.
+            Language => Kind::Choices(vec![
+                choice(t!("choice-auto"), t!("choice-language-auto")),
+                choice("English", t!("choice-language-en")),
+                choice("Français", t!("choice-language-fr")),
+            ]),
             Colors => Kind::Choices(vec![
-                choice("Auto", "Follows your terminal: light or dark background, number of colors."),
-                choice("Dark", "Colors made for a dark background."),
-                choice("Light", "Colors made for a light background."),
-                choice("Terminal", "The 16 colors of your terminal theme."),
-                choice("None", "No colors: bold and reversed text only."),
+                choice(t!("choice-auto"), t!("choice-colors-auto")),
+                choice(t!("choice-colors-dark"), t!("choice-colors-dark-text")),
+                choice(t!("choice-colors-light"), t!("choice-colors-light-text")),
+                choice(t!("choice-colors-terminal"), t!("choice-colors-terminal-text")),
+                choice(t!("choice-colors-none"), t!("choice-colors-none-text")),
             ]),
             Look => Kind::Choices(vec![
-                choice("Auto", "Rounded if your terminal font allows it, square otherwise."),
-                choice("Rounded", "Rounded corners and badges."),
-                choice("Square", "Plain corners; works with most fonts."),
-                choice("ASCII", "Letters and + - | only, for terminals that show boxes."),
+                choice(t!("choice-auto"), t!("choice-look-auto")),
+                choice(t!("choice-look-rounded"), t!("choice-look-rounded-text")),
+                choice(t!("choice-look-square"), t!("choice-look-square-text")),
+                choice("ASCII", t!("choice-look-ascii-text")),
             ]),
-            Mouse => Kind::Choices(vec![
-                choice("On", "Click tabs, rows, values and buttons; scroll with the wheel."),
-                choice("Off", "Keyboard only; the terminal keeps its own text selection."),
-            ]),
-            Autosave => Kind::Choices(vec![
-                choice("Off", "Changes wait until you press s."),
-                choice("On", "Saved and applied 1 second after your last change."),
-            ]),
+            Mouse => Kind::Choices(vec![choice(t!("choice-on"), t!("choice-mouse-on")), choice(t!("choice-off"), t!("choice-mouse-off"))]),
+            Autosave => {
+                Kind::Choices(vec![choice(t!("choice-off"), t!("choice-autosave-off")), choice(t!("choice-on"), t!("choice-autosave-on"))])
+            }
             Updates => Kind::Choices(vec![
-                choice("Off", "Never install updates automatically."),
-                choice("Ask", "Ask for confirmation before installing each update."),
+                choice(t!("choice-off"), t!("choice-updates-off")),
+                choice(t!("choice-updates-ask"), t!("choice-updates-ask-text")),
                 if cfg!(windows) {
-                    choice("Auto", "Check at sign-in and install silently in the background.")
+                    choice(t!("choice-auto"), t!("choice-updates-auto-windows"))
                 } else {
-                    choice("Auto", "Check when cds opens and install. Your password may be requested.")
+                    choice(t!("choice-auto"), t!("choice-updates-auto-linux"))
                 },
             ]),
             DoubleClick => Kind::Number { min: 150, max: 600, step: 25, unit: Unit::Ms },
@@ -220,21 +226,19 @@ impl Setting {
             Cooldown => Kind::Number { min: 0, max: 3000, step: 100, unit: Unit::Ms },
             RateLimit => Kind::Number { min: 5, max: 60, step: 5, unit: Unit::PerMinute },
             Workspaces => Kind::Choices(vec![
-                choice("Current screen", "Only the workspaces of the screen you are on."),
-                choice("All screens", "Every workspace, on every screen."),
+                choice(t!("choice-workspaces-monitor"), t!("choice-workspaces-monitor-text")),
+                choice(t!("choice-workspaces-all"), t!("choice-workspaces-all-text")),
             ]),
             SteamCopies => Kind::Choices(vec![
-                choice("Ignore", "Recommended: one press, one action."),
-                choice("Use", "Read them too, only if your real controller is not seen."),
+                choice(t!("choice-steam-ignore"), t!("choice-steam-ignore-text")),
+                choice(t!("choice-steam-use"), t!("choice-steam-use-text")),
             ]),
-            ControllerInput => Kind::Choices(vec![
-                choice("XInput", "Xbox and compatible controllers. Recommended."),
-                choice("Raw Input", "PlayStation and other controllers, or if XInput fails in the background."),
-            ]),
-            FocusAssist => Kind::Choices(vec![
-                choice("Off", "Respect Windows' focus protection. Recommended."),
-                choice("On", "Work around it when the app's taskbar button only blinks."),
-            ]),
+            ControllerInput => {
+                Kind::Choices(vec![choice("XInput", t!("choice-input-xinput")), choice("Raw Input", t!("choice-input-rawinput"))])
+            }
+            FocusAssist => {
+                Kind::Choices(vec![choice(t!("choice-off"), t!("choice-focus-off")), choice(t!("choice-on"), t!("choice-focus-on"))])
+            }
             About => Kind::Info,
         }
     }
@@ -243,6 +247,7 @@ impl Setting {
     pub fn choice_index(self, cfg: &Config) -> usize {
         use Setting::*;
         match self {
+            Language => LanguageChoice::ALL.iter().position(|l| *l == cfg.language).unwrap_or(0),
             Colors => ColorChoice::ALL.iter().position(|c| *c == cfg.colors).unwrap_or(0),
             Look => LookStyle::ALL.iter().position(|l| *l == cfg.look).unwrap_or(0),
             Mouse => usize::from(!cfg.mouse),
@@ -278,6 +283,7 @@ impl Setting {
     fn set_choice(self, cfg: &mut Config, index: usize) {
         use Setting::*;
         match self {
+            Language => cfg.language = LanguageChoice::ALL[index],
             Colors => cfg.colors = ColorChoice::ALL[index],
             Look => cfg.look = LookStyle::ALL[index],
             Mouse => cfg.mouse = index == 0,
@@ -367,18 +373,24 @@ mod tests {
     }
 
     #[test]
-    fn texts_stay_short() {
-        for s in visible(false).into_iter().chain(visible(true)) {
-            assert!(s.summary().len() <= 90, "{s:?}: summary too long");
-            if let Kind::Choices(choices) = s.kind() {
-                for c in choices {
-                    assert!(c.label.len() <= 15 && c.text.len() <= 80, "{s:?}/{}: too long", c.label);
+    fn texts_stay_short_in_every_language() {
+        let len = |t: &str| t.chars().count();
+        for lang in crate::i18n::Lang::ALL {
+            crate::i18n::set(lang);
+            for s in visible(false).into_iter().chain(visible(true)) {
+                assert!(len(s.title()) <= 26, "{lang:?} {s:?}: title too long");
+                assert!(len(s.summary()) <= 90, "{lang:?} {s:?}: summary too long");
+                if let Kind::Choices(choices) = s.kind() {
+                    for c in choices {
+                        assert!(len(c.label) <= 15 && len(c.text) <= 80, "{lang:?} {s:?}/{}: too long ({})", c.label, len(c.text));
+                    }
+                }
+                if let Some(more) = s.more() {
+                    assert!(len(more) <= 130, "{lang:?} {s:?}: details too long ({})", len(more));
                 }
             }
-            if let Some(more) = s.more() {
-                assert!(more.len() <= 130, "{s:?}: details too long");
-            }
         }
+        crate::i18n::set(crate::i18n::Lang::En);
     }
 
     #[test]

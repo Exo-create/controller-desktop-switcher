@@ -181,14 +181,14 @@ impl Terminal {
     /// Description courte (onglet Settings → Version and help, rapports).
     pub fn describe(&self) -> String {
         let depth = match self.depth {
-            Depth::TrueColor => "24-bit colors",
-            Depth::Ansi256 => "256 colors",
-            Depth::Ansi16 => "16 colors",
+            Depth::TrueColor => t!("terminal-colors-24"),
+            Depth::Ansi256 => t!("terminal-colors-256"),
+            Depth::Ansi16 => t!("terminal-colors-16"),
         };
         let bg = match self.background {
-            Some(Background::Dark) => "dark background",
-            Some(Background::Light) => "light background",
-            None => "background unknown (dark assumed)",
+            Some(Background::Dark) => t!("terminal-background-dark"),
+            Some(Background::Light) => t!("terminal-background-light"),
+            None => t!("terminal-background-unknown"),
         };
         format!("{depth}, {bg}")
     }

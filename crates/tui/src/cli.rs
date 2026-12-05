@@ -25,38 +25,18 @@ const STYLES: Styles = Styles::styled()
     .invalid(AnsiColor::Red.on_default().effects(Effects::BOLD))
     .error(AnsiColor::Red.on_default().effects(Effects::BOLD));
 
-#[cfg(windows)]
-const EXAMPLES: &str = "\x1b[1;33mExamples:\x1b[0m
-  cds                          open the settings window
-  cds status                   is the service running? which controllers?
-  cds action focus_app Discord bring Discord to the front now
-  cds update                   install the latest version
-  cds config updates auto      update automatically at every sign-in (silent)
-  cds report -o report.txt     diagnostic report to share
-
-Tab completion (PowerShell):  cds completions powershell | Out-String | Invoke-Expression
-More help: cds help <command>  ·  docs\\USER_GUIDE.md";
-
-#[cfg(not(windows))]
-const EXAMPLES: &str = "\x1b[1;33mExamples:\x1b[0m
-  cds                          open the settings window
-  cds status                   is the service running? which controllers?
-  cds action next_workspace    test a workspace switch without the controller
-  cds action focus_app Discord bring Discord to the front now
-  cds logs -f                  follow what the service does
-  cds update                   install the latest version (asks your password once)
-  cds config updates ask       be asked about new versions when cds opens
-
-Tab completion is installed for bash, zsh and fish by the package.
-More help: cds help <command>  ·  /usr/share/doc/controller-desktop-switcher/USER_GUIDE.md";
+/// Exemples en fin d'aide, dans la langue courante.
+fn examples() -> String {
+    let lines = if cfg!(windows) { t!("cli-examples-windows") } else { t!("cli-examples-linux") };
+    let body: String = lines.lines().map(|l| format!("  {l}\n")).collect();
+    let footer = if cfg!(windows) { t!("cli-examples-footer-windows") } else { t!("cli-examples-footer-linux") };
+    format!("\x1b[1;33m{}\x1b[0m\n{body}\n{footer}", t!("cli-examples-heading"))
+}
 
 #[derive(Parser, Debug)]
 #[command(
     name = "cds",
     version,
-    about = "Controller Desktop Switcher: show your apps, go back to the game (and switch Hyprland workspaces) with your controller.",
-    long_about = "Controller Desktop Switcher: show your apps, go back to the game (and switch Hyprland workspaces) with your game controller.\n\nRun cds without a command to open the settings window. The background service listens to your controllers without ever intercepting them: the game keeps every press.",
-    after_help = EXAMPLES,
     styles = STYLES,
     max_term_width = 100
 )]
@@ -80,7 +60,6 @@ pub enum Cmd {
     /// Check what is detected: desktop, controllers, shortcuts, apps (executes nothing)
     Check,
     /// Run one action now, without the controller
-    #[command(after_help = action_help())]
     Action {
         /// Action to run (Tab lists them)
         #[arg(value_name = "ACTION")]
@@ -99,7 +78,6 @@ pub enum Cmd {
         lines: usize,
     },
     /// Look for a new version and install it
-    #[command(after_help = update_help())]
     Update {
         /// Only tell whether a new version exists
         #[arg(long)]
@@ -146,14 +124,27 @@ pub enum ConfigCmd {
 }
 
 /// Choix des mises à jour (les explications servent à l'aide et à l'autocomplétion).
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateChoice {
-    /// Never look for updates
     Off,
-    /// Every time cds opens, look and ask before installing
     Ask,
-    /// Windows: at sign-in, in the background, silently. Linux: when cds opens, without asking
     Auto,
+}
+
+// Écrit à la main (pas de `derive`) : les explications sont traduites.
+impl ValueEnum for UpdateChoice {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[UpdateChoice::Off, UpdateChoice::Ask, UpdateChoice::Auto]
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        let (name, help) = match self {
+            UpdateChoice::Off => ("off", t!("cli-update-choice-off")),
+            UpdateChoice::Ask => ("ask", t!("cli-update-choice-ask")),
+            UpdateChoice::Auto => ("auto", t!("cli-update-choice-auto")),
+        };
+        Some(clap::builder::PossibleValue::new(name).help(help))
+    }
 }
 
 impl UpdateChoice {
@@ -178,26 +169,106 @@ pub enum ShellKind {
     Powershell,
 }
 
+/// Définition de la ligne de commande dans la langue courante : aide, analyse et
+/// autocomplétion partent de celle-ci. (Quelques textes propres à clap, comme « Usage: »
+/// et ses messages d'erreur, restent en anglais : clap ne permet pas de les traduire.)
+pub fn command() -> clap::Command {
+    use clap::{Arg, ArgAction, CommandFactory};
+    let sub = |cmd: clap::Command, name: &'static str, about: &'static str| cmd.mut_subcommand(name, |c| c.about(about));
+    let mut cmd = Cli::command()
+        .about(t!("cli-about"))
+        .long_about(t!("cli-long-about"))
+        .after_help(examples())
+        .subcommand_help_heading(t!("cli-heading-commands"))
+        .disable_help_flag(true)
+        .disable_version_flag(true)
+        .arg(Arg::new("help").short('h').long("help").action(ArgAction::Help).help(t!("cli-flag-help")).global(true))
+        .arg(Arg::new("version").short('V').long("version").action(ArgAction::Version).help(t!("cli-flag-version")));
+    for (name, key) in [
+        ("ui", t!("cli-cmd-ui")),
+        ("status", t!("cli-cmd-status")),
+        ("start", t!("cli-cmd-start")),
+        ("stop", t!("cli-cmd-stop")),
+        ("restart", t!("cli-cmd-restart")),
+        ("check", t!("cli-cmd-check")),
+        ("action", t!("cli-cmd-action")),
+        ("logs", t!("cli-cmd-logs")),
+        ("update", t!("cli-cmd-update")),
+        ("config", t!("cli-cmd-config")),
+        ("report", t!("cli-cmd-report")),
+        ("completions", t!("cli-cmd-completions")),
+    ] {
+        cmd = sub(cmd, name, key);
+    }
+    cmd.mut_subcommand("action", |c| {
+        c.after_help(action_help())
+            .mut_arg("action", |a| a.help(t!("cli-arg-action")))
+            .mut_arg("value", |a| a.help(t!("cli-arg-action-value")))
+    })
+    .mut_subcommand("logs", |c| {
+        c.mut_arg("follow", |a| a.help(t!("cli-arg-logs-follow"))).mut_arg("lines", |a| a.help(t!("cli-arg-logs-lines")))
+    })
+    .mut_subcommand("update", |c| {
+        c.after_help(update_help())
+            .mut_arg("check", |a| a.help(t!("cli-arg-update-check")))
+            .mut_arg("yes", |a| a.help(t!("cli-arg-update-yes")))
+    })
+    .mut_subcommand("report", |c| c.mut_arg("output", |a| a.help(t!("cli-arg-report-output"))))
+    .mut_subcommand("completions", |c| c.mut_arg("shell", |a| a.help(t!("cli-arg-completions-shell"))))
+    .mut_subcommand("config", |c| {
+        c.subcommand_help_heading(t!("cli-heading-commands"))
+            .mut_subcommand("path", |c| c.about(t!("cli-config-path")))
+            .mut_subcommand("show", |c| c.about(t!("cli-config-show")))
+            .mut_subcommand("reset", |c| c.about(t!("cli-config-reset")).mut_arg("yes", |a| a.help(t!("cli-arg-config-reset-yes"))))
+            .mut_subcommand("updates", |c| c.about(t!("cli-config-updates")).mut_arg("mode", |a| a.help(t!("cli-arg-config-updates-mode"))))
+    })
+}
+
+/// Analyse les arguments avec la définition traduite (l'aide et les erreurs quittent ici).
+pub fn parse() -> Cli {
+    use clap::FromArgMatches;
+    Cli::from_arg_matches(&command().get_matches()).unwrap_or_else(|e| e.exit())
+}
+
+/// Langue de la ligne de commande : réglage du fichier s'il est lisible, sinon le système.
+pub fn set_language() {
+    let system = crate::i18n::system();
+    let setting = config::platform_path().and_then(|p| config::load(&p).ok()).map(|l| l.config.language).unwrap_or_default();
+    crate::i18n::set(crate::i18n::resolve(setting, system));
+}
+
+/// Choix des mises à jour en clair (le texte de la crate config reste pour les journaux).
+fn update_mode_text(mode: config::UpdateMode) -> &'static str {
+    match mode {
+        config::UpdateMode::Off => t!("cli-updates-off"),
+        config::UpdateMode::Ask => t!("cli-updates-ask"),
+        config::UpdateMode::Auto if cfg!(windows) => t!("cli-updates-auto-windows"),
+        config::UpdateMode::Auto => t!("cli-updates-auto-linux"),
+    }
+}
+
 /// Actions de `cds action`, selon le système : (nom, explication).
-pub fn actions() -> &'static [(&'static str, &'static str)] {
+pub fn actions() -> Vec<(&'static str, &'static str)> {
+    let apps = [("focus_app", t!("cli-action-focus-app")), ("back_to_game", t!("action-back-to-game"))];
     if cfg!(windows) {
-        &[("focus_app", "bring an app to the front (or start it)"), ("back_to_game", "go back to the game")]
+        apps.to_vec()
     } else {
-        &[
-            ("next_workspace", "next workspace"),
-            ("previous_workspace", "previous workspace"),
-            ("last_workspace", "the workspace you were on before"),
-            ("workspace", "workspace number N"),
-            ("focus_app", "bring an app to the front (or start it)"),
-            ("back_to_game", "go back to the game"),
+        [
+            ("next_workspace", t!("action-next-workspace")),
+            ("previous_workspace", t!("action-previous-workspace")),
+            ("last_workspace", t!("cli-action-last-workspace")),
+            ("workspace", t!("cli-action-workspace")),
         ]
+        .into_iter()
+        .chain(apps)
+        .collect()
     }
 }
 
 fn action_help() -> String {
-    let mut s = String::from("\x1b[1;33mActions:\x1b[0m\n");
+    let mut s = format!("\x1b[1;33m{}\x1b[0m\n", t!("cli-actions-heading"));
     for (name, what) in actions() {
-        let arg = match *name {
+        let arg = match name {
             "focus_app" => " APP",
             "workspace" => " N",
             _ => "",
@@ -205,15 +276,16 @@ fn action_help() -> String {
         let pad = " ".repeat(24usize.saturating_sub(name.len() + arg.len()));
         s.push_str(&format!("  \x1b[1;36m{name}\x1b[0m{arg}{pad}{what}\n"));
     }
-    s.push_str("\nApps are the names from the Apps tab of cds (Tab completes them).");
+    s.push('\n');
+    s.push_str(t!("cli-actions-apps-note"));
     s
 }
 
 fn update_help() -> &'static str {
     if cfg!(windows) {
-        "Asks git for the latest commit of main (in your clone, with your usual git access), then runs\ninstall.ps1 from your clone: git pull, build, install for your user (no administrator rights)."
+        t!("cli-update-help-windows")
     } else {
-        "Asks git for the latest commit of main (in your clone, with your usual git access), then runs\n./install.sh from your clone: git pull, build, install the package (password asked once)."
+        t!("cli-update-help-linux")
     }
 }
 
@@ -257,7 +329,7 @@ fn ask(question: &str, default: bool) -> bool {
     if !std::io::stdin().is_terminal() {
         return false;
     }
-    print!("{question} {} ", if default { "[Y/n]" } else { "[y/N]" });
+    print!("{question} {} ", if default { t!("cli-prompt-default-yes") } else { t!("cli-prompt-default-no") });
     let _ = std::io::stdout().flush();
     let mut line = String::new();
     if std::io::stdin().lock().read_line(&mut line).is_err() {
@@ -265,19 +337,20 @@ fn ask(question: &str, default: bool) -> bool {
     }
     match line.trim().to_ascii_lowercase().as_str() {
         "" => default,
-        a => a == "y" || a == "yes",
+        // « o » / « oui » aussi : la question peut être en français.
+        a => matches!(a, "y" | "yes" | "o" | "oui"),
     }
 }
 
 // ---- commandes ------------------------------------------------------------
 
 pub fn config_path() -> Result<PathBuf, String> {
-    config::platform_path().ok_or_else(|| "cannot find the configuration folder (HOME or APPDATA is not set).".into())
+    config::platform_path().ok_or_else(|| t!("error-no-config-folder").into())
 }
 
 fn load_config() -> Result<(Config, PathBuf), String> {
     let path = config_path()?;
-    let loaded = config::load(&path).map_err(|e| format!("{e}\nFix the file, or start over with: cds config reset"))?;
+    let loaded = config::load(&path).map_err(|e| t!("cli-config-error", error = e))?;
     Ok((loaded.config, path))
 }
 
@@ -285,17 +358,22 @@ fn load_config() -> Result<(Config, PathBuf), String> {
 fn sibling(name: &str, args: &[String]) -> Result<i32, String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = platform::sibling_exe(&me, name);
-    let status = Command::new(&exe).args(args).status().map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
+    let status = Command::new(&exe)
+        .args(args)
+        .status()
+        .map_err(|e| t!("cli-cannot-run", program = exe.display().to_string(), error = e.to_string()))?;
     Ok(status.code().unwrap_or(1))
 }
 
 fn state_text(state: &ServiceState) -> String {
     match state {
-        ServiceState::Running => ok("● running"),
-        ServiceState::Starting => warn("◐ starting"),
-        ServiceState::Stopped => warn("○ stopped") + &dim("  (cds start)"),
-        ServiceState::Failed => bad("✗ failed") + &dim("  (cds logs)"),
-        ServiceState::NotInstalled => bad("✗ not installed") + &dim("  (see INSTALL.md)"),
+        ServiceState::Running => ok(&format!("● {}", t!("service-running"))),
+        ServiceState::Starting => warn(&format!("◐ {}", t!("service-starting"))),
+        ServiceState::Stopped => warn(&format!("○ {}", t!("service-stopped"))) + &dim("  (cds start)"),
+        ServiceState::Failed => bad(&format!("✗ {}", t!("cli-service-failed"))) + &dim("  (cds logs)"),
+        ServiceState::NotInstalled => {
+            bad(&format!("✗ {}", t!("cli-service-not-installed"))) + &dim(&format!("  ({})", t!("cli-see-install")))
+        }
         ServiceState::Unknown(s) => warn(&format!("? {s}")),
     }
 }
@@ -304,8 +382,8 @@ fn status() -> Result<i32, String> {
     let service = system::PlatformService::default();
     let path = config_path()?;
     println!("{} {}", bold("Controller Desktop Switcher"), dim(VERSION));
-    row("Service", &state_text(&service.state()));
-    row(if cfg!(windows) { "System" } else { "Desktop" }, &system::summary());
+    row(t!("status-service"), &state_text(&service.state()));
+    row(if cfg!(windows) { t!("status-system") } else { t!("cli-row-desktop") }, &system::summary());
     let (cfg, note) = match config::load(&path) {
         Ok(l) => (Some(l.config), l.note),
         Err(e) => (None, Some(e)),
@@ -313,28 +391,29 @@ fn status() -> Result<i32, String> {
     if let Some(cfg) = &cfg {
         let pads = system::controller_rows(cfg);
         if pads.is_empty() {
-            row("Controllers", &warn("none connected"));
+            row(t!("panel-controllers"), &warn(t!("cli-none-connected")));
         }
         for (i, p) in pads.iter().enumerate() {
-            let used = if p.used { ok("used") } else { warn(&format!("ignored: {}", p.note)) };
-            row(if i == 0 { "Controllers" } else { "" }, &format!("{} {}", p.name, dim(&format!("({used})"))));
+            let note = if p.used { ok(&p.note) } else { warn(&p.note) };
+            row(if i == 0 { t!("panel-controllers") } else { "" }, &format!("{} {}", p.name, dim(&format!("({note})"))));
         }
         let active = cfg.shortcuts.iter().filter(|s| cfg.is_active(s)).count();
         let off = cfg.shortcuts.len() - active;
-        row("Shortcuts", &format!("{active} active{}", if off > 0 { format!(", {off} disabled") } else { String::new() }));
+        row(t!("tab-shortcuts"), &t!("cli-shortcuts-count", active = active, off = off));
         let apps: Vec<&str> = cfg.apps.iter().map(|a| a.name.as_str()).collect();
-        row("Apps", &if apps.is_empty() { dim("none (Apps tab in cds)") } else { apps.join(", ") });
+        row(t!("tab-apps"), &if apps.is_empty() { dim(t!("cli-no-apps")) } else { apps.join(", ") });
         row(
-            "Updates",
+            t!("about-updates"),
             &match cfg.updates {
-                config::UpdateMode::Off => format!("off {}", dim("(cds config updates ask | auto)")),
-                m => ok(m.describe()),
+                config::UpdateMode::Off => format!("{} {}", update_mode_text(cfg.updates), dim("(cds config updates ask | auto)")),
+                m => ok(update_mode_text(m)),
             },
         );
     }
-    row("Config", &format!("{}{}", path.display(), if path.exists() { "" } else { " (not written yet: defaults)" }));
+    let written = if path.exists() { String::new() } else { format!(" ({})", t!("cli-config-not-written")) };
+    row(t!("cli-row-config"), &format!("{}{written}", path.display()));
     if let Some(n) = note {
-        row("Note", &warn(&n));
+        row(t!("cli-row-note"), &warn(&n));
     }
     Ok(0)
 }
@@ -342,7 +421,7 @@ fn status() -> Result<i32, String> {
 fn service_cmd(what: &str) -> Result<i32, String> {
     let service = system::PlatformService::default();
     if service.state() == ServiceState::NotInstalled {
-        return Err("the service is not installed (see INSTALL.md).".into());
+        return Err(t!("cli-error-not-installed").into());
     }
     match what {
         "start" => service.start()?,
@@ -357,7 +436,7 @@ fn service_cmd(what: &str) -> Result<i32, String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(150));
     }
-    println!("Service: {}", state_text(&service.state()));
+    println!("{} : {}", t!("status-service"), state_text(&service.state()));
     Ok(0)
 }
 
@@ -368,12 +447,16 @@ fn logs(follow: bool, lines: usize) -> Result<i32, String> {
         if follow {
             args.push("-f".into());
         }
-        let status = Command::new("journalctl").args(&args).status().map_err(|e| format!("cannot run journalctl: {e}"))?;
+        let status = Command::new("journalctl")
+            .args(&args)
+            .status()
+            .map_err(|e| t!("cli-cannot-run", program = "journalctl", error = e.to_string()))?;
         Ok(status.code().unwrap_or(1))
     }
     #[cfg(windows)]
     {
-        let path = platform::log_path(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref()).ok_or("LOCALAPPDATA is not set")?;
+        let path = platform::log_path(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref())
+            .ok_or_else(|| t!("error-no-config-folder").to_string())?;
         print_tail(&path, lines, follow)
     }
 }
@@ -382,7 +465,7 @@ fn logs(follow: bool, lines: usize) -> Result<i32, String> {
 #[cfg(windows)]
 fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).map_err(|e| format!("no log yet ({}): {e}", path.display()))?;
+    let mut file = std::fs::File::open(path).map_err(|e| t!("cli-no-log-yet", path = path.display().to_string(), error = e.to_string()))?;
     let mut text = String::new();
     file.read_to_string(&mut text).map_err(|e| e.to_string())?;
     let all: Vec<&str> = text.lines().collect();
@@ -411,27 +494,27 @@ fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32,
 
 fn update(check_only: bool, yes: bool) -> Result<i32, String> {
     use platform::update::{self, Check};
-    println!("Looking for a new version…");
+    println!("{}", t!("cli-looking-for-update"));
     let (check, dir) = update::check(false).map_err(|e| e.to_string())?;
     let (current, latest) = match check {
         Check::UpToDate { current } => {
-            println!("{} ({current}).", ok("Up to date"));
+            println!("{} ({current}).", ok(t!("cli-up-to-date")));
             return Ok(0);
         }
         Check::Available { current, latest } => (current, latest),
     };
-    println!("{} {current} → {}", warn("New version available:"), bold(&latest));
+    println!("{} {current} → {}", warn(t!("cli-update-available")), bold(&latest));
     if check_only {
-        println!("Install it with: cds update");
+        println!("{}", t!("cli-install-with"));
         return Ok(0);
     }
-    if !yes && !ask("Install it now?", true) {
-        println!("Not installed.");
+    if !yes && !ask(t!("cli-install-now"), true) {
+        println!("{}", t!("cli-not-installed"));
         return Ok(0);
     }
-    println!("Updating from {}", dir.display());
+    println!("{}", t!("cli-updating-from", dir = dir.display().to_string()));
     update::run_install_script(&dir).map_err(|e| e.to_string())?;
-    println!("{}", ok("Updated."));
+    println!("{}", ok(t!("cli-updated")));
     Ok(0)
 }
 
@@ -442,19 +525,19 @@ fn config_cmd(cmd: &ConfigCmd) -> Result<i32, String> {
         ConfigCmd::Show => match std::fs::read_to_string(&path) {
             Ok(text) => print!("{text}"),
             Err(_) => {
-                println!("{}", dim(&format!("# {} does not exist yet: these defaults are used.", path.display())));
+                println!("{}", dim(&format!("# {}", t!("cli-config-defaults-used", path = path.display().to_string()))));
                 print!("{}", Config::platform_defaults().to_toml());
             }
         },
         ConfigCmd::Reset { yes } => {
-            if !yes && !ask("Reset ALL settings, apps and shortcuts to the defaults?", false) {
-                println!("Nothing changed.");
+            if !yes && !ask(t!("cli-reset-question"), false) {
+                println!("{}", t!("notice-nothing-changed"));
                 return Ok(0);
             }
             config::save(&Config::platform_defaults(), &path)?;
-            println!("{} {}", ok("Defaults written to"), path.display());
+            println!("{} {}", ok(t!("cli-defaults-written")), path.display());
             if path.with_extension("toml.bak").exists() {
-                println!("Your previous file is kept as {}", path.with_extension("toml.bak").display());
+                println!("{}", t!("cli-previous-kept", path = path.with_extension("toml.bak").display().to_string()));
             }
             restart_if_running()?;
         }
@@ -464,10 +547,10 @@ fn config_cmd(cmd: &ConfigCmd) -> Result<i32, String> {
                 cfg.updates = choice.mode();
                 config::save(&cfg, &path)?;
             }
-            let text = cfg.updates.describe();
+            let text = update_mode_text(cfg.updates);
             match cfg.updates {
-                config::UpdateMode::Off => println!("Updates: {} (cds config updates ask | auto).", warn(text)),
-                _ => println!("Updates: {}.", ok(text)),
+                config::UpdateMode::Off => println!("{} : {} (cds config updates ask | auto).", t!("about-updates"), warn(text)),
+                _ => println!("{} : {}.", t!("about-updates"), ok(text)),
             }
         }
     }
@@ -478,7 +561,7 @@ fn restart_if_running() -> Result<(), String> {
     let service = system::PlatformService::default();
     if service.state() == ServiceState::Running {
         service.restart()?;
-        println!("Service restarted with the new configuration.");
+        println!("{}", t!("cli-restarted-new-config"));
     }
     Ok(())
 }
@@ -528,23 +611,23 @@ pub fn auto_update_before_ui(cfg: &Config) {
     if !std::io::stdin().is_terminal() {
         return;
     }
-    println!("Looking for a new version before opening cds…");
+    println!("{}", t!("cli-looking-before-open"));
     let Ok((Check::Available { current, latest }, dir)) = update::check(false) else { return };
-    println!("{} {current} → {}", warn("New version available:"), bold(&latest));
+    println!("{} {current} → {}", warn(t!("cli-update-available")), bold(&latest));
     if !silent {
-        let question = if cfg!(windows) { "Install it now?" } else { "Install it now? (your password is asked once)" };
+        let question = if cfg!(windows) { t!("cli-install-now") } else { t!("cli-install-now-password") };
         if !ask(question, true) {
             return;
         }
     }
     match update::run_install_script(&dir) {
         Ok(()) => {
-            println!("{}", ok("Updated. Opening the new version…"));
+            println!("{}", ok(t!("cli-updated-reopening")));
             reopen();
         }
         Err(e) => {
-            eprintln!("{} {e}", bad("Update failed:"));
-            let _ = ask("Press Enter to open cds anyway.", true);
+            eprintln!("{} {e}", bad(t!("cli-update-failed")));
+            let _ = ask(t!("cli-open-anyway"), true);
         }
     }
 }
@@ -557,7 +640,7 @@ fn reopen() {
     {
         use std::os::unix::process::CommandExt;
         let err = Command::new(&new).exec();
-        eprintln!("cannot open the new cds: {err}");
+        eprintln!("{}", t!("cli-cannot-reopen", error = err.to_string()));
     }
     #[cfg(windows)]
     {
@@ -574,6 +657,11 @@ mod tests {
     #[test]
     fn definitions_are_consistent() {
         Cli::command().debug_assert();
+        for lang in crate::i18n::Lang::ALL {
+            crate::i18n::set(lang);
+            command().debug_assert();
+        }
+        crate::i18n::set(crate::i18n::Lang::En);
     }
 
     #[test]
@@ -589,10 +677,14 @@ mod tests {
 
     #[test]
     fn help_lists_every_command_and_examples() {
-        let help = Cli::command().render_long_help().to_string();
+        let help = command().render_long_help().to_string();
         for name in ["status", "start", "stop", "restart", "check", "action", "logs", "update", "config", "report", "completions"] {
             assert!(help.contains(name), "{name} missing from help");
         }
         assert!(help.contains("Examples"));
+        crate::i18n::set(crate::i18n::Lang::Fr);
+        let aide = command().render_long_help().to_string();
+        assert!(aide.contains("Exemples") && aide.contains("Commandes") && aide.contains("Ouvrir la fenêtre des réglages"), "{aide}");
+        crate::i18n::set(crate::i18n::Lang::En);
     }
 }

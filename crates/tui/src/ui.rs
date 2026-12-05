@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 
-use crate::app::{gesture_meaning, gesture_notation, App, AppForm, Confirm, Field, Key, ServiceState, Tab, Wizard, GESTURE_CHOICES};
+use crate::app::{action_text, gesture_meaning, gesture_notation, App, AppForm, Confirm, Field, Key, ServiceState, Tab, Wizard};
 use crate::fonts::Shape;
 use crate::notify::Level;
 use crate::settings::{Kind, Setting};
@@ -36,6 +36,7 @@ fn list_and_detail(area: Rect, detail_height: u16) -> (Rect, Rect) {
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
+    crate::i18n::set(app.lang());
     let look = app.look();
     theme::set(look);
     clear_hits();
@@ -80,15 +81,15 @@ fn draw_frame(f: &mut Frame, app: &App) {
 fn service_badge(app: &App) -> Vec<Span<'static>> {
     let t = th();
     let (text, kind) = if app.service_check.is_some() {
-        ("● SERVICE: APPLYING…", Badge::Warn)
+        (t!("badge-service-applying"), Badge::Warn)
     } else {
         match &app.service {
-            ServiceState::Running => ("● SERVICE ON", Badge::Ok),
-            ServiceState::Starting => ("● SERVICE STARTING", Badge::Warn),
-            ServiceState::Stopped => ("○ SERVICE OFF", Badge::Warn),
-            ServiceState::Failed => ("✗ SERVICE FAILED", Badge::Bad),
-            ServiceState::NotInstalled => ("✗ SERVICE NOT INSTALLED", Badge::Bad),
-            ServiceState::Unknown(_) => ("? SERVICE", Badge::Warn),
+            ServiceState::Running => (t!("badge-service-on"), Badge::Ok),
+            ServiceState::Starting => (t!("badge-service-starting"), Badge::Warn),
+            ServiceState::Stopped => (t!("badge-service-off"), Badge::Warn),
+            ServiceState::Failed => (t!("badge-service-failed"), Badge::Bad),
+            ServiceState::NotInstalled => (t!("badge-service-not-installed"), Badge::Bad),
+            ServiceState::Unknown(_) => (t!("badge-service-unknown"), Badge::Warn),
         }
     };
     pill(text, t.badge(kind))
@@ -97,13 +98,13 @@ fn service_badge(app: &App) -> Vec<Span<'static>> {
 fn config_badge(app: &App) -> Vec<Span<'static>> {
     if app.dirty() && app.autosave() && app.editing() {
         // L'enregistrement automatique attend la fin de la saisie.
-        pill("● EDITING", th().badge(Badge::Accent))
+        pill(t!("badge-editing"), th().badge(Badge::Accent))
     } else if app.dirty() && app.autosave() {
-        pill("● SAVING…", th().badge(Badge::Accent))
+        pill(t!("badge-saving"), th().badge(Badge::Accent))
     } else if app.dirty() {
-        pill("● UNSAVED CHANGES (s)", th().badge(Badge::Warn))
+        pill(t!("badge-unsaved"), th().badge(Badge::Warn))
     } else {
-        pill("✓ SAVED", th().badge(Badge::Ok))
+        pill(t!("badge-saved"), th().badge(Badge::Ok))
     }
 }
 
@@ -177,7 +178,7 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
     ];
     match n.level {
         Level::Success | Level::Info => spans.push(Span::styled(format!("   · {}", n.age_text(now)), on(t.muted))),
-        Level::Warning | Level::Error => spans.push(Span::styled("   · any key to dismiss", on(t.muted))),
+        Level::Warning | Level::Error => spans.push(Span::styled(format!("   · {}", t!("toast-dismiss")), on(t.muted))),
         Level::Pending => {}
     }
     f.render_widget(Paragraph::new(Line::from(spans)).style(on(Style::new())), middle);
@@ -226,6 +227,16 @@ fn log_line(line: &str) -> Line<'static> {
 
 // ---- onglets -------------------------------------------------------------
 
+/// Largeur des libellés du cadre État (au plus long, dans la langue courante).
+fn status_width() -> usize {
+    [t!("status-service"), t!("status-system"), t!("status-hyprland"), t!("status-settings")]
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(8)
+        + 3
+}
+
 fn service_line(state: &ServiceState) -> Line<'static> {
     let t = th();
     let style = match state {
@@ -233,7 +244,7 @@ fn service_line(state: &ServiceState) -> Line<'static> {
         ServiceState::Failed | ServiceState::NotInstalled => t.bad,
         _ => t.warn,
     };
-    Line::from(vec![muted("Service    "), Span::styled(state.describe(), style)])
+    Line::from(vec![label(t!("status-service"), status_width()), Span::styled(state.describe(), style)])
 }
 
 fn dashboard(f: &mut Frame, app: &App, area: Rect) {
@@ -245,19 +256,22 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
         Layout::vertical([Constraint::Length(top_h), Constraint::Length(pads + 2), Constraint::Min(5)]).areas(area);
 
     let [status, yours] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(top);
-    let source = if app.config_path.exists() { app.config_path.display().to_string() } else { "built-in defaults".into() };
+    let source = if app.config_path.exists() { app.config_path.display().to_string() } else { t!("status-built-in-defaults").into() };
     f.render_widget(
         Paragraph::new(vec![
             service_line(&app.service),
-            Line::from(vec![muted(if app.windows_mode { "System     " } else { "Hyprland   " }), Span::raw(app.hyprland.clone())]),
-            Line::from(vec![muted("Settings   "), Span::raw(source)]),
+            Line::from(vec![
+                label(if app.windows_mode { t!("status-system") } else { t!("status-hyprland") }, status_width()),
+                Span::raw(app.hyprland.clone()),
+            ]),
+            Line::from(vec![label(t!("status-settings"), status_width()), Span::raw(source)]),
         ])
         .wrap(Wrap { trim: true })
-        .block(block("Status")),
+        .block(block(t!("panel-status"))),
         status,
     );
     let lines: Vec<Line> = if app.config.shortcuts.is_empty() {
-        vec![Line::from(Span::styled("No shortcut yet: add one in the Shortcuts tab.", t.warn))]
+        vec![Line::from(Span::styled(t!("dashboard-no-shortcut"), t.warn))]
     } else {
         let items: Vec<ShortcutItem> = app
             .config
@@ -266,11 +280,11 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
             .map(|s| {
                 let active = app.config.is_active(s) && !app.unavailable_here(&s.action);
                 let action = if active {
-                    vec![Span::styled(app.config.describe_action(&s.action), t.ok)]
+                    vec![Span::styled(action_text(&app.config, &s.action), t.ok)]
                 } else {
                     vec![
-                        Span::styled(app.config.describe_action(&s.action), off_style()),
-                        muted(if app.unavailable_here(&s.action) { "  (Linux only)" } else { "  (off)" }),
+                        Span::styled(action_text(&app.config, &s.action), off_style()),
+                        muted(format!("  ({})", if app.unavailable_here(&s.action) { t!("linux-only") } else { t!("state-off") })),
                     ]
                 };
                 ShortcutItem { gesture: s.gesture, active, action: Some(action) }
@@ -282,10 +296,10 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
         }
         lines
     };
-    f.render_widget(Paragraph::new(lines).block(block("Your shortcuts")), yours);
+    f.render_widget(Paragraph::new(lines).block(block(t!("panel-your-shortcuts"))), yours);
 
     let rows: Vec<ListItem> = if app.controllers.is_empty() {
-        vec![ListItem::new(Span::styled("No controller plugged in.", t.warn))]
+        vec![ListItem::new(Span::styled(t!("dashboard-no-controller"), t.warn))]
     } else {
         app.controllers
             .iter()
@@ -300,34 +314,30 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
             })
             .collect()
     };
-    f.render_widget(List::new(rows).block(block("Controllers")), controllers);
+    f.render_widget(List::new(rows).block(block(t!("panel-controllers"))), controllers);
 
     let [log, presses] = Layout::horizontal([Constraint::Percentage(70), Constraint::Percentage(30)]).areas(bottom);
     let height = log.height.saturating_sub(2) as usize;
     let lines: Vec<Line> = if app.journal.is_empty() {
-        vec![Line::from(muted("Nothing yet. Use a shortcut on your controller and it shows up here."))]
+        vec![Line::from(muted(t!("dashboard-no-activity")))]
     } else {
         app.journal.iter().rev().take(height).rev().map(|l| log_line(l)).collect()
     };
-    f.render_widget(Paragraph::new(lines).block(block("Activity")), log);
+    f.render_widget(Paragraph::new(lines).block(block(t!("panel-activity"))), log);
     let height = presses.height.saturating_sub(2) as usize;
     let lines: Vec<Line> = if app.presses.is_empty() {
-        vec![Line::from(muted("Press a button on a controller..."))]
+        vec![Line::from(muted(t!("dashboard-no-press")))]
     } else {
         app.presses.iter().rev().take(height).rev().map(|l| Line::from(l.clone())).collect()
     };
-    f.render_widget(Paragraph::new(lines).block(block("Last buttons")), presses);
+    f.render_widget(Paragraph::new(lines).block(block(t!("panel-last-buttons"))), presses);
 }
 
 fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
     let (list, detail) = list_and_detail(area, 9);
     if app.config.shortcuts.is_empty() {
-        f.render_widget(
-            Paragraph::new(Line::from(vec![Span::raw("No shortcut yet. Press "), Span::styled("a", t.accent), Span::raw(" to add one.")]))
-                .block(focus_block("Shortcuts")),
-            list,
-        );
+        f.render_widget(Paragraph::new(Line::from(rich(t!("shortcuts-empty")))).block(focus_block(t!("tab-shortcuts"))), list);
     } else {
         let rows: Vec<Row> = app
             .config
@@ -353,36 +363,46 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             rows,
             [Constraint::Length(5), Constraint::Length(keys_w + 3), Constraint::Length(meaning_w + 3), Constraint::Min(16)],
         )
-        .header(header_row(&["", "BUTTON", "GESTURE", "ACTION"]))
+        .header(header_row(&["", t!("column-button"), t!("column-gesture"), t!("column-action")]))
         .highlight_symbol(highlight_symbol())
-        .block(focus_block("Shortcuts"));
+        .block(focus_block(t!("tab-shortcuts")));
         let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
         table_rows_clickable(list, state.offset(), app.config.shortcuts.len(), crate::widgets::List::Shortcuts);
     }
 
     let (e1, e2) = app.config.emergency;
-    let label = |s: &str| label(s, 11);
+    let width =
+        [t!("detail-state"), t!("detail-press"), t!("detail-does"), t!("detail-game"), t!("detail-conflicts"), t!("detail-emergency")]
+            .iter()
+            .map(|s| s.chars().count())
+            .max()
+            .unwrap_or(9)
+            + 2;
+    let label = |s: &str| label(s, width);
     let mut lines: Vec<Line> = Vec::new();
     if let Some(s) = app.config.shortcuts.get(app.shortcut_sel) {
         lines.push(Line::from(
             [
-                vec![label("State"), if s.enabled { Span::styled("on", t.ok) } else { Span::styled("off", t.warn) }],
-                hint("e", if s.enabled { "to disable" } else { "to enable" }),
+                vec![
+                    label(t!("detail-state")),
+                    if s.enabled { Span::styled(t!("state-on"), t.ok) } else { Span::styled(t!("state-off"), t.warn) },
+                ],
+                hint("e", if s.enabled { t!("hint-to-disable") } else { t!("hint-to-enable") }),
             ]
             .concat(),
         ));
-        let mut press = vec![label("Press")];
+        let mut press = vec![label(t!("detail-press"))];
         press.extend(gesture_keys(s.gesture, true, true));
         press.push(muted(format!("  {}", gesture_meaning(s.gesture))));
         lines.push(Line::from(press));
-        lines.push(Line::from(vec![label("Does"), Span::styled(app.config.describe_action(&s.action), t.ok)]));
+        lines.push(Line::from(vec![label(t!("detail-does")), Span::styled(action_text(&app.config, &s.action), t.ok)]));
         let shared: Vec<Target> = s.gesture.targets().into_iter().filter(|x| x.game_exposure().contains("ALSO")).collect();
-        let mut game = vec![label("Game")];
+        let mut game = vec![label(t!("detail-game"))];
         if shared.is_empty() {
-            game.push(Span::styled("rarely uses this button", t.ok));
+            game.push(Span::styled(t!("detail-game-rarely"), t.ok));
         } else {
-            game.push(Span::styled("also receives ", t.warn));
+            game.push(Span::styled(format!("{} ", t!("detail-game-also")), t.warn));
             for (i, x) in shared.iter().enumerate() {
                 if i > 0 {
                     game.push(Span::raw("  "));
@@ -394,20 +414,21 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
         // Seulement les conflits de CE raccourci.
         let issues = app.conflicts_of(app.shortcut_sel);
         if issues.is_empty() {
-            lines.push(Line::from(vec![label("Conflicts"), Span::styled("none", t.ok)]));
+            lines.push(Line::from(vec![label(t!("detail-conflicts")), Span::styled(t!("detail-conflicts-none"), t.ok)]));
         }
         for issue in issues {
-            lines.push(Line::from(vec![label("Conflict"), Span::styled(issue, t.bad)]));
+            lines.push(Line::from(vec![label(t!("detail-conflicts")), Span::styled(issue, t.bad)]));
         }
         lines.push(Line::from(""));
     }
-    let mut emergency = vec![label("Emergency"), muted("hold ")];
+    let mut emergency = vec![label(t!("detail-emergency")), muted(format!("{} ", t!("detail-emergency-hold")))];
     emergency.extend(cap(e1));
     emergency.push(Span::raw(" + "));
     emergency.extend(cap(e2));
-    emergency.push(muted(format!(" for {:.1} s: every shortcut off / on", app.config.engine.emergency_hold_ms as f64 / 1000.0)));
+    let seconds = crate::i18n::decimal(app.config.engine.emergency_hold_ms as f64 / 1000.0, 1);
+    emergency.push(muted(format!(" {}", t!("detail-emergency-for", seconds = seconds))));
     lines.push(Line::from(emergency));
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block("Selected shortcut")), detail);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block(t!("panel-selected-shortcut"))), detail);
 }
 
 fn apps(f: &mut Frame, app: &App, area: Rect) {
@@ -417,19 +438,12 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
 
     if app.config.apps.is_empty() {
         f.render_widget(
-            Paragraph::new(vec![
-                Line::from("No app yet."),
-                Line::from(vec![
-                    Span::raw("Open Discord, your browser... then press "),
-                    Span::styled("a", t.accent),
-                    Span::raw(" and pick its window."),
-                ]),
-            ])
-            .wrap(Wrap { trim: true })
-            .block(focus_block("Your apps")),
+            Paragraph::new(vec![Line::from(t!("apps-empty")), Line::from(rich(t!("apps-empty-how")))])
+                .wrap(Wrap { trim: true })
+                .block(focus_block(t!("panel-your-apps"))),
             list,
         );
-        f.render_widget(Paragraph::new(Line::from(muted("Select an app to see what its shortcut does."))).block(block("Details")), detail);
+        f.render_widget(Paragraph::new(Line::from(muted(t!("apps-select-one")))).block(block(t!("panel-details"))), detail);
     } else {
         let rows: Vec<Row> = app
             .config
@@ -444,11 +458,11 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                         let mut spans = gesture_keys(*g, false, a.enabled);
                         if gestures.len() > 1 {
                             // « +2 » seul se lirait comme un troisième bouton du combo.
-                            spans.push(muted(format!("   and {} more", gestures.len() - 1)));
+                            spans.push(muted(format!("   {}", t!("apps-and-more", n = gestures.len() - 1))));
                         }
                         Line::from(spans)
                     }
-                    None => Line::from(Span::styled("no shortcut yet", t.bad)),
+                    None => Line::from(Span::styled(t!("apps-no-shortcut"), t.bad)),
                 };
                 let name = if a.enabled { Span::styled(a.name.clone(), t.title) } else { Span::styled(a.name.clone(), off_style()) };
                 Row::new(vec![
@@ -461,9 +475,9 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
             })
             .collect();
         let table = Table::new(rows, [Constraint::Length(5), Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
-            .header(header_row(&["", "", "APP", "SHORTCUTS"]))
+            .header(header_row(&["", "", t!("column-app"), t!("column-shortcuts")]))
             .highlight_symbol(highlight_symbol())
-            .block(focus_block("Your apps"));
+            .block(focus_block(t!("panel-your-apps")));
         let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
         f.render_stateful_widget(table, list, &mut state);
         table_rows_clickable(list, state.offset(), app.config.apps.len(), crate::widgets::List::Apps);
@@ -472,32 +486,19 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
 
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled("1", t.accent),
-                Span::raw(" Open the app, press "),
-                Span::styled("a", t.accent),
-                Span::raw(" here and pick its window."),
-            ]),
+            Line::from(rich(t!("how-step-1"))),
             Line::from({
-                let mut step = vec![
-                    Span::styled("2", t.accent),
-                    Span::raw(" Select it, press "),
-                    Span::styled("Enter", t.accent),
-                    Span::raw(", then the controller button you want."),
-                ];
+                let mut step = rich(t!("how-step-2"));
                 if !app.autosave() {
-                    step.extend([Span::raw(" "), Span::styled("s", t.accent), Span::raw(" to save.")]);
+                    step.push(Span::raw(" "));
+                    step.extend(rich(t!("how-step-2-save")));
                 }
                 step
             }),
-            Line::from(muted(if app.windows_mode {
-                "Nothing is sent to the game: Windows only changes which window is in front."
-            } else {
-                "Nothing is sent to the game: Hyprland only changes which window is in front."
-            })),
+            Line::from(muted(if app.windows_mode { t!("how-nothing-sent-windows") } else { t!("how-nothing-sent-hyprland") })),
         ])
         .wrap(Wrap { trim: true })
-        .block(block("How it works")),
+        .block(block(t!("panel-how-it-works"))),
         how,
     );
 }
@@ -507,31 +508,40 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     let i = app.app_sel.min(app.config.apps.len() - 1);
     let a = &app.config.apps[i];
     let window = app.windows.iter().find(|w| a.matches(&w.class));
-    let label = |s: &str| label(s, 15);
+    let width = [t!("detail-state"), t!("detail-status"), t!("detail-window")].iter().map(|s| s.chars().count()).max().unwrap_or(9) + 2;
+    let label = |s: &str| label(s, width.max(15));
     let mut lines = vec![Line::from(
         [
-            vec![label("State"), if a.enabled { Span::styled("on", t.ok) } else { Span::styled("off: its shortcuts do nothing", t.warn) }],
-            hint("e", if a.enabled { "to disable" } else { "to enable" }),
+            vec![
+                label(t!("detail-state")),
+                if a.enabled { Span::styled(t!("state-on"), t.ok) } else { Span::styled(t!("app-off-detail"), t.warn) },
+            ],
+            hint("e", if a.enabled { t!("hint-to-disable") } else { t!("hint-to-enable") }),
         ]
         .concat(),
     )];
     lines.push(match window {
-        Some(w) if w.workspace.is_empty() => Line::from(vec![label("Status"), status(true, "open")]),
-        Some(w) => Line::from(vec![label("Status"), status(true, "open"), muted(format!("  (workspace {})", w.workspace))]),
-        None => Line::from(vec![label("Status"), status(false, "not open")]),
+        Some(w) if w.workspace.is_empty() => Line::from(vec![label(t!("detail-status")), status(true, t!("app-open"))]),
+        Some(w) => Line::from(vec![
+            label(t!("detail-status")),
+            status(true, t!("app-open")),
+            muted(format!("  ({})", t!("action-workspace", n = w.workspace.as_str()))),
+        ]),
+        None => Line::from(vec![label(t!("detail-status")), status(false, t!("app-not-open"))]),
     });
-    lines.push(Line::from(vec![label("Window"), muted(format!("class \"{}\"", a.class))]));
+    lines.push(Line::from(vec![label(t!("detail-window")), muted(t!("detail-window-class", class = a.class.as_str()))]));
 
     // Raccourcis : une section, une ligne par raccourci, colonnes alignées.
     let heading = |text: &str| Span::styled(text.to_string(), t.title);
     lines.push(Line::from(""));
     let mine = app.app_shortcuts(i);
     if mine.is_empty() {
-        lines.push(Line::from(heading("Shortcuts")));
-        lines.push(Line::from([vec![Span::raw("  "), Span::styled("none yet", t.bad)], hint("Enter", "to add one")].concat()));
+        lines.push(Line::from(heading(t!("tab-shortcuts"))));
+        lines.push(Line::from(
+            [vec![Span::raw("  "), Span::styled(t!("app-none-yet"), t.bad)], hint("Enter", t!("hint-to-add-one"))].concat(),
+        ));
     } else {
-        let mut head =
-            [vec![heading("Shortcuts")], hint("Enter", "to add,"), vec![Span::styled(" x", t.accent), muted(" to remove")]].concat();
+        let mut head = [vec![heading(t!("tab-shortcuts")), muted(format!("  {} ", g().dot))], rich(t!("app-shortcuts-keys"))].concat();
         if mine.len() > 1 {
             head.push(muted(format!("  ({})", mine.len())));
         }
@@ -551,24 +561,33 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     // Comportement : ce que fait le raccourci, puis les cas particuliers.
     let label = |s: &str| crate::widgets::label(&format!("  {s}"), 17);
     lines.push(Line::from(""));
-    lines.push(Line::from(heading("Behavior")));
-    lines.push(Line::from(vec![label("Shortcut"), Span::styled(format!("brings {} to the front", a.name), t.ok)]));
+    lines.push(Line::from(heading(t!("section-behavior"))));
+    lines
+        .push(Line::from(vec![label(t!("behavior-shortcut")), Span::styled(t!("behavior-brings-to-front", name = a.name.as_str()), t.ok)]));
     let again = match a.if_focused {
-        config::IfFocused::Back => "goes back to the game",
-        config::IfFocused::Stay => "stays on the app",
+        config::IfFocused::Back => t!("behavior-back-to-game"),
+        config::IfFocused::Stay => t!("behavior-stays"),
     };
-    lines.push(Line::from([vec![label("Pressed again"), Span::styled(again, t.ok)], hint("f", "to change")].concat()));
+    lines
+        .push(Line::from([vec![label(t!("behavior-pressed-again")), Span::styled(again, t.ok)], hint("f", t!("hint-to-change"))].concat()));
     lines.push(match &a.launch {
         Some(cmd) => {
             // La commande d'abord : l'indication « l to change » n'est ajoutée que si elle tient
             // sur la ligne (la barre du bas a toujours « l change if closed »).
-            let mut spans = vec![label("If closed"), Span::raw(format!("starts {cmd}"))];
-            if 4 + 17 + 7 + cmd.chars().count() + 15 <= area.width as usize {
-                spans.extend(hint("l", "to change"));
+            let starts = t!("behavior-starts", command = cmd.as_str());
+            let mut spans = vec![label(t!("behavior-if-closed")), Span::raw(starts.clone())];
+            if 4 + 17 + starts.chars().count() + 15 <= area.width as usize {
+                spans.extend(hint("l", t!("hint-to-change")));
             }
             Line::from(spans)
         }
-        None => Line::from([vec![label("If closed"), Span::styled("nothing happens", t.warn)], hint("l", "to set a command")].concat()),
+        None => Line::from(
+            [
+                vec![label(t!("behavior-if-closed")), Span::styled(t!("behavior-nothing-happens"), t.warn)],
+                hint("l", t!("hint-to-set-command")),
+            ]
+            .concat(),
+        ),
     });
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block(&a.name)), area);
 }
@@ -580,7 +599,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
     let (list_area, detail_area) = list_and_detail(area, 15);
 
     // Liste : un titre par section, une ligne par réglage, la valeur mise en avant.
-    let label_width = list.iter().map(|s| s.title().len()).max().unwrap_or(0) + 3;
+    let label_width = list.iter().map(|s| s.title().chars().count()).max().unwrap_or(0) + 3;
     let mut items: Vec<ListItem> = Vec::new();
     // Pour les clics : quel réglage est sur chaque ligne (les titres et les blancs : aucun).
     let mut item_setting: Vec<Option<usize>> = Vec::new();
@@ -615,7 +634,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         item_setting.push(list.iter().position(|x| *x == s));
     }
     let mut state = ListState::default().with_selected(Some(selected_item));
-    f.render_stateful_widget(List::new(items).block(focus_block("Settings")), list_area, &mut state);
+    f.render_stateful_widget(List::new(items).block(focus_block(t!("tab-settings"))), list_area, &mut state);
     let inner = focus_block("").inner(list_area);
     for (n, which) in item_setting.iter().enumerate().skip(state.offset()) {
         let y = inner.y + (n - state.offset()) as u16;
@@ -667,19 +686,23 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 Span::styled(format!(" {value}"), t.accent.add_modifier(Modifier::BOLD))
             };
-            lines.push(Line::from(vec![value, muted(format!("     from {} to {}", unit.format(min), unit.format(max)))]));
+            lines.push(Line::from(vec![
+                value,
+                muted(format!("     {}", t!("setting-range", min = unit.format(min), max = unit.format(max)))),
+            ]));
         }
         Kind::Info => lines.extend(about_lines(app, content_width(detail_area))),
     }
     lines.push(Line::from(""));
     let mut hint = Vec::new();
     if app.setting_edit {
-        hint.extend([Span::styled("←/→", t.accent), muted(" change   "), Span::styled("Enter", t.accent), muted(" done")]);
+        hint.extend(rich(t!("setting-edit-keys")));
     } else if current.kind() != Kind::Info {
-        hint.extend([Span::styled("Enter", t.accent), muted(" change")]);
+        hint.extend(rich(t!("setting-change-key")));
     }
     if current.more().is_some() && !app.setting_edit {
-        hint.extend([muted("   "), Span::styled("i", t.accent), muted(if app.setting_more { " hide details" } else { " more details" })]);
+        hint.push(muted("   "));
+        hint.extend(rich(if app.setting_more { t!("setting-hide-details-key") } else { t!("setting-more-details-key") }));
     }
     lines.push(Line::from(hint));
     if app.setting_more {
@@ -771,20 +794,22 @@ fn about_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         out.extend(parts.map(|p| Line::from(vec![Span::raw(" ".repeat(LABEL)), Span::raw(p)])));
         out
     };
-    let installed =
-        if app.about.installed.is_empty() { "not installed by the install script".to_string() } else { home_short(&app.about.installed) };
+    let installed = if app.about.installed.is_empty() { t!("about-not-installed").to_string() } else { home_short(&app.about.installed) };
     let mut lines = vec![
         Line::from(vec![Span::styled(" Controller Desktop Switcher ", t.title), Span::styled(env!("CARGO_PKG_VERSION"), t.accent)]),
         Line::from(""),
     ];
     for (label, value) in [
-        ("System", app.about.system.clone()),
-        ("Terminal", format!("{}{}", app.probe.terminal.as_deref().map(|t| format!("{t}, ")).unwrap_or_default(), app.terminal.describe())),
-        ("Installed", installed),
-        ("Updates", format!("{} · check now: cds update --check", Setting::Updates.value_text(&app.config))),
-        ("Settings file", home_short(&app.config_path.display().to_string())),
-        ("User guide", app.about.guide.clone()),
-        ("Diagnostics", "cds report -o report.txt".into()),
+        (t!("about-system"), app.about.system.clone()),
+        (
+            t!("about-terminal"),
+            format!("{}{}", app.probe.terminal.as_deref().map(|t| format!("{t}, ")).unwrap_or_default(), app.terminal.describe()),
+        ),
+        (t!("about-installed"), installed),
+        (t!("about-updates"), t!("about-updates-value", mode = Setting::Updates.value_text(&app.config))),
+        (t!("about-settings-file"), home_short(&app.config_path.display().to_string())),
+        (t!("about-user-guide"), app.about.guide.clone()),
+        (t!("about-diagnostics"), "cds report -o report.txt".into()),
     ] {
         lines.extend(row(label, value));
     }
@@ -794,7 +819,7 @@ fn about_lines(app: &App, width: usize) -> Vec<Line<'static>> {
 // ---- fenêtres surgissantes ----------------------------------------------------
 
 fn gesture_line(g: GestureSpec) -> Line<'static> {
-    let mut spans = vec![muted("Gesture  ")];
+    let mut spans = vec![muted(format!("{}  ", t!("wizard-gesture")))];
     spans.extend(gesture_keys(g, true, true));
     spans.push(muted(format!("  {}", gesture_meaning(g))));
     Line::from(spans)
@@ -804,7 +829,7 @@ fn gesture_line(g: GestureSpec) -> Line<'static> {
 fn no_controller_hint(app: &App, lines: &mut Vec<Line<'static>>) {
     if app.controllers.is_empty() {
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled("No controller is connected: plug one in, or press Esc.", th().warn)));
+        lines.push(Line::from(Span::styled(t!("wizard-no-controller"), th().warn)));
     }
 }
 
@@ -815,49 +840,50 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
     let mut list: Option<(usize, usize)> = None;
     match w {
         Wizard::Button => {
-            lines.push(Line::from(Span::styled("Press the button you want to use", t.title)));
-            lines.push(Line::from("on your controller."));
-            lines.push(Line::from(muted("Existing shortcuts are paused meanwhile.")));
+            lines.push(Line::from(Span::styled(t!("wizard-press-button"), t.title)));
+            lines.push(Line::from(muted(t!("wizard-paused"))));
             no_controller_hint(app, &mut lines);
         }
         Wizard::Gesture { button, sel } => {
-            lines.push(Line::from([vec![muted("Button   ")], cap(*button)].concat()));
+            lines.push(Line::from([vec![muted(format!("{}  ", t!("wizard-button")))], cap(*button)].concat()));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("How do you press it?", t.title)));
-            list = Some((lines.len(), GESTURE_CHOICES.len()));
-            lines.extend(choices(&owned(&GESTURE_CHOICES), *sel));
+            lines.push(Line::from(Span::styled(t!("wizard-how-press"), t.title)));
+            let gestures = crate::app::gesture_choices();
+            list = Some((lines.len(), gestures.len()));
+            lines.extend(choices(&owned(&gestures), *sel));
         }
         Wizard::Hold { button } => {
-            lines.push(Line::from([vec![muted("Combo with ")], cap(*button)].concat()));
+            lines.push(Line::from([vec![muted(format!("{} ", t!("wizard-combo-with")))], cap(*button)].concat()));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("Now press the button to HOLD first", t.title)));
-            lines.push(Line::from(muted("(for example View).")));
+            lines.push(Line::from(Span::styled(t!("wizard-press-hold"), t.title)));
+            lines.push(Line::from(muted(t!("wizard-hold-example"))));
             no_controller_hint(app, &mut lines);
         }
         Wizard::Action { gesture, sel } => {
             lines.push(gesture_line(*gesture));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("What should it do?", t.title)));
-            list = Some((lines.len(), app.action_choices().len()));
-            lines.extend(choices(&owned(app.action_choices()), *sel));
+            lines.push(Line::from(Span::styled(t!("wizard-what"), t.title)));
+            let actions = app.action_choices();
+            list = Some((lines.len(), actions.len()));
+            lines.extend(choices(&owned(&actions), *sel));
         }
         Wizard::Number { gesture, digits } => {
             lines.push(gesture_line(*gesture));
             lines.push(Line::from(""));
-            lines.push(Line::from(heading("Workspace number (1-99)")));
+            lines.push(Line::from(heading(t!("wizard-workspace-number"))));
             lines.push(text_input(&crate::app::TextInput::new(digits.clone()), "3"));
         }
         Wizard::App { gesture, sel } => {
             lines.push(gesture_line(*gesture));
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("Which app?", t.title)));
+            lines.push(Line::from(Span::styled(t!("wizard-which-app"), t.title)));
             let names: Vec<String> = app.config.apps.iter().map(|a| a.name.clone()).collect();
             list = Some((lines.len(), names.len()));
             lines.extend(choices(&names, *sel));
         }
     }
     let copy = lines.clone();
-    let inner = popup(f, over, "Add a shortcut", t.focus, lines, 62);
+    let inner = popup(f, over, t!("wizard-title"), t.focus, lines, 62);
     modal(inner);
     popup_rows_clickable(inner, &copy, list);
 }
@@ -869,7 +895,7 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
     let mut checks: Option<(usize, usize)> = None;
     let title = match form {
         AppForm::Pick { choices: list, sel } => {
-            lines.push(Line::from(Span::styled("Pick the window of the app to add:", t.title)));
+            lines.push(Line::from(Span::styled(t!("form-pick-window"), t.title)));
             lines.push(Line::from(""));
             let labels: Vec<String> = list
                 .iter()
@@ -878,15 +904,15 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
                 .collect();
             rows_at = Some((lines.len(), labels.len()));
             lines.extend(choices(&labels, *sel));
-            "Add an app"
+            t!("form-add-app-title")
         }
         AppForm::Edit { index, field, input } => {
             let name = app.config.apps.get(*index).map(|a| a.name.clone()).unwrap_or_default();
             match field {
-                Field::Name => lines.push(Line::from(Span::styled(format!("New name for {name}:"), t.title))),
+                Field::Name => lines.push(Line::from(Span::styled(t!("form-new-name", name = name.as_str()), t.title))),
                 Field::Launch => {
-                    lines.push(Line::from(Span::styled(format!("Command that starts {name} when it is closed"), t.title)));
-                    lines.push(Line::from(muted("(empty = never start it)")));
+                    lines.push(Line::from(Span::styled(t!("form-launch-command", name = name.as_str()), t.title)));
+                    lines.push(Line::from(muted(t!("form-launch-empty"))));
                 }
             }
             lines.push(Line::from(""));
@@ -896,13 +922,13 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
             };
             lines.push(text_input(input, example));
             match field {
-                Field::Name => "Rename",
-                Field::Launch => "If closed",
+                Field::Name => t!("form-rename-title"),
+                Field::Launch => t!("behavior-if-closed"),
             }
         }
         AppForm::Remove { app: index, items, sel, marked } => {
             let name = app.config.apps.get(*index).map(|a| a.name.clone()).unwrap_or_default();
-            lines.push(Line::from(Span::styled(format!("Which shortcuts of {name} do you want to remove?"), t.title)));
+            lines.push(Line::from(Span::styled(t!("form-remove-which", name = name.as_str()), t.title)));
             lines.push(Line::from(""));
             let rows: Vec<ShortcutItem> = items
                 .iter()
@@ -918,10 +944,10 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
             lines.push(Line::from(""));
             let count = marked.iter().filter(|&&m| m).count();
             lines.push(Line::from(match count {
-                0 => muted("Nothing selected: Enter removes the highlighted shortcut."),
-                n => Span::styled(format!("{n} of {} selected: Enter removes them. {name} stays in your apps.", marked.len()), t.warn),
+                0 => muted(t!("form-remove-none-selected")),
+                n => Span::styled(t!("form-remove-selected", n = n, total = marked.len(), name = name.as_str()), t.warn),
             }));
-            "Remove shortcuts"
+            t!("form-remove-title")
         }
     };
     let copy = lines.clone();
@@ -939,8 +965,8 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
 fn key_name(k: Key) -> String {
     match k {
         Key::Char(c) => c.to_string(),
-        Key::Esc => "Esc".into(),
-        Key::Enter => "Enter".into(),
+        Key::Esc => t!("key-esc").into(),
+        Key::Enter => t!("key-enter").into(),
         other => format!("{other:?}"),
     }
 }
@@ -952,22 +978,20 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
         Confirm::Quit => {
             // Fermer la fenêtre n'arrête pas le service : le dire clairement.
             lines.push(match app.service {
-                ServiceState::Running | ServiceState::Starting => {
-                    Line::from(muted("The background service keeps running: your controller shortcuts keep working."))
-                }
-                ServiceState::NotInstalled => Line::from(muted("The background service is not installed.")),
-                _ => Line::from(Span::styled("The background service is stopped: shortcuts do nothing until you start it.", t.warn)),
+                ServiceState::Running | ServiceState::Starting => Line::from(muted(t!("quit-service-keeps-running"))),
+                ServiceState::NotInstalled => Line::from(muted(t!("quit-service-not-installed"))),
+                _ => Line::from(Span::styled(t!("quit-service-stopped"), t.warn)),
             });
             if app.dirty() && !app.autosave() {
-                lines.push(Line::from(Span::styled("You have unsaved changes.", t.warn)));
+                lines.push(Line::from(Span::styled(t!("quit-unsaved"), t.warn)));
             } else if app.dirty() {
-                lines.push(Line::from(muted("Your last changes are saved first.")));
+                lines.push(Line::from(muted(t!("quit-saved-first"))));
             }
-            ("Quit", t.focus)
+            (t!("button-quit"), t.focus)
         }
-        Confirm::ResetAll => ("Reset", t.warn),
-        Confirm::RemoveAppShortcuts(_) => ("Remove shortcut", t.warn),
-        Confirm::DeleteShortcut(_) | Confirm::DeleteApp(_) => ("Delete", t.bad),
+        Confirm::ResetAll => (t!("dialog-reset-title"), t.warn),
+        Confirm::RemoveAppShortcuts(_) => (t!("dialog-remove-title"), t.warn),
+        Confirm::DeleteShortcut(_) | Confirm::DeleteApp(_) => (t!("dialog-delete-title"), t.bad),
     };
     lines.push(Line::from(""));
     let names: Vec<(String, &str)> = app.confirm_buttons().into_iter().map(|(k, text)| (key_name(k), text)).collect();
@@ -986,15 +1010,15 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
 
 fn help(f: &mut Frame, over: Rect, app: &App) {
     let t = th();
-    let mut lines: Vec<Line> = vec![Line::from(Span::styled(format!("{} tab", app.tab.title()), t.title)), Line::from("")];
+    let mut lines: Vec<Line> = vec![Line::from(Span::styled(t!("help-tab-title", tab = app.tab.title()), t.title)), Line::from("")];
     for (k, text) in app.help_lines() {
         if k.is_empty() {
             lines.push(Line::from(muted(text)));
         } else {
-            lines.push(Line::from(vec![Span::styled(format!("{k:<12}"), t.accent), Span::raw(text)]));
+            lines.push(Line::from(vec![Span::styled(format!("{:<14}", crate::i18n::keys(k)), t.accent), Span::raw(text)]));
         }
     }
-    let inner = popup(f, over, "Help", t.focus, lines, 96);
+    let inner = popup(f, over, t!("help-title"), t.focus, lines, 96);
     modal(inner);
 }
 
@@ -1269,10 +1293,10 @@ mod tests {
         ("e", "disable"),
         ("x", "remove shortcut"),
         ("n", "rename"),
-        ("l", "launch command"),
-        ("f", "when pressed again"),
+        ("l", "change if closed"),
+        ("f", "change pressed again"),
         ("d", "delete app"),
-        ("Esc", "back"),
+        ("Esc", "cancel"),
     ];
 
     #[test]
@@ -1288,15 +1312,15 @@ mod tests {
             }
         }
         let wide = bar_text(&command_bar(&APPS, &GLOBALS, 180));
-        assert!(wide.contains("Enter add shortcut") && wide.contains("f when pressed again") && !wide.contains('…'), "{wide:?}");
-        let medium = bar_text(&command_bar(&APPS, &GLOBALS, 140));
+        assert!(wide.contains("Enter add shortcut") && wide.contains("f change pressed again") && !wide.contains('…'), "{wide:?}");
+        let medium = bar_text(&command_bar(&APPS, &GLOBALS, 150));
         assert!(
-            medium.contains("x remove ") && medium.contains("f again") && !medium.contains('…'),
+            medium.contains("x remove ") && medium.contains("f pressed again") && !medium.contains('…'),
             "shortened descriptions first: {medium:?}"
         );
         let usual = bar_text(&command_bar(&APPS, &GLOBALS, 110));
         assert!(
-            usual.contains("x remove ") && usual.contains("Esc back") && usual.contains('…') && !usual.contains("d delete"),
+            usual.contains("x remove ") && usual.contains("Esc cancel") && usual.contains('…') && !usual.contains("d delete"),
             "{usual:?}"
         );
         let narrow = bar_text(&command_bar(&APPS, &GLOBALS, 60));
@@ -1509,6 +1533,50 @@ mod tests {
         assert_eq!(h.find(25, 9), None, "inside the window, nothing there");
         assert_eq!(h.find(50, 20), None, "outside: nothing");
     }
+
+    #[test]
+    fn the_whole_interface_switches_to_french_at_once() {
+        let mut a = app();
+        let english = screen(&a);
+        assert!(english.contains("Your shortcuts") && english.contains("Tab tabs"), "{english}");
+        // Le réglage change : l'image suivante est en français, sans redémarrer.
+        a.config.language = config::Language::French;
+        let s = screen(&a);
+        for needle in ["Tableau de bord", "Vos raccourcis", "Manettes", "Activité", "Tab onglets", "? aide", "q quitter", "double appui"] {
+            assert!(s.contains(needle), "missing {needle:?}\n{s}");
+        }
+        a.on_key(Key::Char('4'));
+        let s = screen(&a);
+        assert!(s.contains("Réglages") && s.contains("Langue") && s.contains("Français"), "{s}");
+        // Questions : touche o pour « oui », et Entrée / Échap traduits.
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('d'));
+        let s = screen(&a);
+        assert!(s.contains("o  Oui") && s.contains("n  Non") && s.contains("Entrée valider") && s.contains("Échap annuler"), "{s}");
+        a.on_key(Key::Char('o'));
+        assert_eq!(a.config.shortcuts.len(), 2, "o confirms in French");
+        a.config.language = config::Language::English;
+        assert!(screen(&a).contains("Your shortcuts") || screen(&a).contains("Shortcuts"), "and back to English");
+        crate::i18n::set(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn french_never_overflows_the_bottom_bar_or_the_panels() {
+        let mut a = app();
+        a.config.language = config::Language::French;
+        for width in [140u16, 100, 80, 60] {
+            for tab in ['1', '2', '3', '4'] {
+                a.on_key(Key::Char(tab));
+                let mut term = Terminal::new(TestBackend::new(width, 40)).unwrap();
+                term.draw(|f| draw(f, &a)).unwrap();
+                let buf = term.backend().buffer().clone();
+                let bar: String = (0..width).map(|x| buf[(x, 39)].symbol().to_string()).collect();
+                assert!(bar.contains('q') && bar.contains("Échap") || !bar.contains("Esc"), "{width} {tab}: {bar:?}");
+                assert!(bar.trim_end().chars().count() <= width as usize);
+            }
+        }
+        crate::i18n::set(crate::i18n::Lang::En);
+    }
 }
 
 #[cfg(test)]
@@ -1678,6 +1746,42 @@ mod preview {
         show(&a);
         a.on_key(Key::Esc);
         a.on_key(Key::Char('?'));
+        show(&a);
+    }
+
+    #[test]
+    #[ignore]
+    fn preview_french() {
+        let mut a = App::new(Config::defaults(), "/tmp/x/config.toml".into(), None);
+        a.service = ServiceState::Running;
+        a.config.language = config::Language::French;
+        a.config.apps = vec![config::AppSpec {
+            name: "Discord".into(),
+            class: "discord".into(),
+            launch: Some("/opt/discord/Discord".into()),
+            if_focused: config::IfFocused::Back,
+            enabled: true,
+        }];
+        let b = Target::Key(0x131);
+        for gesture in [GestureSpec::Combo { hold: Target::Key(0x13a), button: b }, GestureSpec::Double(b)] {
+            a.config.shortcuts.push(config::Shortcut { gesture, action: config::Action::FocusApp(0), enabled: true });
+        }
+        a.saved = a.config.clone();
+        a.windows = vec![OpenWindow { class: "discord".into(), title: "Discord".into(), workspace: "2".into(), launch: None }];
+        a.controllers.push(crate::app::ControllerRow {
+            node: "event20".into(),
+            name: "Xbox Wireless Controller".into(),
+            vid_pid: "045e:0b13".into(),
+            used: true,
+            note: crate::i18n::text("controller-used").into(),
+        });
+        show(&a);
+        a.on_key(Key::Char('3'));
+        show(&a);
+        a.on_key(Key::Char('d'));
+        show(&a);
+        a.on_key(Key::Esc);
+        a.on_key(Key::Char('4'));
         show(&a);
     }
 

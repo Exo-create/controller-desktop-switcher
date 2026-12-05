@@ -182,16 +182,16 @@ pub fn controller_rows(cfg: &Config) -> Vec<ControllerRow> {
                 let missing: Vec<String> =
                     cfg.unavailable_on(&d.sysfs.keys, &d.sysfs.abs).iter().map(|s| crate::app::describe_gesture(s.gesture)).collect();
                 if missing.is_empty() {
-                    "used".into()
+                    t!("controller-used").into()
                 } else {
-                    format!("used · not available here: {}", missing.join(", "))
+                    t!("controller-used-missing", buttons = missing.join(", "))
                 }
             } else if d.is_virtual && cfg.ignore_virtual {
-                "ignored: virtual controller (Steam Input...)".into()
+                t!("controller-ignored-virtual").into()
             } else if !d.readable {
-                "ignored: missing permissions (see cds-probe info)".into()
+                t!("controller-ignored-permissions").into()
             } else {
-                "ignored: not in [controllers] only".into()
+                t!("controller-ignored-only").into()
             };
             ControllerRow {
                 node: d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),

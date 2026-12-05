@@ -1,5 +1,7 @@
 //! cds : interface en terminal de Controller Desktop Switcher.
 
+#[macro_use]
+mod i18n;
 mod app;
 #[cfg(any(target_os = "linux", windows))]
 mod cli;
@@ -45,16 +47,15 @@ fn run() -> Result<(), String> {
     use app::{App, Key, Service};
     use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
-    let path = config::platform_path().ok_or("cannot find the configuration folder (HOME or APPDATA is not set)")?;
+    // Langue du système d'abord : elle sert même si le fichier de réglages est illisible.
+    let system_lang = i18n::system();
+    i18n::set(system_lang);
+    let path = config::platform_path().ok_or_else(|| t!("error-no-config-folder").to_string())?;
     let (cfg, note) = match config::load(&path) {
         Ok(l) => (l.config, l.note),
-        Err(e) => (
-            config::Config::platform_defaults(),
-            Some(format!(
-                "Your settings file has an error, so the defaults are shown ({e}). Saving replaces it; the old file is kept as .bak."
-            )),
-        ),
+        Err(e) => (config::Config::platform_defaults(), Some(t!("notice-settings-error", error = e))),
     };
+    i18n::set(i18n::resolve(cfg.language, system_lang));
 
     cli::auto_update_before_ui(&cfg);
 
@@ -62,18 +63,15 @@ fn run() -> Result<(), String> {
     app.probe = fonts::probe();
     // Avant d'ouvrir l'interface : la question au terminal (fond clair ou sombre) passe par le clavier.
     app.terminal = theme::Terminal::detect();
+    app.system_lang = system_lang;
+    i18n::set(app.lang());
     app.about = about();
     app.windows_mode = cfg!(windows);
     let service = system::PlatformService::default();
     if app.notice.is_none() {
         match service.state() {
-            app::ServiceState::Stopped => app.notify(
-                notify::Level::Warning,
-                "The service is not running, so your controller does nothing yet. Press t on the dashboard to start it.",
-            ),
-            app::ServiceState::NotInstalled => {
-                app.notify(notify::Level::Warning, "The background service is not installed: see INSTALL.md.")
-            }
+            app::ServiceState::Stopped => app.notify(notify::Level::Warning, t!("notice-startup-service-stopped")),
+            app::ServiceState::NotInstalled => app.notify(notify::Level::Warning, t!("notice-startup-not-installed")),
             _ => {}
         }
     }
@@ -106,6 +104,8 @@ fn run() -> Result<(), String> {
     let mut last_click: Option<(Instant, u16, u16)> = None;
     let result = (|| -> Result<(), String> {
         while !app.quit {
+            // Langue du moment (le réglage peut changer d'une touche à l'autre) : messages compris.
+            i18n::set(app.lang());
             if app.service_check.is_some() && last_service.elapsed() >= CHECK_REFRESH {
                 app.on_service_state(service.state(), Instant::now());
                 last_service = Instant::now();
@@ -263,8 +263,7 @@ fn about() -> app::About {
             .and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
             .unwrap_or_else(|| "Linux".into());
         let packaged = "/usr/share/doc/controller-desktop-switcher/USER_GUIDE.md";
-        let guide =
-            if std::path::Path::new(packaged).exists() { packaged.to_string() } else { "docs/USER_GUIDE.md in the repository".into() };
+        let guide = if std::path::Path::new(packaged).exists() { packaged.to_string() } else { t!("about-guide-in-repo").into() };
         (os, guide)
     };
     app::About { system, installed, guide }
@@ -272,22 +271,22 @@ fn about() -> app::About {
 
 #[cfg(any(target_os = "linux", windows))]
 fn main() {
-    use clap::Parser;
-
     let args: Vec<String> = std::env::args().collect();
     // Autocomplétion : appelée à chaque Tab par le shell, avant toute analyse.
     if args.get(1).map(String::as_str) == Some("__complete") {
+        cli::set_language();
         print!("{}", complete::run(&args[2..]));
         return;
     }
-    let code = match cli::Cli::parse().command {
+    cli::set_language();
+    let code = match cli::parse().command {
         None | Some(cli::Cmd::Ui) => run().map(|()| 0),
         Some(cmd) => cli::run(cmd),
     };
     match code {
         Ok(code) => std::process::exit(code),
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("{} {e}", t!("cli-error-prefix"));
             std::process::exit(1);
         }
     }
