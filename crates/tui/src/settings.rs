@@ -5,7 +5,9 @@
 //! l'autre système restent dans le fichier (une configuration copiée d'un système à
 //! l'autre est conservée telle quelle), elles ne sont simplement ni montrées ni utilisées.
 
-use config::{Colors as ColorChoice, Config, Cycle, Language as LanguageChoice, Look as LookStyle, UpdateMode, WindowsInput};
+use config::{
+    Colors as ColorChoice, Config, Cycle, Language as LanguageChoice, Look as LookStyle, UpdateChannel as Channel, UpdateMode, WindowsInput,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -40,6 +42,7 @@ pub enum Setting {
     Mouse,
     Autosave,
     Updates,
+    UpdateChannel,
     DoubleClick,
     EmergencyHold,
     Cooldown,
@@ -98,7 +101,7 @@ const fn choice(label: &'static str, text: &'static str) -> Choice {
 /// Réglages listés, dans l'ordre d'affichage, pour ce système.
 pub fn visible(windows: bool) -> Vec<Setting> {
     use Setting::*;
-    let mut list = vec![Language, Colors, Look, Mouse, Autosave, Updates, DoubleClick, EmergencyHold, Cooldown, RateLimit];
+    let mut list = vec![Language, Colors, Look, Mouse, Autosave, Updates, UpdateChannel, DoubleClick, EmergencyHold, Cooldown, RateLimit];
     if windows {
         list.extend([ControllerInput, FocusAssist]);
     } else {
@@ -113,7 +116,7 @@ impl Setting {
         use Setting::*;
         match self {
             Language | Colors | Look | Mouse => Section::Interface,
-            Autosave | Updates => Section::General,
+            Autosave | Updates | UpdateChannel => Section::General,
             DoubleClick | EmergencyHold => Section::Controller,
             Cooldown | RateLimit => Section::Behavior,
             Workspaces | SteamCopies => Section::Linux,
@@ -131,6 +134,7 @@ impl Setting {
             Mouse => t!("setting-mouse"),
             Autosave => t!("setting-autosave"),
             Updates => t!("setting-updates"),
+            UpdateChannel => t!("setting-update-channel"),
             DoubleClick => t!("setting-double-click"),
             EmergencyHold => t!("setting-emergency"),
             Cooldown => t!("setting-cooldown"),
@@ -153,6 +157,7 @@ impl Setting {
             Mouse => t!("setting-mouse-summary"),
             Autosave => t!("setting-autosave-summary"),
             Updates => t!("setting-updates-summary"),
+            UpdateChannel => t!("setting-update-channel-summary"),
             DoubleClick => t!("setting-double-click-summary"),
             EmergencyHold => t!("setting-emergency-summary"),
             Cooldown => t!("setting-cooldown-summary"),
@@ -175,6 +180,7 @@ impl Setting {
             Mouse => t!("setting-mouse-more"),
             Autosave => t!("setting-autosave-more"),
             Updates => t!("setting-updates-more"),
+            UpdateChannel => t!("setting-update-channel-more"),
             DoubleClick => t!("setting-double-click-more"),
             EmergencyHold => t!("setting-emergency-more"),
             Cooldown => t!("setting-cooldown-more"),
@@ -221,6 +227,10 @@ impl Setting {
                     choice(t!("choice-auto"), t!("choice-updates-auto-linux"))
                 },
             ]),
+            UpdateChannel => Kind::Choices(vec![
+                choice(t!("choice-channel-stable"), t!("choice-channel-stable-text")),
+                choice(t!("choice-channel-dev"), t!("choice-channel-dev-text")),
+            ]),
             DoubleClick => Kind::Number { min: 150, max: 600, step: 25, unit: Unit::Ms },
             EmergencyHold => Kind::Number { min: 1000, max: 10_000, step: 500, unit: Unit::Seconds },
             Cooldown => Kind::Number { min: 0, max: 3000, step: 100, unit: Unit::Ms },
@@ -252,6 +262,7 @@ impl Setting {
             Look => LookStyle::ALL.iter().position(|l| *l == cfg.look).unwrap_or(0),
             Mouse => usize::from(!cfg.mouse),
             Autosave => usize::from(cfg.autosave),
+            UpdateChannel => usize::from(cfg.update_channel == Channel::Dev),
             Updates => match cfg.updates {
                 UpdateMode::Off => 0,
                 UpdateMode::Ask => 1,
@@ -289,6 +300,7 @@ impl Setting {
             Mouse => cfg.mouse = index == 0,
             Autosave => cfg.autosave = index == 1,
             Updates => cfg.updates = UpdateMode::ALL[index],
+            UpdateChannel => cfg.update_channel = Channel::ALL[index],
             Workspaces => cfg.cycle = [Cycle::Monitor, Cycle::All][index],
             SteamCopies => cfg.ignore_virtual = index == 0,
             ControllerInput => cfg.windows_input = [WindowsInput::XInput, WindowsInput::RawInput][index],

@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 `install.ps1`:
 
-1. runs `git pull`;
+1. checks out the latest release (tag `vX.Y.Z`; `-Dev`: the latest commit of `main`; `-Here`: the folder as it is);
 2. installs Rust for your user if it is missing (with winget, the GNU toolchain: no Visual Studio, no administrator rights; about 300 MB);
 3. builds the programs (a few minutes the first time);
 4. installs them for your user, adds `cds` to your PATH, a Start menu entry and tab completion in PowerShell;
@@ -61,7 +61,7 @@ Click another window, press buttons, wait for the result. `PASSED` means it work
 cds update
 ```
 
-It asks git for the latest commit of `main` (`git ls-remote` in your clone) and, if there is something new, runs `install.ps1` from your clone again: `git pull`, build, replace the programs, restart the service if it was running. Your settings are kept. Running `.\install.ps1` in the clone does the same.
+It asks git for the latest release (`git ls-remote --tags` in your clone) and, if it is newer than yours, runs `install.ps1` from your clone again: check out that release, build, replace the programs, restart the service if it was running. Your settings are kept. Running `.\install.ps1` in the clone does the same. To follow every commit of `main` instead: `cds config channel dev` (once: `cds update --dev`, or `.\install.ps1 -Dev`).
 
 To choose how updates happen: `cds config updates off | ask | auto` (or `cds` → Settings → General → Automatic updates). With `auto`, Windows updates **silently at every sign-in**: once the service has started, git is asked for a new commit and, if there is one, `install.ps1` runs in the background, without a window and at low priority, then restarts the service. Details go to `%LOCALAPPDATA%\controller-desktop-switcher\update.log`.
 
@@ -95,7 +95,7 @@ cd controller-desktop-switcher
 ./install.sh
 ```
 
-`install.sh` asks for your password **once, at the start**: a single `sudo` command starts right away, installs any missing build tool, then waits for the end of the build to install the package (no other password prompt, however long the build takes). Meanwhile it updates the clone (`git pull`) and builds a real pacman package with `makepkg` as your user (the build runs the test suite). Then it restarts the user service and opens `cds`. It also remembers where the clone is, for `cds update`.
+`install.sh` asks for your password **once, at the start**: a single `sudo` command starts right away, installs any missing build tool, then waits for the end of the build to install the package (no other password prompt, however long the build takes). Meanwhile it checks out the latest release in the clone (tag `vX.Y.Z`; `./install.sh --dev`: the latest commit of `main`; `--here`: the folder as it is) and builds a real pacman package with `makepkg` as your user (the build runs the test suite). Then it restarts the user service and opens `cds`. It also remembers where the clone is, for `cds update`.
 
 What the package installs:
 
@@ -115,7 +115,7 @@ What the package installs:
 cds update
 ```
 
-It asks git for the latest commit of `main` (`git ls-remote` in your clone, with your usual git access: SSH key or HTTPS credentials) and compares it with the installed package. If there is something new, it runs `install.sh` from your clone again (your password is asked once). Running `./install.sh` in the clone does the same.
+It asks git for the latest release (`git ls-remote --tags` in your clone, with your usual git access: SSH key or HTTPS credentials) and, if it is newer than the installed version, runs `install.sh` from your clone again (your password is asked once). Running `./install.sh` in the clone does the same. To follow every commit of `main` instead: `cds config channel dev` (once: `cds update --dev`, or `./install.sh --dev`).
 
 To choose how updates happen: `cds config updates off | ask | auto` (or `cds` → Settings → General → Automatic updates). On Linux, `auto` installs without asking when `cds` opens; it cannot be fully silent, because installing a package needs your password (`pacman`).
 
@@ -141,5 +141,6 @@ cargo build --release --locked
 | --- | --- |
 | `cds` shows `SERVICE NOT INSTALLED` | the package is not installed: `pacman -Q controller-desktop-switcher` |
 | `SERVICE OFF` after login | `systemctl --user status cds-daemon`; start it with `t` in `cds` |
-| `git pull` refuses (local changes) | `git status`; `git stash`, then `./install.sh` again |
+| git refuses to change version (local changes) | `git status`; `git stash`, then `./install.sh` again |
+| After an install, `git pull` says "not on a branch" | normal: the clone is on the release tag. `git switch main` to work on main (`./install.sh --dev` does it too) |
 | Controller "missing permissions" | `cds-probe info <N>`; log out and back in after plugging it the first time |

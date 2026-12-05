@@ -2,11 +2,15 @@
 //! (GitHub, GitLab…) : le programme se construit depuis la copie du dépôt (`git clone`)
 //! d'où le script d'installation a été lancé.
 //!
-//! 1. `git ls-remote origin main` dans cette copie (avec l'accès git de l'utilisateur :
-//!    clé SSH ou identifiants HTTPS) donne le dernier commit ;
-//! 2. on le compare au commit installé (Linux : version du paquet pacman ;
-//!    Windows : fichier `installed-commit` écrit par `install.ps1`) ;
-//! 3. s'il est différent, le script d'installation refait `git pull`, construit et installe
+//! Deux canaux :
+//! - **stable** (par défaut) : `git ls-remote --tags origin` dans cette copie (avec l'accès git
+//!   de l'utilisateur : clé SSH ou identifiants HTTPS) donne la dernière release (tag `vX.Y.Z`,
+//!   préversions ignorées) ; elle n'est proposée que si elle est plus récente que la version
+//!   qui tourne (jamais de retour en arrière depuis une version de développement) ;
+//! - **dev** : `git ls-remote origin main` donne le dernier commit, comparé au commit installé
+//!   (Linux : version du paquet pacman ; Windows : fichier `installed-commit` écrit par `install.ps1`).
+//!
+//! S'il y a mieux, le script d'installation récupère la release (ou `main`), construit et installe
 //!    (Linux : `install.sh`, `pacman` demande le mot de passe ; Windows : `install.ps1`,
 //!    pour l'utilisateur seul, sans droits administrateur).
 //!
@@ -62,11 +66,65 @@ impl std::fmt::Display for UpdateError {
 
 impl std::error::Error for UpdateError {}
 
+/// Ce que suivent les mises à jour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// Les releases publiées (tags `vX.Y.Z`).
+    Stable,
+    /// Chaque nouveau commit de `main`.
+    Dev,
+}
+
+impl Channel {
+    /// Argument du script d'installation pour ce canal.
+    fn script_arg(self) -> Option<&'static str> {
+        match self {
+            Channel::Stable => None,
+            Channel::Dev => Some(if cfg!(windows) { "-Dev" } else { "--dev" }),
+        }
+    }
+}
+
 /// Résultat d'une vérification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
-    UpToDate { current: String },
-    Available { current: String, latest: String },
+    UpToDate {
+        current: String,
+    },
+    Available {
+        current: String,
+        latest: String,
+    },
+    /// Canal stable, mais aucune release n'est encore publiée.
+    NoRelease {
+        current: String,
+    },
+}
+
+/// Version « X.Y.Z » (avec ou sans « v ») → nombres comparables ; `None` pour une préversion
+/// (« 1.0.0-rc1 ») ou tout autre texte.
+pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');
+    let mut next = || parts.next()?.parse::<u64>().ok();
+    let version = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(version)
+}
+
+/// `git ls-remote --tags --refs origin` : dernière release (tag `vX.Y.Z`, préversions ignorées).
+pub fn parse_release_tags(text: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|l| l.split_once('\t')?.1.trim().strip_prefix("refs/tags/").map(str::to_string))
+        .filter_map(|tag| parse_version(&tag).filter(|_| tag.starts_with('v')).map(|v| (v, tag)))
+        .max_by_key(|(v, _)| *v)
+        .map(|(_, tag)| tag)
+}
+
+/// Une release est-elle plus récente que la version qui tourne ?
+pub fn release_is_newer(release: &str, running: &str) -> bool {
+    match (parse_version(release), parse_version(running)) {
+        (Some(r), Some(c)) => r > c,
+        _ => false,
+    }
 }
 
 // ---- parties pures --------------------------------------------------------
@@ -269,22 +327,39 @@ pub fn latest_commit(dir: &Path, background: bool) -> Result<String, UpdateError
         .ok_or_else(|| UpdateError::Failed(format!("branch {BRANCH} not found on the remote of {}", dir.display())))
 }
 
-/// Compare la version installée au dernier commit de `main` ; renvoie aussi la copie du dépôt.
-pub fn check(background: bool) -> Result<(Check, PathBuf), UpdateError> {
+/// Dernière release publiée sur le dépôt d'origine de la copie `dir` (`None` : aucune).
+pub fn latest_release(dir: &Path, background: bool) -> Result<Option<String>, UpdateError> {
+    let dir_text = dir.to_string_lossy();
+    let out = git(&["-C", &dir_text, "ls-remote", "--tags", "--refs", "origin", "v*"], CHECK_TIMEOUT, background)?
+        .map_err(|stderr| classify_git_error(&stderr, dir))?;
+    Ok(parse_release_tags(&out))
+}
+
+/// Compare la version installée à ce que suit le canal ; renvoie aussi la copie du dépôt.
+pub fn check(background: bool, channel: Channel) -> Result<(Check, PathBuf), UpdateError> {
     let (current, installed) = installed()?;
     let dir = source_dir()?;
-    let latest = latest_commit(&dir, background)?;
-    let short: String = latest.chars().take(7).collect();
-    let check = if same_commit(&installed, &latest) {
-        Check::UpToDate { current }
-    } else {
-        Check::Available { current, latest: format!("{BRANCH} @ {short}") }
+    let check = match channel {
+        Channel::Stable => match latest_release(&dir, background)? {
+            None => Check::NoRelease { current },
+            Some(tag) if release_is_newer(&tag, env!("CARGO_PKG_VERSION")) => Check::Available { current, latest: tag },
+            Some(_) => Check::UpToDate { current },
+        },
+        Channel::Dev => {
+            let latest = latest_commit(&dir, background)?;
+            let short: String = latest.chars().take(7).collect();
+            if same_commit(&installed, &latest) {
+                Check::UpToDate { current }
+            } else {
+                Check::Available { current, latest: format!("{BRANCH} @ {short}") }
+            }
+        }
     };
     Ok((check, dir))
 }
 
 /// Lance le script d'installation de la copie `dir` en mode mise à jour, dans ce terminal.
-pub fn run_install_script(dir: &Path) -> Result<(), UpdateError> {
+pub fn run_install_script(dir: &Path, channel: Channel) -> Result<(), UpdateError> {
     let script = dir.join(INSTALL_SCRIPT);
     let status = if cfg!(windows) {
         // Script de la copie du dépôt de l'utilisateur ; « Bypass » ne vaut que pour ce lancement
@@ -293,10 +368,11 @@ pub fn run_install_script(dir: &Path) -> Result<(), UpdateError> {
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(&script)
             .arg("-Update")
+            .args(channel.script_arg())
             .current_dir(dir)
             .status()
     } else {
-        Command::new(&script).arg("--update").current_dir(dir).status()
+        Command::new(&script).arg("--update").args(channel.script_arg()).current_dir(dir).status()
     }
     .map_err(|e| UpdateError::Failed(format!("cannot run {}: {e}", script.display())))?;
     if status.success() {
@@ -310,7 +386,7 @@ pub fn run_install_script(dir: &Path) -> Result<(), UpdateError> {
 /// (les compilateurs lancés par le script en héritent), et rend la main tout de suite.
 /// Sa sortie va dans `output`.
 #[cfg(windows)]
-pub fn spawn_background_update(dir: &Path, output: &Path) -> Result<(), UpdateError> {
+pub fn spawn_background_update(dir: &Path, output: &Path, channel: Channel) -> Result<(), UpdateError> {
     use std::os::windows::process::CommandExt;
     /// `IDLE_PRIORITY_CLASS` : ne prend que le processeur que personne d'autre n'utilise.
     const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
@@ -324,6 +400,7 @@ pub fn spawn_background_update(dir: &Path, output: &Path) -> Result<(), UpdateEr
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(dir.join(INSTALL_SCRIPT))
         .arg("-Update")
+        .args(channel.script_arg())
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(fail)?)
@@ -335,6 +412,30 @@ pub fn spawn_background_update(dir: &Path, output: &Path) -> Result<(), UpdateEr
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn releases_are_tags_and_never_go_back() {
+        assert_eq!(parse_version("v0.12.0"), Some((0, 12, 0)));
+        assert_eq!(parse_version("1.2.3"), Some((1, 2, 3)));
+        assert_eq!(parse_version("v1.0.0-rc1"), None, "pre-release");
+        assert_eq!(parse_version("v1.0"), None);
+        assert_eq!(parse_version("v1.0.0.1"), None);
+        let remote = "aaaaaaa\trefs/tags/v0.9.0\nbbbbbbb\trefs/tags/v0.12.0\ncccccc1\trefs/tags/v0.10.3\nddddddd\trefs/tags/v1.0.0-rc1\neeeeeee\trefs/tags/nightly\n";
+        assert_eq!(parse_release_tags(remote).as_deref(), Some("v0.12.0"), "highest version, not the last line");
+        assert_eq!(parse_release_tags("aaaaaaa\trefs/tags/v0.9.0\nbbbbbbb\trefs/tags/v0.10.0\n").as_deref(), Some("v0.10.0"), "0.10 > 0.9");
+        assert_eq!(parse_release_tags(""), None, "no release yet");
+        assert!(release_is_newer("v0.12.0", "0.11.0"));
+        assert!(!release_is_newer("v0.12.0", "0.12.0"), "same version: up to date (even a development build of it)");
+        assert!(!release_is_newer("v0.11.0", "0.12.0"), "never back to an older release");
+        assert!(!release_is_newer("garbage", "0.12.0"));
+    }
+
+    #[test]
+    fn the_channel_reaches_the_install_script() {
+        assert_eq!(Channel::Stable.script_arg(), None);
+        assert!(Channel::Dev.script_arg().is_some_and(|a| a.ends_with("ev")));
+    }
+
     use super::*;
 
     #[test]

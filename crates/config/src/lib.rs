@@ -58,6 +58,8 @@ input = "xinput"
 # "auto": Windows, at sign-in, in the background at low priority, silently;
 #         Linux, when cds opens, without asking (pacman still asks your password).
 mode = "off"
+# "stable": install only published releases (tags vX.Y.Z). "dev": every new commit on main.
+channel = "stable"
 
 # Applications that a shortcut can show (easier to add from the cds interface, Apps tab).
 # class: the window class (see "hyprctl clients"); a trailing * matches any class starting with it.
@@ -360,6 +362,8 @@ pub struct Config {
     pub windows_input: WindowsInput,
     /// Mises à jour : jamais, proposées, ou automatiques.
     pub updates: UpdateMode,
+    /// Ce que suivent les mises à jour : les releases (tags) ou chaque commit de main.
+    pub update_channel: UpdateChannel,
     pub engine: EngineConfig,
     pub emergency: (Target, Target),
     pub cycle: Cycle,
@@ -408,11 +412,18 @@ macro_rules! choice {
     };
 }
 
-/// Lit un choix de `[interface]` : absent = valeur par défaut ; inconnu = erreur qui liste les choix.
-fn choice_value<T: Default>(key: &str, value: Option<&str>, parse: fn(&str) -> Option<T>, names: fn() -> String) -> Result<T, ConfigError> {
+/// Lit un choix (`section` : « [interface] »…) : absent = valeur par défaut ; inconnu = erreur
+/// qui liste les choix.
+fn choice_value<T: Default>(
+    section: &str,
+    key: &str,
+    value: Option<&str>,
+    parse: fn(&str) -> Option<T>,
+    names: fn() -> String,
+) -> Result<T, ConfigError> {
     match value {
         None => Ok(T::default()),
-        Some(v) => parse(v).map_or_else(|| err(format!("[interface]: unknown {key} \"{v}\" (use {}).", names())), Ok),
+        Some(v) => parse(v).map_or_else(|| err(format!("{section}: unknown {key} \"{v}\" (use {}).", names())), Ok),
     }
 }
 
@@ -453,6 +464,16 @@ choice! {
 }
 
 choice! {
+    /// Ce que suivent les mises à jour.
+    UpdateChannel {
+        /// Les releases publiées (tags `vX.Y.Z`) : par défaut.
+        Stable = "stable",
+        /// Chaque nouveau commit de `main` (développement).
+        Dev = "dev",
+    }
+}
+
+choice! {
     /// Langue de l'interface.
     Language {
         /// Langue du système (anglais si elle n'est pas disponible).
@@ -483,6 +504,7 @@ struct RawWindows {
 #[serde(deny_unknown_fields)]
 struct RawUpdates {
     mode: Option<String>,
+    channel: Option<String>,
     /// Ancienne forme (0.11.0) : `auto = true` = proposer à l'ouverture de cds.
     auto: Option<bool>,
 }
@@ -694,9 +716,9 @@ impl Config {
             return err("[emergency]: the two buttons must be different.");
         }
 
-        let look = choice_value("look", raw.interface.look.as_deref(), Look::parse, Look::names)?;
-        let colors = choice_value("colors", raw.interface.colors.as_deref(), Colors::parse, Colors::names)?;
-        let language = choice_value("language", raw.interface.language.as_deref(), Language::parse, Language::names)?;
+        let look = choice_value("[interface]", "look", raw.interface.look.as_deref(), Look::parse, Look::names)?;
+        let colors = choice_value("[interface]", "colors", raw.interface.colors.as_deref(), Colors::parse, Colors::names)?;
+        let language = choice_value("[interface]", "language", raw.interface.language.as_deref(), Language::parse, Language::names)?;
         let cycle = match raw.workspaces.cycle.as_deref() {
             None | Some("monitor") => Cycle::Monitor,
             Some("all") => Cycle::All,
@@ -785,6 +807,8 @@ impl Config {
             (None, Some(true)) => UpdateMode::Ask,
             (None, _) => UpdateMode::Off,
         };
+        let update_channel =
+            choice_value("[updates]", "channel", raw.updates.channel.as_deref(), UpdateChannel::parse, UpdateChannel::names)?;
         let windows_input = match raw.windows.input.as_deref() {
             None | Some("xinput") => WindowsInput::XInput,
             Some("rawinput") => WindowsInput::RawInput,
@@ -800,6 +824,7 @@ impl Config {
             windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
             windows_input,
             updates,
+            update_channel,
             engine,
             emergency,
             cycle,
@@ -986,7 +1011,7 @@ impl Config {
             self.autosave
         ));
         s.push_str(&format!("\n[windows]\nfocus_assist = {}\ninput = \"{}\"\n", self.windows_focus_assist, self.windows_input.name()));
-        s.push_str(&format!("\n[updates]\nmode = \"{}\"\n", self.updates.name()));
+        s.push_str(&format!("\n[updates]\nmode = \"{}\"\nchannel = \"{}\"\n", self.updates.name(), self.update_channel.name()));
         for app in &self.apps {
             s.push_str(&format!("\n[[apps]]\nname = {}\nclass = {}\n", toml_string(&app.name), toml_string(&app.class)));
             if let Some(launch) = &app.launch {
@@ -1443,6 +1468,12 @@ mod tests {
         assert_eq!((d.windows_input, d.updates), (WindowsInput::XInput, UpdateMode::Off), "off by default");
         let legacy = Config::from_toml("[updates]\nauto = true\n").unwrap();
         assert_eq!(legacy.updates, UpdateMode::Ask, "0.11.0 files keep working");
+        assert_eq!(Config::from_toml("[updates]\nmode = \"ask\"\n").unwrap().update_channel, UpdateChannel::Stable, "releases by default");
+        let dev = Config::from_toml("[updates]\nchannel = \"dev\"\n").unwrap();
+        assert_eq!(dev.update_channel, UpdateChannel::Dev);
+        assert_eq!(Config::from_toml(&dev.to_toml()).unwrap().update_channel, UpdateChannel::Dev, "written and read back");
+        let e = Config::from_toml("[updates]\nchannel = \"nightly\"\n").unwrap_err().to_string();
+        assert!(e.contains("[updates]: unknown channel \"nightly\"") && e.contains("\"stable\", \"dev\""), "{e}");
         let e = Config::from_toml("[updates]\nmode = \"daily\"\n").unwrap_err().to_string();
         assert!(e.contains("off") && e.contains("ask") && e.contains("auto"), "{e}");
         assert_eq!(UpdateMode::Off.step(1), UpdateMode::Ask);

@@ -2,16 +2,20 @@
 .SYNOPSIS
 Installe, met à jour ou retire Controller Desktop Switcher sous Windows, depuis cette copie du
 dépôt (git clone), pour l'utilisateur seul et sans droits administrateur. Même principe que
-install.sh sous Linux : git pull, construction, installation.
+install.sh sous Linux : dernière release (ou main avec -Dev), construction, installation.
 
 .EXAMPLE
-.\install.ps1              install or update, then open cds
+.\install.ps1              install or update to the latest release (tag vX.Y.Z), then open cds
+.\install.ps1 -Dev         the latest commit of main instead (development version)
+.\install.ps1 -Here        the code of this folder as it is (no git command)
 .\install.ps1 -Update      what "cds update" runs: no questions, cds is not opened
 .\install.ps1 -Uninstall   remove it (asks whether to delete your settings too;
                            -KeepSettings: keep them without asking)
 #>
 param(
     [switch] $Update,
+    [switch] $Dev,
+    [switch] $Here,
     [switch] $NoOpen,
     [switch] $Uninstall,
     [switch] $KeepSettings
@@ -90,9 +94,35 @@ if ($Uninstall) {
 Set-Location $PSScriptRoot
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'git is needed: winget install --id Git.Git' }
-Say 'Getting the latest version'
-git pull --ff-only
-Assert-Ok 'git pull'
+function Use-Main {
+    git checkout --quiet main
+    Assert-Ok 'git checkout main'
+    git pull --ff-only
+    Assert-Ok 'git pull'
+}
+if ($Here) {
+    Say 'Building the code of this folder as it is (-Here)'
+} elseif ($Dev) {
+    Say 'Getting the development version (latest commit of main)'
+    Use-Main
+} else {
+    Say 'Getting the latest release'
+    git fetch --quiet --tags origin
+    Assert-Ok 'git fetch'
+    # Dernière release : le plus grand tag vX.Y.Z (préversions ignorées).
+    $tag = git tag -l 'v[0-9]*' |
+        Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]$_.Substring(1) } |
+        Select-Object -Last 1
+    if (-not $tag) {
+        Say 'No release is published yet: installing the development version (main)'
+        Use-Main
+    } else {
+        git -c advice.detachedHead=false checkout --quiet $tag
+        Assert-Ok "git checkout $tag"
+        Say "Release $tag"
+    }
+}
 
 # Rust (rustup), installé pour l'utilisateur s'il manque.
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'

@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "cds-config"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cds-gestures",
  "cds-input",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "cds-daemon"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -118,11 +118,11 @@ dependencies = [
 
 [[package]]
 name = "cds-gestures"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "cds-input"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
@@ -130,14 +130,14 @@ dependencies = [
 
 [[package]]
 name = "cds-platform"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "cds-probe"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "cds-tui"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "cds-wm"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cds-config",
  "libc",

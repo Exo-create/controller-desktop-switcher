@@ -1,18 +1,31 @@
 #!/usr/bin/env bash
 # Installe ou met à jour Controller Desktop Switcher sous forme de paquet pacman.
 # Toujours la même commande : ./install.sh   (cds update l'appelle avec --update)
+#   par défaut : la dernière release (tag vX.Y.Z) ; --dev : le dernier commit de main ;
+#   --here : le code de ce dossier tel quel (CI, essai d'une modification locale).
 # Désinstaller : sudo pacman -R controller-desktop-switcher
+#
+# Tout le script est entre accolades : bash le lit en entier avant de commencer, car le
+# passage à une autre version (git checkout) peut remplacer ce fichier pendant qu'il tourne.
+{
 set -euo pipefail
 cd "$(dirname "$0")"
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 
 OPEN_CDS=1
+TARGET=release
 for arg in "$@"; do
     case "${arg}" in
         --update | --no-open) OPEN_CDS=0 ;;
+        --dev) TARGET=dev ;;
+        --here) TARGET=here ;;
         -h | --help)
-            echo "Usage: ./install.sh [--no-open]   Build, install (or update) the package and start the service."
+            echo "Usage: ./install.sh [--dev | --here] [--no-open]"
+            echo "  Build, install (or update) the package and start the service."
+            echo "  (default)  the latest release (tag vX.Y.Z)"
+            echo "  --dev      the latest commit of main (development version)"
+            echo "  --here     the code of this folder as it is (no git command)"
             exit 0
             ;;
         *)
@@ -57,11 +70,36 @@ until IFS= read -r -t 1 -u 4 _; do
     fi
 done
 
-say "Getting the latest version"
 # makepkg réécrit la ligne pkgver= du PKGBUILD à chaque construction : ce n'est
-# pas une vraie modification, on la remet en place pour que git pull ne bloque pas.
+# pas une vraie modification, on la remet en place pour que git ne bloque pas.
 git checkout -- packaging/arch/PKGBUILD
-git pull --ff-only
+# Dernière release : le plus grand tag vX.Y.Z (préversions ignorées).
+latest_release() {
+    git tag -l 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true
+}
+follow_main() {
+    git checkout --quiet main
+    git pull --ff-only
+}
+case "${TARGET}" in
+    here) say "Building the code of this folder as it is (--here)" ;;
+    dev)
+        say "Getting the development version (latest commit of main)"
+        follow_main
+        ;;
+    release)
+        say "Getting the latest release"
+        git fetch --quiet --tags origin
+        tag=$(latest_release)
+        if [[ -z ${tag} ]]; then
+            say "No release is published yet: installing the development version (main)"
+            follow_main
+        else
+            git -c advice.detachedHead=false checkout --quiet "${tag}"
+            say "Release ${tag}"
+        fi
+        ;;
+esac
 
 # Ancienne installation par script (avant le paquet) : elle masquerait le paquet, on la retire.
 if [[ -e "${HOME}/.config/systemd/user/cds-daemon.service" || -e "${HOME}/.local/bin/cds-daemon" ]]; then
@@ -102,3 +140,5 @@ if [[ ${OPEN_CDS} -eq 1 ]]; then
     exec cds
 fi
 say "Done."
+exit 0
+}

@@ -587,3 +587,19 @@ cli-complete-app = app from your configuration
 
 ## About
 about-guide-in-repo = docs/USER_GUIDE.md in the repository
+
+## Update channel
+setting-update-channel = Update channel
+setting-update-channel-summary = Which versions updates install.
+setting-update-channel-more = Releases are tagged versions (vX.Y.Z). An update never goes back to an older version. One-off: cds update --dev.
+choice-channel-stable = Releases
+choice-channel-stable-text = Published versions only. Recommended.
+choice-channel-dev = Development
+choice-channel-dev-text = Every new commit on main: newest, less tested.
+cli-arg-update-dev = Development version: the latest commit of main instead of the latest release (this time only)
+cli-config-channel = What updates follow: releases (stable) or every commit of main (dev)
+cli-arg-config-channel = stable or dev (nothing: show the current choice)
+cli-channel-stable = releases (published versions)
+cli-channel-dev = development (every commit of main)
+cli-looking-for-dev = Looking for a new development version (main)…
+cli-no-release = No release is published yet: you keep { $current }. Development version: cds update --dev

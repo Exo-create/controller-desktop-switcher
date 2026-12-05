@@ -31,28 +31,37 @@ mod auto {
         super::log(&format!("[updates] {line}"));
     }
 
-    /// Mise à jour automatique voulue ? Réglages illisibles : non (sans risque), mais on le note.
-    pub fn wanted() -> bool {
-        let Some(path) = config::platform_path() else { return false };
+    /// Mise à jour automatique voulue, et sur quel canal ? Réglages illisibles : non (sans
+    /// risque), mais on le note.
+    pub fn wanted() -> Option<update::Channel> {
+        let path = config::platform_path()?;
         match config::load(&path) {
-            Ok(l) => l.config.updates == config::UpdateMode::Auto,
+            Ok(l) if l.config.updates == config::UpdateMode::Auto => Some(match l.config.update_channel {
+                config::UpdateChannel::Stable => update::Channel::Stable,
+                config::UpdateChannel::Dev => update::Channel::Dev,
+            }),
+            Ok(_) => None,
             Err(e) => {
                 log(&format!("automatic update skipped: the settings file has an error ({e})"));
-                false
+                None
             }
         }
     }
 
-    pub fn run() {
+    pub fn run(channel: update::Channel) {
         for attempt in 1..=ATTEMPTS {
-            match update::check(true) {
+            match update::check(true, channel) {
                 Ok((Check::UpToDate { current }, _)) => {
                     log(&format!("up to date ({current})"));
                     return;
                 }
+                Ok((Check::NoRelease { current }, _)) => {
+                    log(&format!("no release published yet; staying on {current}"));
+                    return;
+                }
                 Ok((Check::Available { current, latest }, dir)) => {
                     let Some(output) = state_dir().map(|d| d.join(UPDATE_LOG)) else { return };
-                    match update::spawn_background_update(&dir, &output) {
+                    match update::spawn_background_update(&dir, &output, channel) {
                         Ok(()) => log(&format!(
                             "installing {latest} (was {current}) in the background, low priority; details in {}",
                             output.display()
@@ -99,8 +108,8 @@ fn main() {
         }
     }
     // Le service tourne déjà : la vérification (et un éventuel nouvel essai) ne le retarde pas.
-    if auto::wanted() {
-        auto::run();
+    if let Some(channel) = auto::wanted() {
+        auto::run(channel);
     }
 }
 

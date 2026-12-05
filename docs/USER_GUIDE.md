@@ -182,8 +182,10 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 
 `cds update` looks for a new version and installs it, the same way on Linux and Windows, with **git only** (your usual access to the repository: SSH key or HTTPS credentials; any host, GitHub or GitLab):
 
-1. it asks git for the latest commit of `main` (`git ls-remote` in the clone you installed from);
-2. if it differs from the installed one, it runs the installation script of that clone again: `git pull`, build, install (Linux: `install.sh`, your password is asked once for `pacman`; Windows: `install.ps1`, no administrator rights). The service is restarted if it was running.
+1. by default it follows **releases**: it asks git for the published versions (tags `vX.Y.Z`, `git ls-remote --tags` in the clone you installed from) and offers the latest one only if it is newer than yours (it never goes back, even from a development build);
+2. if there is one, it runs the installation script of that clone again: it checks out that release, builds and installs (Linux: `install.sh`, your password is asked once for `pacman`; Windows: `install.ps1`, no administrator rights). The service is restarted if it was running.
+
+**Development version**: Settings → General → Update channel → Development (or `cds config channel dev`) follows every new commit of `main` instead. `cds update --dev` does it once, without changing the setting. Back to releases: `cds config channel stable` (the next release newer than your build is then installed).
 
 `cds update --check` only tells you. `cds update` works for copies installed with `install.sh` / `install.ps1`; a copy installed with the Windows installer is updated by running a newer installer.
 
@@ -193,7 +195,7 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 | --- | --- | --- |
 | `off` (default) | only when you run `cds update` | same |
 | `ask` | every time `cds` opens, it looks and asks before installing | same |
-| `auto` | every time `cds` opens, it installs without asking; `pacman` still asks your password, so it cannot be silent | **silent, at every sign-in**: after the service has started, a new commit is built and installed in the background, without a window and at the lowest priority, then the service restarts |
+| `auto` | every time `cds` opens, it installs without asking; `pacman` still asks your password, so it cannot be silent | **silent, at every sign-in**: after the service has started, the new version is built and installed in the background, without a window and at the lowest priority, then the service restarts |
 
 With `auto` on Windows, git must reach the repository without asking anything (an SSH agent with your key loaded, or saved HTTPS credentials, as Git for Windows does by default). If it cannot, or if there is no network (it tries twice, 15 s apart), nothing is installed and the reason is written in the log (`cds logs`, lines starting with `[updates]`); the build output goes to `%LOCALAPPDATA%\controller-desktop-switcher\update.log`. The build uses CPU for a few minutes; at the lowest priority it gives way to a game, but you can keep `ask` if you prefer to choose the moment.
 

@@ -16,7 +16,7 @@ The controller is only **listened to**: the game keeps receiving every press exa
 | Settings window and command line (`cds`, with tab completion) | yes | yes |
 | Languages: English, French (follows the system by default) | yes | yes |
 | Keyboard and mouse in the settings window; light / dark terminals, ASCII fallback | yes | yes |
-| `cds update` with git; updates off, offered, or automatic | yes (automatic still asks for your password) | yes (automatic = silent at sign-in, per user, no admin) |
+| `cds update` with git; releases by default, development channel on demand; updates off, offered, or automatic | yes (automatic still asks for your password) | yes (automatic = silent at sign-in, per user, no admin) |
 | Runs in the background, starts with the session | systemd user service | per-user startup entry |
 | Administrator / root needed | no (only to install the package) | no |
 

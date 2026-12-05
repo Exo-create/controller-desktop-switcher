@@ -85,6 +85,9 @@ pub enum Cmd {
         /// Do not ask before installing
         #[arg(short, long)]
         yes: bool,
+        /// Development version: the latest commit of main instead of the latest release (this time only)
+        #[arg(long)]
+        dev: bool,
     },
     /// Configuration: where it is, show it, reset it, automatic updates
     Config {
@@ -121,6 +124,40 @@ pub enum ConfigCmd {
         /// off, ask or auto (nothing: show the current choice)
         mode: Option<UpdateChoice>,
     },
+    /// What updates follow: releases (stable) or every commit of main (dev)
+    Channel {
+        /// stable or dev (nothing: show the current choice)
+        channel: Option<ChannelChoice>,
+    },
+}
+
+/// Canal des mises à jour (explications traduites, comme UpdateChoice).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelChoice {
+    Stable,
+    Dev,
+}
+
+impl ValueEnum for ChannelChoice {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[ChannelChoice::Stable, ChannelChoice::Dev]
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        let (name, help) = match self {
+            ChannelChoice::Stable => ("stable", t!("cli-channel-stable")),
+            ChannelChoice::Dev => ("dev", t!("cli-channel-dev")),
+        };
+        Some(clap::builder::PossibleValue::new(name).help(help))
+    }
+}
+
+/// Canal du réglage → canal de la mise à jour.
+fn channel_of(c: config::UpdateChannel) -> platform::update::Channel {
+    match c {
+        config::UpdateChannel::Stable => platform::update::Channel::Stable,
+        config::UpdateChannel::Dev => platform::update::Channel::Dev,
+    }
 }
 
 /// Choix des mises à jour (les explications servent à l'aide et à l'autocomplétion).
@@ -212,6 +249,7 @@ pub fn command() -> clap::Command {
         c.after_help(update_help())
             .mut_arg("check", |a| a.help(t!("cli-arg-update-check")))
             .mut_arg("yes", |a| a.help(t!("cli-arg-update-yes")))
+            .mut_arg("dev", |a| a.help(t!("cli-arg-update-dev")))
     })
     .mut_subcommand("report", |c| c.mut_arg("output", |a| a.help(t!("cli-arg-report-output"))))
     .mut_subcommand("completions", |c| c.mut_arg("shell", |a| a.help(t!("cli-arg-completions-shell"))))
@@ -221,6 +259,7 @@ pub fn command() -> clap::Command {
             .mut_subcommand("show", |c| c.about(t!("cli-config-show")))
             .mut_subcommand("reset", |c| c.about(t!("cli-config-reset")).mut_arg("yes", |a| a.help(t!("cli-arg-config-reset-yes"))))
             .mut_subcommand("updates", |c| c.about(t!("cli-config-updates")).mut_arg("mode", |a| a.help(t!("cli-arg-config-updates-mode"))))
+            .mut_subcommand("channel", |c| c.about(t!("cli-config-channel")).mut_arg("channel", |a| a.help(t!("cli-arg-config-channel"))))
     })
 }
 
@@ -235,6 +274,14 @@ pub fn set_language() {
     let system = crate::i18n::system();
     let setting = config::platform_path().and_then(|p| config::load(&p).ok()).map(|l| l.config.language).unwrap_or_default();
     crate::i18n::set(crate::i18n::resolve(setting, system));
+}
+
+/// Canal des mises à jour en clair.
+fn channel_text(c: config::UpdateChannel) -> &'static str {
+    match c {
+        config::UpdateChannel::Stable => t!("cli-channel-stable"),
+        config::UpdateChannel::Dev => t!("cli-channel-dev"),
+    }
 }
 
 /// Choix des mises à jour en clair (le texte de la crate config reste pour les journaux).
@@ -409,6 +456,7 @@ fn status() -> Result<i32, String> {
                 m => ok(update_mode_text(m)),
             },
         );
+        row(t!("setting-update-channel"), channel_text(cfg.update_channel));
     }
     let written = if path.exists() { String::new() } else { format!(" ({})", t!("cli-config-not-written")) };
     row(t!("cli-row-config"), &format!("{}{written}", path.display()));
@@ -492,13 +540,19 @@ fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32,
     }
 }
 
-fn update(check_only: bool, yes: bool) -> Result<i32, String> {
-    use platform::update::{self, Check};
-    println!("{}", t!("cli-looking-for-update"));
-    let (check, dir) = update::check(false).map_err(|e| e.to_string())?;
+fn update(check_only: bool, yes: bool, dev: bool) -> Result<i32, String> {
+    use platform::update::{self, Channel, Check};
+    // --dev pour cette fois ; sinon le canal du réglage (stable si le fichier est illisible).
+    let channel = if dev { Channel::Dev } else { load_config().map(|(c, _)| channel_of(c.update_channel)).unwrap_or(Channel::Stable) };
+    println!("{}", if channel == Channel::Dev { t!("cli-looking-for-dev") } else { t!("cli-looking-for-update") });
+    let (check, dir) = update::check(false, channel).map_err(|e| e.to_string())?;
     let (current, latest) = match check {
         Check::UpToDate { current } => {
             println!("{} ({current}).", ok(t!("cli-up-to-date")));
+            return Ok(0);
+        }
+        Check::NoRelease { current } => {
+            println!("{}", t!("cli-no-release", current = current));
             return Ok(0);
         }
         Check::Available { current, latest } => (current, latest),
@@ -513,7 +567,7 @@ fn update(check_only: bool, yes: bool) -> Result<i32, String> {
         return Ok(0);
     }
     println!("{}", t!("cli-updating-from", dir = dir.display().to_string()));
-    update::run_install_script(&dir).map_err(|e| e.to_string())?;
+    update::run_install_script(&dir, channel).map_err(|e| e.to_string())?;
     println!("{}", ok(t!("cli-updated")));
     Ok(0)
 }
@@ -553,6 +607,17 @@ fn config_cmd(cmd: &ConfigCmd) -> Result<i32, String> {
                 _ => println!("{} : {}.", t!("about-updates"), ok(text)),
             }
         }
+        ConfigCmd::Channel { channel } => {
+            let (mut cfg, path) = load_config()?;
+            if let Some(choice) = channel {
+                cfg.update_channel = match choice {
+                    ChannelChoice::Stable => config::UpdateChannel::Stable,
+                    ChannelChoice::Dev => config::UpdateChannel::Dev,
+                };
+                config::save(&cfg, &path)?;
+            }
+            println!("{} : {}.", t!("setting-update-channel"), ok(channel_text(cfg.update_channel)));
+        }
     }
     Ok(0)
 }
@@ -581,7 +646,7 @@ pub fn run(cmd: Cmd) -> Result<i32, String> {
             sibling("cds-daemon", &args)
         }
         Cmd::Logs { follow, lines } => logs(follow, lines),
-        Cmd::Update { check, yes } => update(check, yes),
+        Cmd::Update { check, yes, dev } => update(check, yes, dev),
         Cmd::Config { command } => config_cmd(&command),
         Cmd::Report { output } => {
             let mut args = vec!["report".to_string()];
@@ -612,7 +677,8 @@ pub fn auto_update_before_ui(cfg: &Config) {
         return;
     }
     println!("{}", t!("cli-looking-before-open"));
-    let Ok((Check::Available { current, latest }, dir)) = update::check(false) else { return };
+    let channel = channel_of(cfg.update_channel);
+    let Ok((Check::Available { current, latest }, dir)) = update::check(false, channel) else { return };
     println!("{} {current} → {}", warn(t!("cli-update-available")), bold(&latest));
     if !silent {
         let question = if cfg!(windows) { t!("cli-install-now") } else { t!("cli-install-now-password") };
@@ -620,7 +686,7 @@ pub fn auto_update_before_ui(cfg: &Config) {
             return;
         }
     }
-    match update::run_install_script(&dir) {
+    match update::run_install_script(&dir, channel) {
         Ok(()) => {
             println!("{}", ok(t!("cli-updated-reopening")));
             reopen();
