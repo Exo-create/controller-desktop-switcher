@@ -16,7 +16,7 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
-use crate::app::{short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard, GESTURE_CHOICES};
+use crate::app::{gesture_meaning, gesture_notation, short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard, GESTURE_CHOICES};
 use crate::fonts::Shape;
 use crate::notify::Level;
 use crate::settings::{Kind, Setting};
@@ -118,44 +118,61 @@ fn cap_outline(t: Target) -> Vec<Span<'static>> {
     vec![Span::styled(short_name(t), th().warn.add_modifier(ratatui::style::Modifier::BOLD))]
 }
 
-fn caps_outline(g: GestureSpec) -> Vec<Span<'static>> {
-    match g {
-        GestureSpec::Single(t) | GestureSpec::Double(t) => cap_outline(t),
-        GestureSpec::Combo { hold, button } => {
-            let mut v = cap_outline(hold);
-            v.push(Span::raw(" + "));
-            v.extend(cap_outline(button));
-            v
+/// Touches d'un geste, partout la même notation : « R3 », « R3 ×2 », « View + R3 ».
+/// `pills` : touches pleines (ligne isolée) ; sinon texte ambre (listes : deux pastilles
+/// pleines sur deux lignes voisines se toucheraient). Inactif : grisé.
+fn gesture_keys(g: GestureSpec, pills: bool, active: bool) -> Vec<Span<'static>> {
+    let one = |t: Target| -> Vec<Span<'static>> {
+        if !active {
+            vec![Span::styled(short_name(t), off_style())]
+        } else if pills {
+            cap(t)
+        } else {
+            cap_outline(t)
         }
+    };
+    match g {
+        GestureSpec::Single(t) => one(t),
+        GestureSpec::Double(t) => [one(t), vec![muted(" ×2")]].concat(),
+        GestureSpec::Combo { hold, button } => [one(hold), vec![muted(" + ")], one(button)].concat(),
     }
 }
 
-/// Boutons d'un geste en texte simple : « View + R3 ».
-fn describe_buttons(g: GestureSpec) -> String {
-    match g {
-        GestureSpec::Single(t) | GestureSpec::Double(t) => short_name(t),
-        GestureSpec::Combo { hold, button } => format!("{} + {}", short_name(hold), short_name(button)),
-    }
+fn spans_width(spans: &[Span]) -> usize {
+    spans.iter().map(Span::width).sum()
 }
 
-fn caps(g: GestureSpec) -> Vec<Span<'static>> {
-    match g {
-        GestureSpec::Single(t) | GestureSpec::Double(t) => cap(t),
-        GestureSpec::Combo { hold, button } => {
-            let mut v = cap(hold);
-            v.push(Span::raw(" + "));
-            v.extend(cap(button));
-            v
-        }
-    }
+/// Un raccourci dans une liste : son geste, s'il agit, et ce qu'il fait (absent quand
+/// la liste appartient déjà à une app).
+struct ShortcutItem {
+    gesture: GestureSpec,
+    active: bool,
+    action: Option<Vec<Span<'static>>>,
 }
 
-fn gesture_word(g: GestureSpec) -> &'static str {
-    match g {
-        GestureSpec::Single(_) => "single click",
-        GestureSpec::Double(_) => "double click",
-        GestureSpec::Combo { .. } => "combo",
-    }
+/// Liste de raccourcis en colonnes alignées : touches, geste, puis action. Un seul rendu
+/// pour tous les écrans, quel que soit le nombre de raccourcis.
+fn shortcut_rows(items: &[ShortcutItem]) -> Vec<Vec<Span<'static>>> {
+    let keys: Vec<Vec<Span>> = items.iter().map(|i| gesture_keys(i.gesture, false, i.active)).collect();
+    let keys_w = keys.iter().map(|k| spans_width(k)).max().unwrap_or(0);
+    let meaning_w = items.iter().map(|i| gesture_meaning(i.gesture).chars().count()).max().unwrap_or(0);
+    items
+        .iter()
+        .zip(keys)
+        .map(|(item, mut row)| {
+            row.push(Span::raw(" ".repeat(keys_w - spans_width(&row) + 3)));
+            let meaning = gesture_meaning(item.gesture);
+            match &item.action {
+                Some(action) => {
+                    row.push(muted(format!("{meaning:<meaning_w$}")));
+                    row.push(muted("  →  "));
+                    row.extend(action.iter().cloned());
+                }
+                None => row.push(muted(meaning)),
+            }
+            row
+        })
+        .collect()
 }
 
 /// Cadre arrondi, bordure discrète.
@@ -470,19 +487,26 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
     let lines: Vec<Line> = if app.config.shortcuts.is_empty() {
         vec![Line::from(Span::styled("No shortcut yet: add one in the Shortcuts tab.", t.warn))]
     } else {
+        let items: Vec<ShortcutItem> = app
+            .config
+            .shortcuts
+            .iter()
+            .map(|s| {
+                let active = app.config.is_active(s) && !app.unavailable_here(&s.action);
+                let action = if active {
+                    vec![Span::styled(app.config.describe_action(&s.action), t.ok)]
+                } else {
+                    vec![
+                        Span::styled(app.config.describe_action(&s.action), off_style()),
+                        muted(if app.unavailable_here(&s.action) { "  (Linux only)" } else { "  (off)" }),
+                    ]
+                };
+                ShortcutItem { gesture: s.gesture, active, action: Some(action) }
+            })
+            .collect();
         let mut lines = Vec::new();
-        for s in &app.config.shortcuts {
-            let active = app.config.is_active(s) && !app.unavailable_here(&s.action);
-            let mut spans = if active { caps_outline(s.gesture) } else { vec![Span::styled(describe_buttons(s.gesture), off_style())] };
-            spans.push(muted(format!("  {}", gesture_word(s.gesture))));
-            spans.push(Span::raw("  →  "));
-            if active {
-                spans.push(Span::styled(app.config.describe_action(&s.action), t.ok));
-            } else {
-                spans.push(Span::styled(app.config.describe_action(&s.action), off_style()));
-                spans.push(muted(if app.unavailable_here(&s.action) { "  (Linux only)" } else { "  (off)" }));
-            }
-            lines.push(Line::from(spans));
+        for row in shortcut_rows(&items) {
+            lines.push(Line::from(row));
         }
         lines
     };
@@ -558,27 +582,26 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             .enumerate()
             .map(|(i, s)| {
                 let active = app.config.is_active(s) && !app.unavailable_here(&s.action);
-                let (buttons, action) = if active {
-                    (Line::from(caps_outline(s.gesture)), Span::styled(app.config.describe_action(&s.action), t.ok))
-                } else {
-                    (
-                        Line::from(Span::styled(describe_buttons(s.gesture), off_style())),
-                        Span::styled(app.config.describe_action(&s.action), off_style()),
-                    )
-                };
+                let action = Span::styled(app.config.describe_action(&s.action), if active { t.ok } else { off_style() });
                 Row::new(vec![
                     Cell::from(state_cell(s.enabled)),
-                    Cell::from(buttons),
-                    Cell::from(muted(gesture_word(s.gesture))),
+                    Cell::from(Line::from(gesture_keys(s.gesture, false, active))),
+                    Cell::from(muted(gesture_meaning(s.gesture))),
                     Cell::from(action),
                 ])
                 .style(if i == app.shortcut_sel { t.selected } else { Style::new() })
             })
             .collect();
-        let table = Table::new(rows, [Constraint::Length(5), Constraint::Length(16), Constraint::Length(23), Constraint::Min(16)])
-            .header(header_row(&["", "BUTTON", "GESTURE", "ACTION"]))
-            .highlight_symbol(Span::styled("▶ ", t.accent))
-            .block(focus_block("Shortcuts"));
+        // Colonnes à la largeur du plus long geste : rien n'est coupé, rien n'est trop large.
+        let keys_w = app.config.shortcuts.iter().map(|s| gesture_notation(s.gesture).chars().count()).max().unwrap_or(0).max(6) as u16;
+        let meaning_w = app.config.shortcuts.iter().map(|s| gesture_meaning(s.gesture).chars().count()).max().unwrap_or(0).max(7) as u16;
+        let table = Table::new(
+            rows,
+            [Constraint::Length(5), Constraint::Length(keys_w + 3), Constraint::Length(meaning_w + 3), Constraint::Min(16)],
+        )
+        .header(header_row(&["", "BUTTON", "GESTURE", "ACTION"]))
+        .highlight_symbol(Span::styled("▶ ", t.accent))
+        .block(focus_block("Shortcuts"));
         let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
     }
@@ -593,8 +616,8 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             muted(if s.enabled { "  · e to disable" } else { "  · e to enable" }),
         ]));
         let mut press = vec![label("Press")];
-        press.extend(caps(s.gesture));
-        press.push(Span::raw(format!(" {}", gesture_word(s.gesture))));
+        press.extend(gesture_keys(s.gesture, true, true));
+        press.push(muted(format!("  {}", gesture_meaning(s.gesture))));
         lines.push(Line::from(press));
         lines.push(Line::from(vec![label("Does"), Span::styled(app.config.describe_action(&s.action), t.ok)]));
         let shared: Vec<Target> = s.gesture.targets().into_iter().filter(|x| x.game_exposure().contains("ALSO")).collect();
@@ -611,12 +634,13 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             }
         }
         lines.push(Line::from(game));
-        let issues = gestures::find_issues(&app.config.bindings(), Some(app.config.emergency_ids()));
+        // Seulement les conflits de CE raccourci.
+        let issues = app.conflicts_of(app.shortcut_sel);
         if issues.is_empty() {
             lines.push(Line::from(vec![label("Conflicts"), Span::styled("none", t.ok)]));
         }
         for issue in issues {
-            lines.push(Line::from(vec![label("Conflict"), Span::styled(issue.message(), t.bad)]));
+            lines.push(Line::from(vec![label("Conflict"), Span::styled(issue, t.bad)]));
         }
         lines.push(Line::from(""));
     }
@@ -660,12 +684,10 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                 let gestures = app.shortcuts_of_app(i);
                 let shortcut = match gestures.first() {
                     Some(g) => {
-                        let mut spans = caps_outline(*g);
-                        if matches!(g, GestureSpec::Double(_)) {
-                            spans.push(muted(" ×2"));
-                        }
+                        let mut spans = gesture_keys(*g, false, a.enabled);
                         if gestures.len() > 1 {
-                            spans.push(muted(format!(" +{}", gestures.len() - 1)));
+                            // « +2 » seul se lirait comme un troisième bouton du combo.
+                            spans.push(muted(format!("   and {} more", gestures.len() - 1)));
                         }
                         Line::from(spans)
                     }
@@ -682,7 +704,7 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
             })
             .collect();
         let table = Table::new(rows, [Constraint::Length(5), Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
-            .header(header_row(&["", "", "APP", "SHORTCUT"]))
+            .header(header_row(&["", "", "APP", "SHORTCUTS"]))
             .highlight_symbol(Span::styled("▶ ", t.accent))
             .block(focus_block("Your apps"));
         let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
@@ -738,38 +760,63 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
         Some(w) => Line::from(vec![label("Status"), Span::styled("● open", t.ok), muted(format!("  (workspace {})", w.workspace))]),
         None => Line::from(vec![label("Status"), Span::styled("○ not open", t.warn)]),
     });
-    let gestures = app.shortcuts_of_app(i);
-    if gestures.is_empty() {
-        lines.push(Line::from(vec![
-            label("Shortcut"),
-            Span::styled("none yet", t.bad),
-            muted("  · press "),
-            Span::styled("Enter", t.accent),
-            muted(" to add one"),
-        ]));
+    lines.push(Line::from(vec![label("Window"), muted(format!("class \"{}\"", a.class))]));
+
+    // Raccourcis : une section, une ligne par raccourci, colonnes alignées.
+    let heading = |text: &str| Span::styled(text.to_string(), t.title);
+    let key = |k: &'static str| Span::styled(k, t.accent);
+    lines.push(Line::from(""));
+    let mine = app.app_shortcuts(i);
+    if mine.is_empty() {
+        lines.push(Line::from(heading("Shortcuts")));
+        lines.push(Line::from(vec![Span::raw("  "), Span::styled("none yet", t.bad), muted("  · "), key("Enter"), muted(" to add one")]));
     } else {
-        for g in gestures {
-            let mut spans = vec![label("Shortcut")];
-            spans.extend(caps(g));
-            spans.push(muted(format!(" {}", gesture_word(g))));
-            spans.push(muted("  · "));
-            spans.push(Span::styled("x", t.accent));
-            spans.push(muted(" to remove"));
-            lines.push(Line::from(spans));
+        let mut head = vec![heading("Shortcuts"), muted("  · "), key("Enter"), muted(" to add, "), key("x"), muted(" to remove")];
+        if mine.len() > 1 {
+            head.push(muted(format!("  ({})", mine.len())));
+        }
+        lines.push(Line::from(head));
+        let items: Vec<ShortcutItem> = mine
+            .iter()
+            .map(|&k| {
+                let s = &app.config.shortcuts[k];
+                ShortcutItem { gesture: s.gesture, active: app.config.is_active(s), action: None }
+            })
+            .collect();
+        for row in shortcut_rows(&items) {
+            lines.push(Line::from([vec![Span::raw("  ")], row].concat()));
         }
     }
-    lines.push(Line::from(vec![label("Press"), Span::styled(format!("brings {} to the front", a.name), t.ok)]));
+
+    // Comportement : ce que fait le raccourci, puis les cas particuliers.
+    let label = |s: &str| muted(format!("  {s:<15}"));
+    lines.push(Line::from(""));
+    lines.push(Line::from(heading("Behavior")));
+    lines.push(Line::from(vec![label("Shortcut"), Span::styled(format!("brings {} to the front", a.name), t.ok)]));
     let again = match a.if_focused {
         config::IfFocused::Back => "goes back to the game",
         config::IfFocused::Stay => "stays on the app",
     };
-    lines.push(Line::from(vec![label("Pressed again"), Span::styled(again, t.ok), muted("  · f to change")]));
+    lines.push(Line::from(vec![label("Pressed again"), Span::styled(again, t.ok), muted("  · "), key("f"), muted(" to change")]));
     lines.push(match &a.launch {
-        Some(cmd) => Line::from(vec![label("Closed?"), Span::raw(format!("starts {cmd}"))]),
-        None => Line::from(vec![label("Closed?"), Span::styled("nothing happens (l to set a command)", t.warn)]),
+        Some(cmd) => {
+            // La commande d'abord : l'indication « l to change » n'est ajoutée que si elle tient
+            // sur la ligne (la barre du bas a toujours « l change if closed »).
+            let mut spans = vec![label("If closed"), Span::raw(format!("starts {cmd}"))];
+            if 4 + 17 + 7 + cmd.chars().count() + 15 <= area.width as usize {
+                spans.extend([muted("  · "), key("l"), muted(" to change")]);
+            }
+            Line::from(spans)
+        }
+        None => Line::from(vec![
+            label("If closed"),
+            Span::styled("nothing happens", t.warn),
+            muted("  · "),
+            key("l"),
+            muted(" to set a command"),
+        ]),
     });
-    lines.push(Line::from(vec![label("Window"), muted(format!("class \"{}\"", a.class))]));
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block(&a.name)), area);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block(&a.name)), area);
 }
 
 fn settings(f: &mut Frame, app: &App, area: Rect) {
@@ -976,8 +1023,8 @@ fn owned(options: &[&str]) -> Vec<String> {
 
 fn gesture_line(g: GestureSpec) -> Line<'static> {
     let mut spans = vec![muted("Gesture  ")];
-    spans.extend(caps(g));
-    spans.push(Span::raw(format!("  {}", gesture_word(g))));
+    spans.extend(gesture_keys(g, true, true));
+    spans.push(muted(format!("  {}", gesture_meaning(g))));
     Line::from(spans)
 }
 
@@ -1062,8 +1109,32 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
             lines.push(Line::from(Span::styled(format!("{text}_"), t.accent)));
             match field {
                 Field::Name => "Rename",
-                Field::Launch => "Launch command",
+                Field::Launch => "If closed",
             }
+        }
+        AppForm::Remove { app: index, items, sel, marked } => {
+            let name = app.config.apps.get(*index).map(|a| a.name.clone()).unwrap_or_default();
+            lines.push(Line::from(Span::styled(format!("Which shortcuts of {name} do you want to remove?"), t.title)));
+            lines.push(Line::from(""));
+            let rows: Vec<ShortcutItem> = items
+                .iter()
+                .filter_map(|&k| app.config.shortcuts.get(k))
+                .map(|s| ShortcutItem { gesture: s.gesture, active: app.config.is_active(s), action: None })
+                .collect();
+            for (n, row) in shortcut_rows(&rows).into_iter().enumerate() {
+                let here = n == *sel;
+                let check = if marked.get(n).copied().unwrap_or(false) { Span::styled("[x] ", t.ok) } else { muted("[ ] ") };
+                let pointer = if here { Span::styled("▶ ", t.accent) } else { Span::raw("  ") };
+                let line = Line::from([vec![pointer, check], row].concat());
+                lines.push(if here { line.style(t.selected) } else { line });
+            }
+            lines.push(Line::from(""));
+            let count = marked.iter().filter(|&&m| m).count();
+            lines.push(Line::from(match count {
+                0 => muted("Nothing selected: Enter removes the highlighted shortcut."),
+                n => Span::styled(format!("{n} of {} selected: Enter removes them. {name} stays in your apps.", marked.len()), t.warn),
+            }));
+            "Remove shortcuts"
         }
     };
     popup(f, over, title, t.accent, lines, 72);
@@ -1261,7 +1332,7 @@ mod tests {
         assert!(screen(&a).contains("Delete Discord?"));
         a.on_key(Key::Char('n'));
         a.on_key(Key::Char('l'));
-        assert!(screen(&a).contains("Launch command"));
+        assert!(screen(&a).contains("If closed") && screen(&a).contains("Command that starts Discord"));
     }
 
     #[test]
@@ -1623,6 +1694,36 @@ mod preview {
         show(&a);
         a.on_key(Key::Esc);
         a.on_key(Key::Char('?'));
+        show(&a);
+    }
+
+    #[test]
+    #[ignore]
+    fn preview_shortcuts() {
+        let mut a = App::new(Config::defaults(), "/tmp/x/config.toml".into(), None);
+        a.service = ServiceState::Running;
+        a.config.apps = vec![config::AppSpec {
+            name: "Discord".into(),
+            class: "discord".into(),
+            launch: Some("/opt/discord/Discord".into()),
+            if_focused: config::IfFocused::Back,
+            enabled: true,
+        }];
+        let b = Target::Key(0x131);
+        for gesture in [GestureSpec::Combo { hold: Target::Key(0x13a), button: b }, GestureSpec::Double(b), GestureSpec::Single(b)] {
+            a.config.shortcuts.push(config::Shortcut { gesture, action: config::Action::FocusApp(0), enabled: true });
+        }
+        a.saved = a.config.clone();
+        a.windows = vec![OpenWindow { class: "discord".into(), title: "Discord".into(), workspace: "2".into(), launch: None }];
+        a.on_key(Key::Char('3'));
+        show(&a);
+        a.on_key(Key::Char('x'));
+        a.on_key(Key::Char(' '));
+        show(&a);
+        a.on_key(Key::Esc);
+        a.on_key(Key::Char('1'));
+        show(&a);
+        a.on_key(Key::Char('2'));
         show(&a);
     }
 

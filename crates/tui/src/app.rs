@@ -73,6 +73,14 @@ pub enum AppForm {
         field: Field,
         text: String,
     },
+    /// Retrait de raccourcis d'une app : un, plusieurs ou tous (cochés avec Espace).
+    Remove {
+        app: usize,
+        /// Indices dans `config.shortcuts`.
+        items: Vec<usize>,
+        sel: usize,
+        marked: Vec<bool>,
+    },
 }
 
 /// Nom proposé à partir de la classe : « discord » → « Discord », « com.spotify.Client » → « Client ».
@@ -239,12 +247,27 @@ pub fn if_focused_text(v: IfFocused) -> &'static str {
     }
 }
 
-pub fn describe_gesture(g: GestureSpec) -> String {
+/// Boutons d'un geste, notation courte utilisée partout : « R3 », « R3 ×2 », « View + R3 ».
+pub fn gesture_notation(g: GestureSpec) -> String {
     match g {
-        GestureSpec::Single(t) => format!("single click {}", short_name(t)),
-        GestureSpec::Double(t) => format!("double click {}", short_name(t)),
-        GestureSpec::Combo { hold, button } => format!("hold {} + {}", short_name(hold), short_name(button)),
+        GestureSpec::Single(t) => short_name(t),
+        GestureSpec::Double(t) => format!("{} ×2", short_name(t)),
+        GestureSpec::Combo { hold, button } => format!("{} + {}", short_name(hold), short_name(button)),
     }
+}
+
+/// Ce qu'il faut faire, en mots : « single click », « double click », « combo (hold View) ».
+pub fn gesture_meaning(g: GestureSpec) -> String {
+    match g {
+        GestureSpec::Single(_) => "single click".into(),
+        GestureSpec::Double(_) => "double click".into(),
+        GestureSpec::Combo { hold, .. } => format!("combo (hold {})", short_name(hold)),
+    }
+}
+
+/// Geste complet en texte (questions, messages) : « R3 ×2 (double click) ».
+pub fn describe_gesture(g: GestureSpec) -> String {
+    format!("{} ({})", gesture_notation(g), gesture_meaning(g))
 }
 
 /// Remplace les codes techniques des boutons connus (« BTN_THUMBR ») par leur nom habituel
@@ -445,6 +468,16 @@ impl App {
         match &self.app_form {
             Some(AppForm::Pick { .. }) => return vec![("↑/↓", "choose"), ("Enter", "add"), ("Esc", "cancel")],
             Some(AppForm::Edit { .. }) => return vec![("type", "edit"), ("Enter", "confirm"), ("Esc", "cancel")],
+            Some(AppForm::Remove { marked, .. }) => {
+                let all = marked.iter().all(|&m| m);
+                let enter = if marked.iter().any(|&m| m) { "remove selected" } else { "remove this one" };
+                return vec![
+                    ("Space", "select"),
+                    ("a", if all { "select none" } else { "select all" }),
+                    ("Enter", enter),
+                    ("Esc", "cancel"),
+                ];
+            }
             None => {}
         }
         if self.setting_edit {
@@ -473,10 +506,12 @@ impl App {
                     }
                     keys.push(("a", "add app"));
                     keys.push(("e", if app.enabled { "disable" } else { "enable" }));
-                    if !self.shortcuts_of_app(self.app_sel).is_empty() {
-                        keys.push(("x", "remove shortcut"));
+                    match self.shortcuts_of_app(self.app_sel).len() {
+                        0 => {}
+                        1 => keys.push(("x", "remove shortcut")),
+                        _ => keys.push(("x", "remove shortcuts")),
                     }
-                    keys.extend([("n", "rename"), ("l", "launch command"), ("f", "when pressed again"), ("d", "delete app")]);
+                    keys.extend([("n", "rename"), ("f", "change pressed again"), ("l", "change if closed"), ("d", "delete app")]);
                 } else if !self.pickable_windows().is_empty() {
                     keys.push(("a", "add app"));
                 }
@@ -495,9 +530,6 @@ impl App {
         }
         if self.dirty() {
             keys.push(("s", "save"));
-        }
-        if self.tab != Tab::Dashboard {
-            keys.push(("Esc", "back"));
         }
         keys
     }
@@ -814,6 +846,38 @@ impl App {
                 }
                 _ => {}
             },
+            AppForm::Remove { app, items, mut sel, mut marked } => {
+                let last = items.len().saturating_sub(1);
+                match key {
+                    Key::Up => sel = sel.saturating_sub(1),
+                    Key::Down => sel = (sel + 1).min(last),
+                    Key::Home => sel = 0,
+                    Key::End => sel = last,
+                    Key::Char(' ') => {
+                        if let Some(m) = marked.get_mut(sel) {
+                            *m = !*m;
+                        }
+                        sel = (sel + 1).min(last);
+                    }
+                    Key::Char('a') => {
+                        let all = marked.iter().all(|&m| m);
+                        marked.iter_mut().for_each(|m| *m = !all);
+                    }
+                    Key::Enter => {
+                        // Rien de coché : Entrée retire la ligne surlignée (le pied de page le dit).
+                        let chosen: Vec<usize> = if marked.iter().any(|&m| m) {
+                            items.iter().zip(&marked).filter(|(_, m)| **m).map(|(&k, _)| k).collect()
+                        } else {
+                            items.get(sel).copied().into_iter().collect()
+                        };
+                        self.app_form = None;
+                        self.remove_app_shortcuts(app, chosen);
+                        return;
+                    }
+                    _ => return,
+                }
+                self.app_form = Some(AppForm::Remove { app, items, sel, marked });
+            }
             AppForm::Edit { index, field, mut text } => match key {
                 Key::Char(c) if text.chars().count() < 200 => {
                     text.push(c);
@@ -838,7 +902,7 @@ impl App {
                         Field::Launch => {
                             self.config.apps[index].launch = (!value.is_empty()).then_some(value);
                             self.app_form = None;
-                            self.notify(Level::Success, "Launch command changed.");
+                            self.notify(Level::Success, "Changed what happens if it is closed.");
                         }
                     }
                 }
@@ -896,7 +960,13 @@ impl App {
                 }
             }
             Key::Char('x') => match selected {
-                Some(i) if !self.shortcuts_of_app(i).is_empty() => self.confirm = Some(Confirm::RemoveAppShortcuts(i)),
+                // Un seul raccourci : simple oui / non. Plusieurs : on choisit lesquels.
+                Some(i) if self.app_shortcuts(i).len() == 1 => self.confirm = Some(Confirm::RemoveAppShortcuts(i)),
+                Some(i) if !self.app_shortcuts(i).is_empty() => {
+                    let items = self.app_shortcuts(i);
+                    let marked = vec![false; items.len()];
+                    self.app_form = Some(AppForm::Remove { app: i, items, sel: 0, marked });
+                }
                 Some(i) => {
                     let name = self.config.apps[i].name.clone();
                     self.notify(Level::Info, format!("{name} has no shortcut to remove."));
@@ -915,6 +985,66 @@ impl App {
     // ---- confirmations -------------------------------------------------
 
     /// Raccourcis qui affichent l'application `index`.
+    /// Indices (dans `config.shortcuts`) des raccourcis qui montrent cette app.
+    pub fn app_shortcuts(&self, index: usize) -> Vec<usize> {
+        (0..self.config.shortcuts.len()).filter(|&k| self.config.shortcuts[k].action == Action::FocusApp(index)).collect()
+    }
+
+    /// Retire ces raccourcis de l'app et dit ce qui reste.
+    fn remove_app_shortcuts(&mut self, app: usize, mut indices: Vec<usize>) {
+        indices.sort_unstable();
+        indices.dedup();
+        for &k in indices.iter().rev() {
+            if k < self.config.shortcuts.len() && self.config.shortcuts[k].action == Action::FocusApp(app) {
+                self.config.shortcuts.remove(k);
+            }
+        }
+        self.shortcut_sel = self.shortcut_sel.min(self.config.shortcuts.len().saturating_sub(1));
+        let name = self.config.apps.get(app).map(|a| a.name.clone()).unwrap_or_default();
+        let what = if indices.len() == 1 { "Shortcut removed".to_string() } else { format!("{} shortcuts removed", indices.len()) };
+        let left = self.app_shortcuts(app).len();
+        let text = match left {
+            0 => format!("{what}: {name} has none now. Press Enter to give it one."),
+            1 => format!("{what}: {name} has 1 left."),
+            n => format!("{what}: {name} has {n} left."),
+        };
+        self.notify(Level::Success, text);
+    }
+
+    /// Conflits qui concernent ce raccourci (et lui seul), en mots : les autres raccourcis
+    /// sont désignés par leurs boutons et leur action, pas par un numéro.
+    pub fn conflicts_of(&self, index: usize) -> Vec<String> {
+        let me = gestures::BindingId(index as u32);
+        let other = |id: gestures::BindingId| {
+            self.config
+                .shortcuts
+                .get(id.0 as usize)
+                .map(|s| format!("{} → {}", gesture_notation(s.gesture), self.config.describe_action(&s.action)))
+                .unwrap_or_default()
+        };
+        gestures::find_issues(&self.config.bindings(), Some(self.config.emergency_ids()))
+            .into_iter()
+            .filter_map(|issue| match issue {
+                gestures::Issue::Duplicate { first, second } if second == me => {
+                    Some(format!("same gesture as \"{}\", which comes first: this one is never used", other(first)))
+                }
+                gestures::Issue::Duplicate { first, second } if first == me => {
+                    Some(format!("\"{}\" uses the same gesture and is never used", other(second)))
+                }
+                gestures::Issue::OverlapsEmergency { binding } if binding == me => {
+                    Some("uses the emergency buttons: pick other buttons".into())
+                }
+                gestures::Issue::SingleDelayedByDouble { single, double, .. } if single == me => {
+                    Some(format!("waits for the double-click delay before firing, because \"{}\" exists", other(double)))
+                }
+                gestures::Issue::SingleDelayedByDouble { single, double, .. } if double == me => {
+                    Some(format!("\"{}\" waits for the double-click delay before firing", other(single)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn shortcuts_of_app(&self, index: usize) -> Vec<GestureSpec> {
         self.config.shortcuts.iter().filter(|s| s.action == Action::FocusApp(index)).map(|s| s.gesture).collect()
     }
@@ -937,7 +1067,7 @@ impl App {
             Some(Confirm::RemoveAppShortcuts(i)) => {
                 let name = self.config.apps.get(i).map(|a| a.name.clone()).unwrap_or_default();
                 match self.shortcuts_of_app(i).as_slice() {
-                    [one] => format!("Remove the shortcut of {name} ({})? {name} stays in your apps.", describe_gesture(*one)),
+                    [one] => format!("Remove the shortcut {} from {name}? {name} stays in your apps.", describe_gesture(*one)),
                     many => format!("Remove the {} shortcuts of {name}? {name} stays in your apps.", many.len()),
                 }
             }
@@ -999,13 +1129,8 @@ impl App {
             }
             Confirm::RemoveAppShortcuts(i) if yes => {
                 self.confirm = None;
-                let before = self.config.shortcuts.len();
-                self.config.shortcuts.retain(|s| s.action != Action::FocusApp(i));
-                let removed = before - self.config.shortcuts.len();
-                self.shortcut_sel = self.shortcut_sel.min(self.config.shortcuts.len().saturating_sub(1));
-                let name = self.config.apps.get(i).map(|a| a.name.clone()).unwrap_or_default();
-                let what = if removed == 1 { "Shortcut removed".to_string() } else { format!("{removed} shortcuts removed") };
-                self.notify(Level::Success, format!("{what}: {name} has none now. Press Enter to give it one."));
+                let all = self.app_shortcuts(i);
+                self.remove_app_shortcuts(i, all);
             }
             Confirm::RemoveAppShortcuts(_) if no => {
                 self.confirm = None;
@@ -1151,12 +1276,11 @@ impl App {
             return Effect::None;
         }
         match key {
-            // Échap remonte d'un cran : détails ouverts, puis onglet, puis question « quitter ? ».
+            // Échap ferme ce qui est ouvert ; sinon (les onglets sont tous au même niveau),
+            // il demande s'il faut quitter. Il ne quitte jamais seul.
             Key::Esc => {
                 if self.setting_more {
                     self.setting_more = false;
-                } else if self.tab != Tab::Dashboard {
-                    self.tab = Tab::Dashboard;
                 } else {
                     self.confirm = Some(Confirm::Quit);
                 }
@@ -1358,10 +1482,10 @@ impl App {
             Tab::Apps => vec![
                 ("Enter", "give the selected app a controller shortcut (press the button, pick the gesture)"),
                 ("a", "add an app: open it first, then pick its window"),
+                ("x", "remove shortcuts of the app: one, several or all (the app stays)"),
                 ("n", "rename the selected app"),
-                ("l", "command that starts the app when it is closed (empty = never)"),
-                ("x", "remove the app's shortcut (the app stays; asks first)"),
-                ("f", "when pressed again: go back to the game, or stay on the app"),
+                ("f", "change what pressing the shortcut again does: go back to the game, or stay on the app"),
+                ("l", "change what happens if the app is closed: the command that starts it (empty = nothing)"),
                 ("e / space", "disable or enable the app: while disabled its shortcuts do nothing"),
                 ("d", "delete the app and its shortcuts (asks first)"),
             ],
@@ -1376,7 +1500,7 @@ impl App {
         lines.extend([
             ("s", "save and apply"),
             ("←/→ Tab 1-4", "switch tab"),
-            ("Esc", "close what is open, then back to the dashboard, then asks to quit"),
+            ("Esc", "close what is open; otherwise asks to quit"),
             ("q  Ctrl+C", "quit now (asks only about unsaved changes); the background service keeps running"),
         ]);
         lines
@@ -1523,7 +1647,7 @@ mod tests {
         a.on_key(Key::Down);
         a.on_key(Key::Char('d'));
         assert_eq!(a.confirm, Some(Confirm::DeleteShortcut(1)));
-        assert!(a.confirm_question().contains("double click L3"), "{}", a.confirm_question());
+        assert!(a.confirm_question().contains("\"L3 ×2 (double click)\""), "{}", a.confirm_question());
         a.on_key(Key::Char('n'));
         assert_eq!(a.config.shortcuts.len(), 3, "n keeps it");
         a.on_key(Key::Char('d'));
@@ -2041,7 +2165,7 @@ mod tests {
         assert_eq!(friendly_codes("double click BTN_THUMBR (Xbox) → next workspace"), "double click R3 (Xbox) → next workspace");
         assert_eq!(friendly_codes("hold BTN_SELECT + BTN_THUMBL"), "hold View + L3");
         assert_eq!(friendly_codes("BTN_TRIGGER_HAPPY1 pressed"), "BTN_TRIGGER_HAPPY1 pressed", "no usual name: unchanged");
-        assert_eq!(describe_gesture(GestureSpec::Double(Target::Key(0x13e))), "double click R3");
+        assert_eq!(describe_gesture(GestureSpec::Double(Target::Key(0x13e))), "R3 ×2 (double click)");
     }
 
     fn with_discord(name: &str) -> App {
@@ -2060,7 +2184,7 @@ mod tests {
         assert!(a.footer_keys().contains(&("x", "remove shortcut")));
         a.on_key(Key::Char('x'));
         assert_eq!(a.confirm, Some(Confirm::RemoveAppShortcuts(0)));
-        assert!(a.confirm_question().contains("double click L3") && a.confirm_question().contains("stays in your apps"));
+        assert!(a.confirm_question().contains("L3 ×2 (double click)") && a.confirm_question().contains("stays in your apps"));
         assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no")]);
         a.on_key(Key::Char('n'));
         assert_eq!(a.shortcuts_of_app(0).len(), 1, "Esc keeps it");
@@ -2194,6 +2318,92 @@ mod tests {
         }
     }
 
+    fn with_three(name: &str) -> App {
+        let mut a = with_discord(name);
+        // Même bouton, trois gestes différents : B, B ×2, View + B.
+        let b = Target::Key(0x131);
+        for gesture in [GestureSpec::Single(b), GestureSpec::Combo { hold: Target::Key(0x13a), button: b }] {
+            a.config.shortcuts.push(Shortcut { gesture, action: Action::FocusApp(0), enabled: true });
+        }
+        a.saved = a.config.clone();
+        a.tab = Tab::Apps;
+        a
+    }
+
+    #[test]
+    fn remove_one_several_or_all_shortcuts_of_an_app() {
+        // Un seul, celui qui est surligné (rien de coché).
+        let mut a = with_three("removeone");
+        assert!(a.footer_keys().contains(&("x", "remove shortcuts")));
+        a.on_key(Key::Char('x'));
+        assert!(matches!(a.app_form, Some(AppForm::Remove { .. })), "several: choose which");
+        assert!(a.footer_keys().contains(&("Enter", "remove this one")));
+        a.on_key(Key::Down);
+        a.on_key(Key::Enter);
+        let left: Vec<String> = a.shortcuts_of_app(0).into_iter().map(gesture_notation).collect();
+        assert_eq!(left, vec!["L3 ×2".to_string(), "View + B".to_string()]);
+        assert!(a.notice.as_ref().unwrap().text.contains("has 2 left"));
+        assert_eq!(a.config.shortcuts.len(), Config::defaults().shortcuts.len() + 2, "other shortcuts untouched");
+
+        // Plusieurs : Espace coche (et descend), Entrée retire les cochés.
+        let mut a = with_three("removesome");
+        a.on_key(Key::Char('x'));
+        a.on_key(Key::Char(' '));
+        a.on_key(Key::Down);
+        a.on_key(Key::Char(' '));
+        assert!(a.footer_keys().contains(&("Enter", "remove selected")));
+        a.on_key(Key::Enter);
+        assert_eq!(a.shortcuts_of_app(0).into_iter().map(gesture_notation).collect::<Vec<_>>(), vec!["B".to_string()]);
+
+        // Tous : a coche tout (et décoche tout).
+        let mut a = with_three("removeall");
+        a.on_key(Key::Char('x'));
+        a.on_key(Key::Char('a'));
+        assert!(a.footer_keys().contains(&("a", "select none")));
+        a.on_key(Key::Enter);
+        assert!(a.shortcuts_of_app(0).is_empty() && a.config.apps.len() == 1, "all gone, the app stays");
+        assert!(a.notice.as_ref().unwrap().text.contains("none now"));
+
+        // Échap : rien ne change.
+        let mut a = with_three("removecancel");
+        a.on_key(Key::Char('x'));
+        a.on_key(Key::Char('a'));
+        a.on_key(Key::Esc);
+        assert_eq!(a.shortcuts_of_app(0).len(), 3);
+        assert!(!a.dirty());
+    }
+
+    #[test]
+    fn the_same_button_with_different_gestures_reads_differently() {
+        let b = Target::Key(0x131);
+        let notations: Vec<String> =
+            [GestureSpec::Single(b), GestureSpec::Double(b), GestureSpec::Combo { hold: Target::Key(0x13a), button: b }]
+                .map(gesture_notation)
+                .to_vec();
+        assert_eq!(notations, ["B", "B ×2", "View + B"]);
+        assert_eq!(gesture_meaning(GestureSpec::Combo { hold: Target::Key(0x13a), button: b }), "combo (hold View)");
+    }
+
+    #[test]
+    fn a_shortcut_shows_only_its_own_conflicts_in_words() {
+        let mut a = with_three("conflicts");
+        a.config.shortcuts.push(Shortcut { gesture: GestureSpec::Double(Target::Key(0x131)), action: Action::FocusApp(0), enabled: true });
+        let index = |g: &str| a.config.shortcuts.iter().position(|s| gesture_notation(s.gesture) == g).unwrap();
+        assert!(a.conflicts_of(index("R3 ×2")).is_empty(), "R3 has nothing to do with B");
+        let single = a.conflicts_of(index("B"));
+        assert_eq!(single.len(), 1);
+        assert!(single[0].contains("\"B ×2 → show Discord\"") && !single[0].contains('#'), "{single:?}");
+        assert!(a.conflicts_of(index("B ×2"))[0].contains("\"B → show Discord\" waits"));
+    }
+
+    #[test]
+    fn apps_commands_say_what_they_change() {
+        let a = with_three("verbs");
+        let keys = a.footer_keys();
+        assert!(keys.contains(&("l", "change if closed")) && keys.contains(&("f", "change pressed again")), "{keys:?}");
+        assert!(!keys.iter().any(|(k, _)| *k == "Esc"), "no Esc back hint");
+    }
+
     #[test]
     fn escape_goes_back_one_step_at_a_time() {
         let mut a = app("escape");
@@ -2205,9 +2415,8 @@ mod tests {
         a.on_key(Key::Esc);
         assert!(!a.setting_more && a.tab == Tab::Settings, "2. the details close");
         a.on_key(Key::Esc);
-        assert_eq!(a.tab, Tab::Dashboard, "3. back to the dashboard");
-        a.on_key(Key::Esc);
-        assert_eq!(a.confirm, Some(Confirm::Quit), "4. on the dashboard: quit?");
+        assert_eq!(a.confirm, Some(Confirm::Quit), "3. nothing open: quit? (tabs are all at the same level)");
+        assert_eq!(a.tab, Tab::Settings, "Esc does not jump to another tab");
         a.on_key(Key::Esc);
         assert!(a.confirm.is_none() && !a.quit);
         // Une erreur affichée : Échap la ferme seulement.

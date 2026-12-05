@@ -25,11 +25,14 @@ cds
 - [ ] 2.3 Shortcuts tab: `a`, press a button, choose a gesture and an action: the shortcut appears, the top bar shows `UNSAVED CHANGES`. `s`: a spinner "Restarting the service…", then "✓ Saved and applied" about 2 s later; the message fades after 4 s.
 - [ ] 2.3b `systemctl --user stop cds-daemon`, then `s` in cds: no "applied", a warning says the service is stopped.
 - [ ] 2.3c `←` / `→` move between all four tabs, including out of Settings. `?` shows the help of the current tab.
-- [ ] 2.4 Apps tab (Discord open): `a` lists the open windows, Enter on Discord adds it with a launch command; `l` shows that command.
+- [ ] 2.4 Apps tab (Discord open): `a` lists the open windows, Enter on Discord adds it; its details show "If closed: starts …"; `l` opens that command.
 - [ ] 2.5 Apps tab: `Enter` on Discord, press a button, pick a gesture: the app shows its shortcut; Shortcuts lists "show Discord".
 - [ ] 2.5b Shortcuts tab: `a`, press the D-pad (up, then try left): it is captured as "D-pad up (BTN_DPAD_UP)"; a double click D-pad up shortcut works. "Last buttons" shows D-pad presses.
 - [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks only about the unsaved change: `s` save and quit, `q` quit without saving, `Esc` cancel.
-- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `Esc` returns to the Dashboard; `Esc` asks "Quit Controller Desktop Switcher?"; `Esc` cancels; `Esc` then `q` quits.
+- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `i` then `Esc` closes the details; `Esc` asks "Quit Controller Desktop Switcher?" (still on Settings); `Esc` cancels; `Esc` then `q` quits. The bottom bar never shows "Esc back".
+- [ ] 2.7d Give Discord three shortcuts on the same button (B, B double click, combo View + B). Its details show one **Shortcuts** section: `View + B` combo (hold View), `B ×2` double click, `B` single click, aligned. The Apps list shows "View + B   and 2 more". Dashboard and Shortcuts tab use the same notation.
+- [ ] 2.7e Discord selected, `x`: a list of the three. `Enter` at once removes only the highlighted one. Again `x`, `Space` on two, `Enter`: both go. With one left, `x` asks yes / no. `x`, `a`, `Esc`: nothing removed.
+- [ ] 2.7f Shortcuts tab: select `R3 ×2`: Conflicts none. Select `B`: the conflict names "B ×2 → show Discord", not a number.
 - [ ] 2.7b With nothing unsaved, `q` quits at once from the Dashboard, from Settings, from the help, from a delete question and while choosing a button.
 - [ ] 2.7c Bottom bar: the right part `Tab tabs ? help q quit` stays in the same place on every tab; in a question, `Tab` and `?` are dimmed; while typing a name, all three are dimmed. Make the terminal narrow (about 60 columns): no overlap, no line wrap, `Esc` and the global keys stay visible.
 - [ ] 2.8 Quit dialog with the service running says it keeps running; after quitting, a shortcut still switches workspace. With the service stopped (`t`), the dialog warns.

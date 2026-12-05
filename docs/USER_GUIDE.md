@@ -14,9 +14,9 @@ Open `cds` (Start menu on Windows; type `cds` in a terminal on Omarchy).
 - The **top bar** shows the version, the service state (`SERVICE ON` / `OFF`) and `UNSAVED CHANGES` when you have changes that are not saved.
 - The **bottom bar** has two parts. On the left, the keys of the current screen (most important first; in a narrow window, descriptions get shorter and the least important keys are hidden behind `…`, but `?` still lists them all). On the right, always in the same place: `Tab tabs   ? help   q quit`. A global key that does nothing right now is dimmed (for example `Tab` while a question is open, or every key while you type a name).
 - `←` / `→` (or `Tab`, `1`–`4`) switch tabs. `↑` / `↓` move in a list, `Home` / `End` jump to its first / last line. `s` saves and applies.
-- `Esc` goes back one step: it closes what is open (help, a question, a field, a value being changed — the change is cancelled), then returns to the Dashboard, then asks to quit.
+- `Esc` closes what is open (help, a question, a list, a field, a value being changed — the change is cancelled). With nothing open, on any tab, it asks to quit.
 - `q` quits **at once**, from any screen (whatever was open is cancelled). `Ctrl+C` does the same. The only question it asks is about unsaved changes when autosave is off: `s` save and quit, `q` quit without saving, `Esc` stay. While you type a name or a command, `q` is typed into the field.
-- `Esc` never quits by itself: on the Dashboard it asks **Quit Controller Desktop Switcher?** — `q` quits, `Esc` goes back to the application.
+- `Esc` never quits by itself: with nothing open it asks **Quit Controller Desktop Switcher?** — `q` quits, `Esc` goes back to the application.
 - Quitting `cds` only closes this window: the **background service keeps running** and your shortcuts keep working. The quit question (from `Esc`) says so, or warns you if the service is stopped. To stop the service, use `t` on the Dashboard.
 - Closing the terminal window itself cannot be intercepted: unsaved changes are then lost. Autosave (Settings) avoids that.
 - If the settings file changes elsewhere (another `cds` window, `cds config …`), `cds` reloads it, or warns you if you have unsaved changes here (saving would replace those other changes).
@@ -54,7 +54,21 @@ Apps are windows you want to call with the controller: Discord, a browser, Spoti
 2. Press `Enter` on the app, press the controller button you want, and choose the gesture. That is its shortcut.
 3. `s` to save.
 
-Other keys: `x` removes the app's shortcut (the app stays), `n` renames, `l` sets the command that starts the app when it is closed (filled in for you when possible; empty means never start it), `f` chooses what happens **when the shortcut is pressed again** while the app is in front (go back to the game, or stay on the app), `e` disables or enables the app (its shortcuts do nothing while it is off), `d` deletes the app and its shortcuts.
+Other keys: `x` removes shortcuts of the app: with one shortcut it asks yes / no; with several, a list opens where `Space` selects, `a` selects all (or none) and `Enter` removes the selected ones, or the highlighted one if none is selected (the app stays). `n` renames. `f` **changes what pressing the shortcut again does** while the app is in front (go back to the game, or stay on the app). `l` **changes what happens if the app is closed**: the command that starts it (filled in for you when possible; empty means nothing happens). `e` disables or enables the app (its shortcuts do nothing while it is off), `d` deletes the app and its shortcuts.
+
+The app's details group its information, its **Shortcuts** and its **Behavior** (Shortcut, Pressed again, If closed).
+
+### How shortcuts are written
+
+Everywhere in `cds` (Dashboard, Shortcuts, Apps, questions), a shortcut is written the same way, with the buttons first and the gesture next to it:
+
+| Written | Gesture |
+|---|---|
+| `B` | single click |
+| `B ×2` | double click |
+| `View + B` | combo: hold View, then press B |
+
+So the same button with different gestures never looks alike. A grey button means the shortcut does nothing right now (disabled, its app disabled, or Linux only). In a shortcut's details, **Conflicts** lists only the problems of that shortcut (for example `B` waits for the double-click delay because `B ×2` also exists).
 
 Every confirmation is a yes / no question: `y` yes, `n` no (`Enter` and `Esc` work too). When quitting with unsaved changes, `s` saves and quits, `q` quits without saving, `Esc` stays in `cds` (`Enter` saves and quits: nothing is lost). With autosave on, the top bar shows `EDITING` while you are still changing something, then `SAVING…`.
 
