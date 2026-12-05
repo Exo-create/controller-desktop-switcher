@@ -78,7 +78,7 @@ mod auto {
 /// n'a pas de fenêtre, c'est le seul endroit où dire qu'il a échoué (`cds` et `cds report` le lisent).
 #[cfg(windows)]
 fn log(line: &str) {
-    if let Some(path) = platform::log_path(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref()) {
+    if let Some(path) = platform::log_path(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).as_deref()) {
         platform::FileLog::open(&path).line(line);
     }
 }
