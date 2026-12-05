@@ -57,11 +57,11 @@ Third-party actions are pinned to commit hashes. Update them deliberately.
 
 Users follow **releases** by default: `install.sh`, `install.ps1` and `cds update` install the highest tag `vX.Y.Z` (pre-releases such as `v1.0.0-rc1` are ignored) and never go back to an older version. The development channel (`--dev`, `cds config channel dev`) follows every commit of `main`. Work happens on `main`; a release is a tag on `main`.
 
-1. Update `version` in the root `Cargo.toml` and run `cargo build` so `Cargo.lock` follows. The tag must match this version: the stable channel compares the tag with the version compiled into `cds`.
+1. Update `version` in the root `Cargo.toml` and run `cargo build` so `Cargo.lock` follows. The stable channel compares the release tag with the version compiled into `cds`.
 2. Run every check above. Run the relevant hardware checks in [TESTING.md](TESTING.md) and record the results in [RESULTS.md](RESULTS.md).
-3. Commit, push, wait for CI to pass on that commit.
-4. `git tag -a v<version> -m "v<version>" && git push origin v<version>`.
-5. CI builds the tag again and publishes the GitHub release with the Windows installer and the portable zip (release notes generated from the commits). From then on, `cds update` offers it to everyone on the stable channel.
+3. Commit and push to `main`. That is all: when CI passes on a commit whose version has no tag yet, its `release` job creates the tag `v<version>` on that commit and publishes the GitHub release with the Windows installer and the portable zip (release notes generated from the commits; a version with `-`, such as `1.0.0-rc1`, is marked as a pre-release and ignored by the stable channel). From then on, `cds update` offers it to everyone on the stable channel.
+
+Pushing a commit without changing the version publishes nothing. Pushing a tag `v<version>` by hand also works (it must match `Cargo.toml`, CI checks it).
 
 To try local changes without a release: `./install.sh --here` (or `.\install.ps1 -Here`).
 
