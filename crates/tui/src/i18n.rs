@@ -74,6 +74,7 @@ pub fn pick(preferences: &[String]) -> Lang {
 /// la langue du système est `LC_ALL`, sinon `LC_MESSAGES`, sinon `LANG` ; `LANGUAGE`
 /// (liste séparée par « : ») passe avant, sauf si la langue du système est « C » / « POSIX ».
 /// Sans aucune de ces variables (service systemd, par exemple) : `/etc/locale.conf`.
+#[cfg(any(not(windows), test))]
 pub fn linux_preferences(get: &dyn Fn(&str) -> Option<String>, locale_conf: Option<&str>) -> Vec<String> {
     let from_env = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| get(k).filter(|v| !v.is_empty()));
     let locale = from_env.or_else(|| {
