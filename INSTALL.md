@@ -95,7 +95,7 @@ cd controller-desktop-switcher
 ./install.sh
 ```
 
-`install.sh` asks for your password **once** (it keeps `sudo` active during the build, which takes several minutes), updates the clone (`git pull`), builds a real pacman package with `makepkg -si` (the build runs the test suite), starts the user service, then opens `cds`. It also remembers where the clone is, for `cds update`.
+`install.sh` asks for your password **once, at the start**: a single `sudo` command starts right away, installs any missing build tool, then waits for the end of the build to install the package (no other password prompt, however long the build takes). Meanwhile it updates the clone (`git pull`) and builds a real pacman package with `makepkg` as your user (the build runs the test suite). Then it restarts the user service and opens `cds`. It also remembers where the clone is, for `cds update`.
 
 What the package installs:
 
@@ -142,5 +142,4 @@ cargo build --release --locked
 | `cds` shows `SERVICE NOT INSTALLED` | the package is not installed: `pacman -Q controller-desktop-switcher` |
 | `SERVICE OFF` after login | `systemctl --user status cds-daemon`; start it with `t` in `cds` |
 | `git pull` refuses (local changes) | `git status`; `git stash`, then `./install.sh` again |
-| The password is still asked twice | your `sudo` is set to forget immediately (`timestamp_timeout=0`); `install.sh` cannot change that |
 | Controller "missing permissions" | `cds-probe info <N>`; log out and back in after plugging it the first time |

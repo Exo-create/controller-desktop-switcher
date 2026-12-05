@@ -27,33 +27,41 @@ if [[ ${EUID} -eq 0 ]]; then
     exit 1
 fi
 
-# Mot de passe demandé une seule fois : la construction dure plusieurs minutes, plus que
-# la mémoire de sudo (5 min par défaut). On la rafraîchit en arrière-plan jusqu'à la fin.
-say "Administrator rights are needed to install the package (your password is asked once)"
-sudo -v
-(
-    while kill -0 "$$" 2>/dev/null; do
-        sudo -n -v 2>/dev/null || exit 0
-        # Pauses d'une seconde : rien ne traîne plus d'une seconde après la fin du script.
-        for _ in $(seq 50); do
-            kill -0 "$$" 2>/dev/null || exit 0
-            sleep 1
-        done
-    done
-) &
-KEEPALIVE=$!
-trap 'kill "${KEEPALIVE}" 2>/dev/null || true' EXIT
+# ---- Droits administrateur : demandés une seule fois, tout de suite -------------------
+# Une seule commande sudo, lancée maintenant (le mot de passe est demandé ici) : elle
+# installe ce qui manque pour construire, puis attend le chemin du paquet construit et
+# l'installe. Aucun autre sudo ensuite : on ne dépend pas de la mémoire de sudo, dont la
+# durée et la portée varient selon la configuration (makepkg -si redemandait le mot de passe).
+missing=$(pacman -T base-devel git || true)
+command -v cargo >/dev/null || missing="${missing} rust"
+work=$(mktemp -d)
+mkfifo "${work}/ready"
+exec 4<>"${work}/ready" # lecture-écriture : l'ouverture ne bloque pas
+trap 'exec 3>&- 2>/dev/null; rm -rf "${work}"' EXIT
+
+say "Administrator rights are needed to install the package: your password is asked now, once"
+# shellcheck disable=SC2016 # variables du petit script exécuté par sudo, développées par lui
+exec 3> >(sudo -- sh -c '
+    if [ -n "$1" ]; then pacman -S --needed --noconfirm $1 || exit 1; fi
+    echo ready >"$2"
+    IFS= read -r pkg || exit 0
+    [ -n "${pkg}" ] || exit 0
+    exec pacman -U --noconfirm -- "${pkg}"
+' sh "${missing}" "${work}/ready")
+ROOT=$!
+# Attendre le mot de passe (et les outils de construction). Si sudo échoue, il se termine.
+until IFS= read -r -t 1 -u 4 _; do
+    if ! kill -0 "${ROOT}" 2>/dev/null; then
+        echo "Administrator rights were not granted: nothing was changed." >&2
+        exit 1
+    fi
+done
 
 say "Getting the latest version"
 # makepkg réécrit la ligne pkgver= du PKGBUILD à chaque construction : ce n'est
 # pas une vraie modification, on la remet en place pour que git pull ne bloque pas.
 git checkout -- packaging/arch/PKGBUILD
 git pull --ff-only
-
-say "Checking build tools"
-sudo pacman -S --needed --noconfirm base-devel git
-# Rust peut venir du paquet rust ou de rustup : on n'installe le paquet que si cargo manque.
-command -v cargo >/dev/null || sudo pacman -S --needed --noconfirm rust
 
 # Ancienne installation par script (avant le paquet) : elle masquerait le paquet, on la retire.
 if [[ -e "${HOME}/.config/systemd/user/cds-daemon.service" || -e "${HOME}/.local/bin/cds-daemon" ]]; then
@@ -63,9 +71,22 @@ if [[ -e "${HOME}/.config/systemd/user/cds-daemon.service" || -e "${HOME}/.local
         "${HOME}/.config/systemd/user/cds-daemon.service"
 fi
 
-say "Building and installing the package"
-(cd packaging/arch && makepkg -si --noconfirm)
+say "Building the package (no administrator rights needed for this part)"
+(cd packaging/arch && makepkg -f --noconfirm)
+pkg=$(cd packaging/arch && makepkg --packagelist | grep -v -- '-debug-' | head -n 1)
 git checkout -- packaging/arch/PKGBUILD
+if [[ ! -f ${pkg} ]]; then
+    echo "The built package was not found (${pkg})." >&2
+    exit 1
+fi
+
+say "Installing the package"
+printf '%s\n' "${pkg}" >&3
+exec 3>&-
+if ! wait "${ROOT}"; then
+    echo "The package could not be installed: the previous version is unchanged." >&2
+    exit 1
+fi
 
 # Pour « cds update » : où se trouve cette copie du dépôt.
 state="${XDG_STATE_HOME:-${HOME}/.local/state}/controller-desktop-switcher"
