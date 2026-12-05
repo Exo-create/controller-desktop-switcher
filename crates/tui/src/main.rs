@@ -26,6 +26,8 @@ use {pads_win as pads, system_win as system};
 /// Attente maximale d'une touche : réactivité du clavier.
 #[cfg(any(target_os = "linux", windows))]
 const KEY_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// Deux clics au même endroit dans ce délai : un double clic.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 /// Sans événement, l'écran n'est redessiné que pour les compteurs (« 2 s ago ») et l'indicateur d'attente.
 #[cfg(any(target_os = "linux", windows))]
 const IDLE_REDRAW: std::time::Duration = std::time::Duration::from_millis(250);
@@ -98,6 +100,10 @@ fn run() -> Result<(), String> {
         ratatui::crossterm::event::EnableBracketedPaste
     );
     let mut capture_signal: Option<Instant> = None;
+    // Souris : capturée seulement si le réglage le veut (sinon le terminal garde sa sélection).
+    let mut mouse_on = false;
+    let mut hits = widgets::Hits::default();
+    let mut last_click: Option<(Instant, u16, u16)> = None;
     let result = (|| -> Result<(), String> {
         while !app.quit {
             if app.service_check.is_some() && last_service.elapsed() >= CHECK_REFRESH {
@@ -145,8 +151,17 @@ fn run() -> Result<(), String> {
                 last_refresh = None;
                 changed = true;
             }
+            if app.config.mouse != mouse_on {
+                mouse_on = app.config.mouse;
+                let _ = if mouse_on {
+                    ratatui::crossterm::execute!(std::io::stdout(), ratatui::crossterm::event::EnableMouseCapture)
+                } else {
+                    ratatui::crossterm::execute!(std::io::stdout(), ratatui::crossterm::event::DisableMouseCapture)
+                };
+            }
             if changed || last_draw.is_none_or(|t| t.elapsed() >= IDLE_REDRAW) {
                 terminal.draw(|f| ui::draw(f, &app)).map_err(|e| e.to_string())?;
+                hits = widgets::take_hits();
                 last_draw = Some(Instant::now());
                 changed = false;
             }
@@ -156,6 +171,33 @@ fn run() -> Result<(), String> {
                 let ev = event::read().map_err(|e| e.to_string())?;
                 if let Event::Paste(text) = &ev {
                     app.on_paste(text);
+                }
+                if let Event::Mouse(m) = ev {
+                    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+                    let was_apps = app.tab == app::Tab::Apps;
+                    let effect = match m.kind {
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            let now = Instant::now();
+                            let double =
+                                last_click.is_some_and(|(at, x, y)| x == m.column && y == m.row && now.duration_since(at) <= DOUBLE_CLICK);
+                            // Un double clic ne compte qu'une fois (un triple clic n'en fait pas deux).
+                            last_click = if double { None } else { Some((now, m.column, m.row)) };
+                            hits.find(m.column, m.row).map(|click| app.on_click(click, double))
+                        }
+                        MouseEventKind::ScrollUp => Some(app.on_key(Key::Up)),
+                        MouseEventKind::ScrollDown => Some(app.on_key(Key::Down)),
+                        _ => None,
+                    };
+                    if let Some(effect) = effect {
+                        if app.tab == app::Tab::Apps && !was_apps {
+                            app.windows = system::open_windows();
+                        }
+                        app.perform(effect, &service);
+                        if effect != app::Effect::None {
+                            last_refresh = None;
+                        }
+                    }
+                    continue;
                 }
                 if let Event::Key(k) = ev {
                     if k.kind != KeyEventKind::Press {

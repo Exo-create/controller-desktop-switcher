@@ -1267,9 +1267,82 @@ impl App {
     // ---- touches --------------------------------------------------------
 
     pub fn on_key(&mut self, key: Key) -> Effect {
+        self.tracked(|app| app.handle_key(key))
+    }
+
+    /// Clic de souris : toujours une action qui existe au clavier (même chemin, mêmes règles).
+    /// `double` : second clic rapide au même endroit, qui fait comme Entrée sur une ligne.
+    pub fn on_click(&mut self, click: crate::widgets::Click, double: bool) -> Effect {
+        use crate::widgets::{Click, List};
+        if let Click::Key(k) = click {
+            return self.on_key(k);
+        }
+        self.tracked(|app| {
+            // Un message qui reste (erreur, avertissement) se ferme au premier geste, comme au clavier.
+            if app.notice.as_ref().is_some_and(Notice::sticky) {
+                app.notice = None;
+            }
+            match click {
+                Click::Key(_) => Effect::None,
+                Click::Row(list, i) => {
+                    let selected = app.select_row(list, i);
+                    // Double clic : comme Entrée sur la ligne (ouvrir, choisir, valider).
+                    if double && selected && !(list == List::Settings && app.setting_edit) {
+                        return app.handle_key(Key::Enter);
+                    }
+                    Effect::None
+                }
+                Click::Choice(i) => {
+                    let current = app.current_setting();
+                    if app.setting_edit {
+                        app.setting_edit = false;
+                        app.setting_before = None;
+                    }
+                    current.choose(&mut app.config, i);
+                    Effect::None
+                }
+                Click::Check(i) => {
+                    if let Some(AppForm::Remove { sel, marked, .. }) = &mut app.app_form {
+                        if let Some(m) = marked.get_mut(i) {
+                            *m = !*m;
+                            *sel = i;
+                        }
+                    }
+                    Effect::None
+                }
+            }
+        })
+    }
+
+    /// Choisit une ligne d'une liste ; faux si elle n'existe pas (ou plus).
+    fn select_row(&mut self, list: crate::widgets::List, i: usize) -> bool {
+        use crate::widgets::List;
+        match list {
+            List::Shortcuts if i < self.config.shortcuts.len() => self.shortcut_sel = i,
+            List::Apps if i < self.config.apps.len() => self.app_sel = i,
+            List::Settings if i < self.settings().len() => {
+                // Un réglage en cours de changement garde sa nouvelle valeur.
+                self.setting_edit = false;
+                self.setting_before = None;
+                self.setting_sel = i;
+                self.setting_more = false;
+            }
+            List::Popup => match (&mut self.wizard, &mut self.app_form) {
+                (Some(Wizard::Gesture { sel, .. } | Wizard::Action { sel, .. } | Wizard::App { sel, .. }), _) => *sel = i,
+                (_, Some(AppForm::Pick { choices, sel })) if i < choices.len() => *sel = i,
+                (_, Some(AppForm::Remove { items, sel, .. })) if i < items.len() => *sel = i,
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Exécute une action de l'utilisateur et tient les comptes communs aux touches et aux clics.
+    fn tracked(&mut self, act: impl FnOnce(&mut App) -> Effect) -> Effect {
         let before = self.config.clone();
         let asked = self.confirm;
-        let effect = self.handle_key(key);
+        let effect = act(self);
         if self.config != before {
             self.last_edit = Some(Instant::now());
         }

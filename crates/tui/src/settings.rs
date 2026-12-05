@@ -266,6 +266,15 @@ impl Setting {
         }
     }
 
+    /// Prend directement le choix n° `index` (clic sur une possibilité) ; ignoré hors limites.
+    pub fn choose(self, cfg: &mut Config, index: usize) {
+        if let Kind::Choices(choices) = self.kind() {
+            if index < choices.len() {
+                self.set_choice(cfg, index);
+            }
+        }
+    }
+
     fn set_choice(self, cfg: &mut Config, index: usize) {
         use Setting::*;
         match self {

@@ -11,9 +11,113 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Clear, Padding, Paragraph, Row, Wrap};
 use ratatui::Frame;
 
-use crate::app::{gesture_meaning, short_name, TextInput};
+use crate::app::{gesture_meaning, short_name, Key, TextInput};
 use crate::fonts::Shape;
 use crate::theme::{self, Glyphs, Theme};
+
+// ---- zones cliquables (souris) ---------------------------------------------------
+
+/// Ce que fait un clic : toujours une action qui existe aussi au clavier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    /// Comme appuyer sur cette touche (onglets, barre de commandes, boutons).
+    Key(Key),
+    /// Choisir cette ligne d'une liste (double clic : comme Entrée).
+    Row(List, usize),
+    /// Settings : prendre directement ce choix du réglage affiché.
+    Choice(usize),
+    /// Case à cocher d'une liste (retrait de raccourcis).
+    Check(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Shortcuts,
+    Apps,
+    Settings,
+    /// Liste de la fenêtre ouverte (assistant, choix d'une fenêtre…).
+    Popup,
+}
+
+/// Zones cliquables de la dernière image.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hits {
+    regions: Vec<(Rect, Click)>,
+    /// Toujours cliquables, même avec une fenêtre ouverte (barre du bas).
+    always: Vec<(Rect, Click)>,
+    /// Fenêtre ouverte : un clic à côté ne fait rien.
+    modal: Option<Rect>,
+}
+
+impl Hits {
+    /// Zone sous le pointeur ; la dernière dessinée est au-dessus. Hors de la fenêtre
+    /// ouverte : rien (un clic à côté ne ferme ni ne valide quoi que ce soit).
+    pub fn find(&self, x: u16, y: u16) -> Option<Click> {
+        let inside = |r: &Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        if let Some((_, c)) = self.always.iter().find(|(r, _)| inside(r)) {
+            return Some(*c);
+        }
+        if self.modal.is_some_and(|m| !inside(&m)) {
+            return None;
+        }
+        self.regions.iter().rev().find(|(r, _)| inside(r)).map(|(_, c)| *c)
+    }
+}
+
+thread_local! {
+    static HITS: std::cell::RefCell<Hits> = std::cell::RefCell::new(Hits::default());
+}
+
+/// Début d'une image : on repart de zéro.
+pub fn clear_hits() {
+    HITS.with(|h| *h.borrow_mut() = Hits::default());
+}
+
+/// Zones de l'image qui vient d'être dessinée.
+pub fn take_hits() -> Hits {
+    HITS.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
+/// Déclare une zone cliquable (ignorée si vide).
+pub fn hit(area: Rect, click: Click) {
+    if area.width > 0 && area.height > 0 {
+        HITS.with(|h| h.borrow_mut().regions.push((area, click)));
+    }
+}
+
+/// Déclare la fenêtre ouverte : seuls ses éléments répondent aux clics.
+pub fn modal(area: Rect) {
+    HITS.with(|h| {
+        let mut h = h.borrow_mut();
+        h.modal = Some(area);
+        // Ce qui était dessiné dessous ne répond plus.
+        h.regions.clear();
+    });
+}
+
+/// Ligne (y) de la ligne n° `index` d'une fenêtre, en comptant les passages à la ligne
+/// comme le fait le calcul de sa hauteur.
+pub fn line_y(inner: Rect, lines: &[Line], index: usize) -> u16 {
+    let w = (inner.width as usize).max(1);
+    inner.y + lines.iter().take(index).map(|l| l.width().max(1).div_ceil(w) as u16).sum::<u16>()
+}
+
+/// Une ligne d'une zone (pour les listes).
+pub fn row(area: Rect, y: u16) -> Rect {
+    Rect { x: area.x, y, width: area.width, height: 1 }
+}
+
+/// Touche d'une indication de la barre du bas, si on peut la « cliquer ».
+pub fn key_of_hint(label: &str) -> Option<Key> {
+    Some(match label {
+        "Enter" => Key::Enter,
+        "Esc" => Key::Esc,
+        "Tab" => Key::Tab,
+        "Space" => Key::Char(' '),
+        k if k.chars().count() == 1 => Key::Char(k.chars().next()?),
+        _ => return None,
+    })
+}
 
 // ---- style de l'image en cours ----------------------------------------------
 
@@ -370,11 +474,37 @@ pub fn short_label(label: &str) -> &str {
 /// Quand la place manque : descriptions raccourcies, puis commandes les moins importantes
 /// cachées (« … » ; l'aide les liste toutes), puis raccourcis globaux réduits à leurs touches.
 /// `Esc` n'est jamais caché : c'est la sortie. Les deux zones ne se chevauchent jamais.
+#[cfg(test)]
 pub fn command_bar(
     context: &[(&'static str, &'static str)],
     globals: &[(&'static str, &'static str, bool)],
     width: usize,
 ) -> Line<'static> {
+    build_command_bar(context, globals, width).0
+}
+
+/// Barre de commandes dessinée dans `area` : chaque commande disponible se clique.
+pub fn command_bar_at(
+    context: &[(&'static str, &'static str)],
+    globals: &[(&'static str, &'static str, bool)],
+    area: Rect,
+) -> Line<'static> {
+    let (line, places) = build_command_bar(context, globals, area.width as usize);
+    for (x, w, key) in places {
+        if let Some(k) = key_of_hint(key) {
+            let r = Rect { x: area.x + x, y: area.y, width: w, height: 1 };
+            HITS.with(|h| h.borrow_mut().always.push((r, Click::Key(k))));
+        }
+    }
+    line
+}
+
+/// Ligne de la barre, et pour chaque commande disponible : (colonne, largeur, touche).
+fn build_command_bar(
+    context: &[(&'static str, &'static str)],
+    globals: &[(&'static str, &'static str, bool)],
+    width: usize,
+) -> (Line<'static>, Vec<(u16, u16, &'static str)>) {
     let t = th();
     let room = width.saturating_sub(2); // une colonne de marge de chaque côté
     let item_w = |k: &str, l: &str| k.chars().count() + if l.is_empty() { 0 } else { 1 + l.chars().count() };
@@ -421,12 +551,17 @@ pub fn command_bar(
         // Trop étroit même pour les touches globales seules : on coupe, sans déborder.
         let keys: String = globals.iter().map(|g| g.0).collect::<Vec<_>>().join(" ");
         spans.push(Span::styled(keys.chars().take(room).collect::<String>(), t.muted.add_modifier(ratatui::style::Modifier::BOLD)));
-        return Line::from(spans);
+        return (Line::from(spans), Vec::new());
+    };
+    let mut places = Vec::new();
+    let mut place = |spans: &Vec<Span>, key: &'static str, len: usize| {
+        places.push((spans_width(spans) as u16, len as u16, key));
     };
     for (n, (k, l)) in items.iter().enumerate() {
         if n > 0 {
             spans.push(Span::raw(" ".repeat(KEY_GAP)));
         }
+        place(&spans, k, k.chars().count() + 1 + l.chars().count());
         spans.push(Span::styled(k.to_string(), t.accent));
         spans.push(Span::raw(format!(" {l}")));
     }
@@ -443,11 +578,14 @@ pub fn command_bar(
             spans.push(Span::raw(" ".repeat(KEY_GAP)));
         }
         let (key_style, label_style) = if on { (t.muted.add_modifier(ratatui::style::Modifier::BOLD), t.muted) } else { (off, off) };
+        if on {
+            place(&spans, k, k.chars().count() + if full_globals { 1 + l.chars().count() } else { 0 });
+        }
         spans.push(Span::styled(k.to_string(), key_style));
         if full_globals {
             spans.push(Span::styled(format!(" {l}"), label_style));
         }
     }
     spans.push(Span::raw(" "));
-    Line::from(spans)
+    (Line::from(spans), places)
 }

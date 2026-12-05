@@ -38,6 +38,7 @@ fn list_and_detail(area: Rect, detail_height: u16) -> (Rect, Rect) {
 pub fn draw(f: &mut Frame, app: &App) {
     let look = app.look();
     theme::set(look);
+    clear_hits();
     draw_frame(f, app);
     if look.shape == Shape::Ascii {
         ascii_pass(f.buffer_mut());
@@ -130,11 +131,12 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let mut tabs = vec![Span::raw(" ")];
     for (i, tab) in Tab::ALL.iter().enumerate() {
         let label = format!("{} {}", i + 1, tab.title());
-        if *tab == app.tab {
-            tabs.extend(pill(label, t.badge(Badge::Accent)));
-        } else {
-            tabs.push(muted(format!(" {label} ")));
-        }
+        let x = left.x + spans_width(&tabs) as u16;
+        let part = if *tab == app.tab { pill(label, t.badge(Badge::Accent)) } else { vec![muted(format!(" {label} "))] };
+        // Un clic sur l'onglet fait comme sa touche 1 à 4.
+        let key = char::from_digit(i as u32 + 1, 10).unwrap_or('1');
+        hit(Rect { x, y: left.y, width: spans_width(&part) as u16, height: 1 }, Click::Key(Key::Char(key)));
+        tabs.extend(part);
         tabs.push(Span::raw("  "));
     }
     f.render_widget(Paragraph::new(Line::from(tabs)), left);
@@ -185,7 +187,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     let [_, toast, _, keys_area] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(3), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     draw_toast(f, app, toast);
-    let bar = command_bar(&app.footer_keys(), &app.global_keys(), area.width as usize);
+    let bar = command_bar_at(&app.footer_keys(), &app.global_keys(), keys_area);
     f.render_widget(Paragraph::new(bar), keys_area);
 }
 
@@ -356,6 +358,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
         .block(focus_block("Shortcuts"));
         let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
+        table_rows_clickable(list, state.offset(), app.config.shortcuts.len(), crate::widgets::List::Shortcuts);
     }
 
     let (e1, e2) = app.config.emergency;
@@ -463,6 +466,7 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
             .block(focus_block("Your apps"));
         let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
         f.render_stateful_widget(table, list, &mut state);
+        table_rows_clickable(list, state.offset(), app.config.apps.len(), crate::widgets::List::Apps);
         app_detail(f, app, detail);
     }
 
@@ -578,14 +582,18 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
     // Liste : un titre par section, une ligne par réglage, la valeur mise en avant.
     let label_width = list.iter().map(|s| s.title().len()).max().unwrap_or(0) + 3;
     let mut items: Vec<ListItem> = Vec::new();
+    // Pour les clics : quel réglage est sur chaque ligne (les titres et les blancs : aucun).
+    let mut item_setting: Vec<Option<usize>> = Vec::new();
     let mut selected_item = 0;
     let mut last_section = None;
     for &s in &list {
         if last_section != Some(s.section()) {
             if last_section.is_some() {
                 items.push(ListItem::new(Line::from("")));
+                item_setting.push(None);
             }
             items.push(ListItem::new(Line::from(Span::styled(s.section().title(), t.title))));
+            item_setting.push(None);
             last_section = Some(s.section());
         }
         let selected = s == current;
@@ -604,12 +612,27 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(value, t.accent)
         };
         items.push(ListItem::new(Line::from(vec![Span::raw(" "), marker, label, value])));
+        item_setting.push(list.iter().position(|x| *x == s));
     }
     let mut state = ListState::default().with_selected(Some(selected_item));
     f.render_stateful_widget(List::new(items).block(focus_block("Settings")), list_area, &mut state);
+    let inner = focus_block("").inner(list_area);
+    for (n, which) in item_setting.iter().enumerate().skip(state.offset()) {
+        let y = inner.y + (n - state.offset()) as u16;
+        if y >= inner.bottom() {
+            break;
+        }
+        if let Some(i) = which {
+            hit(row(inner, y), Click::Row(crate::widgets::List::Settings, *i));
+        }
+    }
 
     // Détail : titre, une phrase, puis chaque possibilité sur sa ligne.
-    let mut lines = vec![Line::from(Span::styled(current.title(), t.title)), Line::from(current.summary()), Line::from("")];
+    // Résumé coupé à l'avance : la position de chaque choix est connue (pour les clics).
+    let mut lines = vec![Line::from(Span::styled(current.title(), t.title))];
+    lines.extend(wrap_words(current.summary(), content_width(detail_area)).into_iter().map(Line::from));
+    lines.push(Line::from(""));
+    let mut choice_lines: Vec<(usize, usize)> = Vec::new();
     match current.kind() {
         Kind::Choices(choices) => {
             let now = current.choice_index(&app.config);
@@ -630,6 +653,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
                     (muted(format!(" {} ", g().off)), Span::raw(label), t.muted)
                 };
                 let mut rows = text.into_iter();
+                choice_lines.push((lines.len(), i));
                 lines.push(Line::from(vec![mark, label, Span::raw("   "), Span::styled(rows.next().unwrap_or_default(), style)]));
                 for more in rows {
                     lines.push(Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(more, style)]));
@@ -664,7 +688,37 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
             lines.push(Line::from(muted(more)));
         }
     }
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block(current.section().title())), detail_area);
+    let detail_block = block(current.section().title());
+    let inner = detail_block.inner(detail_area);
+    for (n, i) in choice_lines {
+        let y = inner.y + n as u16;
+        if y < inner.bottom() {
+            hit(row(inner, y), Click::Choice(i));
+        }
+    }
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(detail_block), detail_area);
+}
+
+/// Liste d'une fenêtre : un clic choisit l'élément, un double clic le valide.
+fn popup_rows_clickable(inner: Rect, lines: &[Line], list: Option<(usize, usize)>) {
+    if let Some((start, n)) = list {
+        for k in 0..n {
+            hit(row(inner, line_y(inner, lines, start + k)), Click::Row(crate::widgets::List::Popup, k));
+        }
+    }
+}
+
+/// Lignes d'un tableau (en-tête et sa marge en haut) : un clic choisit la ligne.
+fn table_rows_clickable(area: Rect, offset: usize, len: usize, list: crate::widgets::List) {
+    let inner = focus_block("").inner(area);
+    let first = inner.y + 2;
+    for i in offset..len {
+        let y = first + (i - offset) as u16;
+        if y >= inner.bottom() {
+            break;
+        }
+        hit(row(inner, y), Click::Row(list, i));
+    }
 }
 
 /// Largeur utile d'un cadre `block` (bordures et marges retirées).
@@ -757,6 +811,8 @@ fn no_controller_hint(app: &App, lines: &mut Vec<Line<'static>>) {
 fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
     let t = th();
     let mut lines: Vec<Line> = Vec::new();
+    // Liste de choix de l'étape : (première ligne, nombre), pour les clics.
+    let mut list: Option<(usize, usize)> = None;
     match w {
         Wizard::Button => {
             lines.push(Line::from(Span::styled("Press the button you want to use", t.title)));
@@ -768,6 +824,7 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.push(Line::from([vec![muted("Button   ")], cap(*button)].concat()));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("How do you press it?", t.title)));
+            list = Some((lines.len(), GESTURE_CHOICES.len()));
             lines.extend(choices(&owned(&GESTURE_CHOICES), *sel));
         }
         Wizard::Hold { button } => {
@@ -781,6 +838,7 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.push(gesture_line(*gesture));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("What should it do?", t.title)));
+            list = Some((lines.len(), app.action_choices().len()));
             lines.extend(choices(&owned(app.action_choices()), *sel));
         }
         Wizard::Number { gesture, digits } => {
@@ -794,15 +852,21 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("Which app?", t.title)));
             let names: Vec<String> = app.config.apps.iter().map(|a| a.name.clone()).collect();
+            list = Some((lines.len(), names.len()));
             lines.extend(choices(&names, *sel));
         }
     }
-    popup(f, over, "Add a shortcut", t.focus, lines, 62);
+    let copy = lines.clone();
+    let inner = popup(f, over, "Add a shortcut", t.focus, lines, 62);
+    modal(inner);
+    popup_rows_clickable(inner, &copy, list);
 }
 
 fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
     let t = th();
     let mut lines: Vec<Line> = Vec::new();
+    let mut rows_at: Option<(usize, usize)> = None;
+    let mut checks: Option<(usize, usize)> = None;
     let title = match form {
         AppForm::Pick { choices: list, sel } => {
             lines.push(Line::from(Span::styled("Pick the window of the app to add:", t.title)));
@@ -812,6 +876,7 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
                 .filter_map(|&i| app.windows.get(i))
                 .map(|w| format!("{:<24} {}", w.class, w.title.chars().take(34).collect::<String>()))
                 .collect();
+            rows_at = Some((lines.len(), labels.len()));
             lines.extend(choices(&labels, *sel));
             "Add an app"
         }
@@ -844,6 +909,7 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
                 .filter_map(|&k| app.config.shortcuts.get(k))
                 .map(|s| ShortcutItem { gesture: s.gesture, active: app.config.is_active(s), action: None })
                 .collect();
+            checks = Some((lines.len(), rows.len()));
             for (n, row) in shortcut_rows(&rows).into_iter().enumerate() {
                 let here = n == *sel;
                 let line = Line::from([vec![cursor(here), checkbox(marked.get(n).copied().unwrap_or(false))], row].concat());
@@ -858,7 +924,15 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
             "Remove shortcuts"
         }
     };
-    popup(f, over, title, t.focus, lines, 72);
+    let copy = lines.clone();
+    let inner = popup(f, over, title, t.focus, lines, 72);
+    modal(inner);
+    popup_rows_clickable(inner, &copy, rows_at);
+    if let Some((start, n)) = checks {
+        for k in 0..n {
+            hit(row(inner, line_y(inner, &copy, start + k)), Click::Check(k));
+        }
+    }
 }
 
 /// Nom d'une touche sur un bouton.
@@ -898,9 +972,16 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
     lines.push(Line::from(""));
     let names: Vec<(String, &str)> = app.confirm_buttons().into_iter().map(|(k, text)| (key_name(k), text)).collect();
     let items: Vec<(&str, &str)> = names.iter().map(|(k, text)| (k.as_str(), *text)).collect();
-    let (row, _) = buttons(&items, app.button_focus);
-    lines.push(row);
-    popup(f, over, title, border, lines, 66);
+    let (button_row, places) = buttons(&items, app.button_focus);
+    let at = lines.len();
+    lines.push(button_row);
+    let copy = lines.clone();
+    let inner = popup(f, over, title, border, lines, 66);
+    modal(inner);
+    let y = line_y(inner, &copy, at);
+    for ((x, width), (k, _)) in places.into_iter().zip(app.confirm_buttons()) {
+        hit(Rect { x: inner.x + x, y, width, height: 1 }, Click::Key(k));
+    }
 }
 
 fn help(f: &mut Frame, over: Rect, app: &App) {
@@ -913,7 +994,8 @@ fn help(f: &mut Frame, over: Rect, app: &App) {
             lines.push(Line::from(vec![Span::styled(format!("{k:<12}"), t.accent), Span::raw(text)]));
         }
     }
-    popup(f, over, "Help", t.focus, lines, 96);
+    let inner = popup(f, over, "Help", t.focus, lines, 96);
+    modal(inner);
 }
 
 #[cfg(test)]
@@ -1321,6 +1403,111 @@ mod tests {
         let s = screen(&a);
         assert!(s.contains("y  Yes") && s.contains("n  No"), "{s}");
         assert!(s.contains("Enter confirm") && s.contains("Esc cancel"), "{s}");
+    }
+
+    /// Clique (comme la souris) sur l'occurrence la plus basse de `text` à l'écran (une
+    /// fenêtre ouverte est sous l'en-tête et les panneaux du haut).
+    fn click(a: &mut App, text: &str, double: bool) -> crate::app::Effect {
+        let buf = render(a);
+        let hits = take_hits();
+        let (x, y) = (0..buf.area.height)
+            .rev()
+            .find_map(|y| {
+                let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect();
+                line.find(text).map(|byte| (line[..byte].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{text:?} is not on screen\n{}", screen(a)));
+        match hits.find(x, y) {
+            Some(c) => a.on_click(c, double),
+            None => crate::app::Effect::None,
+        }
+    }
+
+    #[test]
+    fn mouse_tabs_rows_and_settings() {
+        let mut a = app();
+        click(&mut a, "4 Settings", false);
+        assert_eq!(a.tab, Tab::Settings);
+        click(&mut a, "Autosave", false);
+        assert_eq!(a.current_setting(), crate::settings::Setting::Autosave, "a click selects the row");
+        click(&mut a, "Saved and applied 1 second", false);
+        assert!(a.config.autosave, "a click on a choice takes it");
+        click(&mut a, "2 Shortcuts", false);
+        click(&mut a, "L3", false);
+        assert_eq!(a.shortcut_sel, 1);
+        click(&mut a, "Controller Desktop Switcher", false);
+        assert_eq!(a.tab, Tab::Shortcuts, "plain text does nothing");
+    }
+
+    #[test]
+    fn mouse_dialogs_buttons_and_outside_clicks() {
+        let mut a = app();
+        a.on_key(Key::Char('2'));
+        click(&mut a, "d delete", false);
+        assert!(a.confirm.is_some(), "the bottom bar is clickable");
+        click(&mut a, "L3", false);
+        assert!(a.confirm.is_some() && a.shortcut_sel == 0, "a click outside the window does nothing");
+        click(&mut a, "n  No", false);
+        assert!(a.confirm.is_none() && a.config.shortcuts.len() == 3, "No keeps it");
+        click(&mut a, "d delete", false);
+        click(&mut a, "Esc cancel", false);
+        assert!(a.confirm.is_none(), "the bottom bar works with a window open");
+        click(&mut a, "d delete", false);
+        click(&mut a, "y  Yes", false);
+        assert_eq!(a.config.shortcuts.len(), 2);
+        // Quitter à la souris : la question, puis le bouton.
+        a.on_key(Key::Esc);
+        click(&mut a, "q  Quit", false);
+        assert!(a.quit);
+    }
+
+    #[test]
+    fn mouse_lists_in_windows_double_click_and_checkboxes() {
+        let mut a = app();
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('a'));
+        a.on_press(config::Target::Key(0x13e), "Xbox");
+        click(&mut a, "single click", false);
+        assert!(matches!(a.wizard, Some(Wizard::Gesture { sel: 1, .. })), "a click chooses");
+        click(&mut a, "single click", true);
+        assert!(matches!(a.wizard, Some(Wizard::Action { .. })), "a double click goes on, like Enter");
+        a.on_key(Key::Esc);
+        // Cases à cocher du retrait de raccourcis.
+        let mut b = app();
+        b.config.apps = vec![config::AppSpec {
+            name: "Discord".into(),
+            class: "discord".into(),
+            launch: None,
+            if_focused: config::IfFocused::Back,
+            enabled: true,
+        }];
+        for gesture in [GestureSpec::Single(config::Target::Key(0x131)), GestureSpec::Double(config::Target::Key(0x131))] {
+            b.config.shortcuts.push(config::Shortcut { gesture, action: config::Action::FocusApp(0), enabled: true });
+        }
+        b.on_key(Key::Char('3'));
+        b.on_key(Key::Char('x'));
+        click(&mut b, "B ×2", false);
+        match &b.app_form {
+            Some(AppForm::Remove { marked, sel, .. }) => assert_eq!((marked.clone(), *sel), (vec![false, true], 1)),
+            other => panic!("{other:?}"),
+        }
+        click(&mut b, "B ×2", false);
+        assert!(matches!(&b.app_form, Some(AppForm::Remove { marked, .. }) if marked == &vec![false, false]), "a second click unchecks");
+    }
+
+    #[test]
+    fn a_window_blocks_clicks_but_not_the_bottom_bar() {
+        let mut h = Hits::default();
+        let _ = &mut h;
+        clear_hits();
+        hit(Rect::new(0, 0, 10, 1), Click::Key(Key::Char('1')));
+        modal(Rect::new(20, 5, 10, 5));
+        hit(Rect::new(21, 6, 5, 1), Click::Key(Key::Char('y')));
+        let h = take_hits();
+        assert_eq!(h.find(1, 0), None, "under the window: blocked");
+        assert_eq!(h.find(22, 6), Some(Click::Key(Key::Char('y'))));
+        assert_eq!(h.find(25, 9), None, "inside the window, nothing there");
+        assert_eq!(h.find(50, 20), None, "outside: nothing");
     }
 }
 
