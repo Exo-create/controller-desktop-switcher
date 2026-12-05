@@ -66,6 +66,7 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 | Windows focus assist | Windows only, off by default: see Troubleshooting |
 | Windows controller input | Windows only: **XInput** (Xbox and compatible, default) or **Raw Input** (HID: PlayStation and other controllers; also the fallback if `cds-probe background-check` fails with XInput) |
 | Updates | off (default), ask, or auto; see [Updates](#updates) |
+| Autosave | off (default): changes wait for `s`. On: they are saved and applied by themselves 1 s after the last change (never in the middle of a form, a question or a value being adjusted); `q` saves and quits |
 
 ## How "show an app" and "back to the game" behave
 
@@ -77,7 +78,7 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 
 ## Supported controllers
 
-- **Linux:** any device the kernel exposes as a gamepad. Verified on real hardware: Xbox Series X|S (USB), Mamba with its 2.4 GHz dongle (Xbox 360 mode, no Share button).
+- **Linux:** any device the kernel exposes as a gamepad. The D-pad works even when the kernel reports it as a "hat" axis (Xbox, Mamba): it appears as D-pad up / down / left / right, the same buttons as on Windows, so a configuration works on both. Verified on real hardware: Xbox Series X|S (USB), Mamba with its 2.4 GHz dongle (Xbox 360 mode, no Share button).
 - **Windows, XInput (default):** Xbox and XInput-compatible controllers, up to four. Windows does not report Share, the Xbox button or back paddles through XInput.
 - **Windows, Raw Input:** HID controllers, up to eight. PlayStation controllers (Sony) use their own button order: Cross = A, Circle = B, Square = X, Triangle = Y, Share / Create = View, Options = Menu, L2 / R2 = triggers (on or off). Other controllers use the Xbox order. The PS button and the touchpad are not used. Xbox controllers read through Raw Input share one axis for both triggers, so pressing both at once reads as neither: keep XInput for Xbox controllers.
 - **Nothing on Windows has been verified with a real controller yet** (see [RESULTS.md](RESULTS.md)).

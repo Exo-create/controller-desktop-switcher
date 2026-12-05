@@ -99,6 +99,10 @@ fn run() -> Result<(), String> {
                 app.on_press(target, &device);
                 changed = true;
             }
+            if app.autosave_tick(Instant::now(), &service) {
+                last_refresh = None;
+                changed = true;
+            }
             if changed || last_draw.is_none_or(|t| t.elapsed() >= IDLE_REDRAW) {
                 terminal.draw(|f| ui::draw(f, &app)).map_err(|e| e.to_string())?;
                 last_draw = Some(Instant::now());

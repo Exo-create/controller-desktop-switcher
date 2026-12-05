@@ -27,6 +27,7 @@ cds
 - [ ] 2.3c `←` / `→` move between all four tabs, including out of Settings. `?` shows the help of the current tab.
 - [ ] 2.4 Apps tab (Discord open): `a` lists the open windows, Enter on Discord adds it with a launch command; `l` shows that command.
 - [ ] 2.5 Apps tab: `Enter` on Discord, press a button, pick a gesture: the app shows its shortcut; Shortcuts lists "show Discord".
+- [ ] 2.5b Shortcuts tab: `a`, press the D-pad (up, then try left): it is captured as "D-pad up (BTN_DPAD_UP)"; a double click D-pad up shortcut works. "Last buttons" shows D-pad presses.
 - [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks "save and quit / quit / stay".
 
 ## 3. Shortcuts (watch the dashboard log or `journalctl --user -u cds-daemon -f`)
@@ -93,6 +94,7 @@ Linux:
 - [ ] C.4 `cds status`, `cds logs -n 5`, `cds check`, `cds action back_to_game` work.
 - [ ] C.5 `cds update --check` says "Up to date" right after `./install.sh`; after a new commit on `main`, it says "New version available" and `cds update` installs it (password once). No `gh` needed.
 - [ ] C.6 `cds config updates ask`, then open `cds`: when a new commit exists, it asks before installing; answering no opens `cds` normally. With `cds config updates auto`, it installs without the question (password once).
+- [ ] C.6b Settings → Autosave → on: change the double-click delay with `+` several times; about 1 s after the last press, a single "Saved and applied" (one restart). `q` quits without asking. Autosave → off is saved too.
 - [ ] C.7 Settings → `R` → `y`: everything is back to the defaults; `q` without saving keeps the old file.
 
 Windows:

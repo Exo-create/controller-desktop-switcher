@@ -12,6 +12,64 @@ pub const SYN_DROPPED: u16 = 3;
 
 const ABS_FLAG: u32 = 0x1_0000;
 
+/// Croix directionnelle « hat » (Linux : manettes Xbox, Mamba…) : un axe par direction.
+pub const ABS_HAT0X: u16 = 0x10;
+pub const ABS_HAT0Y: u16 = 0x11;
+/// Boutons de la croix, comme XInput sous Windows les donne : une même configuration
+/// fonctionne sur les deux systèmes.
+pub const BTN_DPAD_UP: u16 = 0x220;
+pub const BTN_DPAD_DOWN: u16 = 0x221;
+pub const BTN_DPAD_LEFT: u16 = 0x222;
+pub const BTN_DPAD_RIGHT: u16 = 0x223;
+
+/// Bouton de croix et axe « hat » qui le porte.
+pub fn dpad_axis(code: u16) -> Option<u16> {
+    match code {
+        BTN_DPAD_UP | BTN_DPAD_DOWN => Some(ABS_HAT0Y),
+        BTN_DPAD_LEFT | BTN_DPAD_RIGHT => Some(ABS_HAT0X),
+        _ => None,
+    }
+}
+
+/// Croix « hat » convertie en appuis et relâchements des boutons `BTN_DPAD_*`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DpadHat {
+    x: i32,
+    y: i32,
+}
+
+impl DpadHat {
+    /// Fronts produits par un événement `EV_ABS` ; rien si ce n'est pas un axe de croix.
+    /// Seul le signe compte (-1, 0, +1), quelle que soit la plage annoncée.
+    pub fn update(&mut self, code: u16, value: i32) -> Vec<(u16, Edge)> {
+        let (state, minus, plus) = match code {
+            ABS_HAT0X => (&mut self.x, BTN_DPAD_LEFT, BTN_DPAD_RIGHT),
+            ABS_HAT0Y => (&mut self.y, BTN_DPAD_UP, BTN_DPAD_DOWN),
+            _ => return Vec::new(),
+        };
+        let (before, now) = (*state, value.signum());
+        *state = now;
+        let mut out = Vec::new();
+        if before != now {
+            match before {
+                -1 => out.push((minus, Edge::Release)),
+                1 => out.push((plus, Edge::Release)),
+                _ => {}
+            }
+            match now {
+                -1 => out.push((minus, Edge::Press)),
+                1 => out.push((plus, Edge::Press)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    pub fn reset(&mut self) {
+        *self = DpadHat::default();
+    }
+}
+
 /// Identifiant moteur d'un bouton (EV_KEY).
 pub fn key_button(code: u16) -> ButtonId {
     ButtonId(u32::from(code))
@@ -41,6 +99,7 @@ struct Trigger {
 /// Convertisseur pour une manette.
 pub struct EvdevAdapter {
     triggers: Vec<Trigger>,
+    hat: DpadHat,
 }
 
 impl EvdevAdapter {
@@ -50,7 +109,7 @@ impl EvdevAdapter {
             .iter()
             .map(|&(code, range)| Trigger { code, range: range.unwrap_or((0, 255)), threshold: TriggerThreshold::default() })
             .collect();
-        Self { triggers }
+        Self { triggers, hat: DpadHat::default() }
     }
 
     /// Convertit un lot d'événements lus à l'instant `now`.
@@ -67,6 +126,11 @@ impl EvdevAdapter {
                 EV_KEY if e.value == 0 || e.value == 1 => {
                     let edge = if e.value == 1 { Edge::Press } else { Edge::Release };
                     out.push(Input::Button { t_ms: t, button: key_button(e.code), edge });
+                }
+                EV_ABS if e.code == ABS_HAT0X || e.code == ABS_HAT0Y => {
+                    for (code, edge) in self.hat.update(e.code, e.value) {
+                        out.push(Input::Button { t_ms: t, button: key_button(code), edge });
+                    }
                 }
                 EV_ABS => {
                     if let Some(tr) = self.triggers.iter_mut().find(|tr| tr.code == e.code) {
@@ -86,11 +150,12 @@ impl EvdevAdapter {
         out
     }
 
-    /// Oublie l'état des gâchettes (déconnexion).
+    /// Oublie l'état des gâchettes et de la croix (déconnexion).
     pub fn reset(&mut self) {
         for t in &mut self.triggers {
             t.threshold.reset();
         }
+        self.hat.reset();
     }
 }
 
@@ -142,6 +207,26 @@ mod tests {
         assert_eq!(out, vec![Input::Disconnect { t_ms: 50 }]);
         // L'état de la gâchette est oublié : un nouvel appui est un nouveau front.
         assert_eq!(a.convert(&[ev(0, EV_ABS, 2, 255)], 60).len(), 1);
+    }
+
+    #[test]
+    fn dpad_hat_becomes_dpad_buttons() {
+        let mut a = EvdevAdapter::new(&[]);
+        let press = |c| Input::Button { t_ms: 0, button: key_button(c), edge: Edge::Press };
+        let release = |c| Input::Button { t_ms: 0, button: key_button(c), edge: Edge::Release };
+        assert_eq!(a.convert(&[ev(0, EV_ABS, ABS_HAT0Y, -1)], 0), vec![press(BTN_DPAD_UP)]);
+        assert_eq!(a.convert(&[ev(0, EV_ABS, ABS_HAT0Y, 0)], 0), vec![release(BTN_DPAD_UP)]);
+        assert_eq!(a.convert(&[ev(0, EV_ABS, ABS_HAT0X, 1)], 0), vec![press(BTN_DPAD_RIGHT)]);
+        // Passage direct de droite à gauche : relâche puis appuie.
+        assert_eq!(a.convert(&[ev(0, EV_ABS, ABS_HAT0X, -1)], 0), vec![release(BTN_DPAD_RIGHT), press(BTN_DPAD_LEFT)]);
+        // Diagonale : les deux axes sont indépendants.
+        assert_eq!(a.convert(&[ev(0, EV_ABS, ABS_HAT0Y, 1)], 0), vec![press(BTN_DPAD_DOWN)]);
+        // Même valeur répétée : rien ; plage plus large que -1..1 : seul le signe compte.
+        assert!(a.convert(&[ev(0, EV_ABS, ABS_HAT0Y, 127)], 0).is_empty());
+        a.reset();
+        assert_eq!(a.convert(&[ev(0, EV_ABS, ABS_HAT0Y, 1)], 0), vec![press(BTN_DPAD_DOWN)], "forgotten after a disconnection");
+        assert_eq!(dpad_axis(BTN_DPAD_LEFT), Some(ABS_HAT0X));
+        assert_eq!(dpad_axis(0x130), None);
     }
 
     #[test]

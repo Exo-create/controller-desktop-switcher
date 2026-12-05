@@ -39,6 +39,7 @@ only = []                      # restrict to some controllers ("vid:pid", see cd
 
 [interface]
 look = "auto"                  # cds look: "auto" (rounded with a Nerd Font), "rounded" or "square"
+autosave = false               # cds: save and apply changes by itself, 1 s after the last one
 
 [windows]
 # When Windows refuses to bring an app to the front (focus lock), allow a workaround
@@ -282,7 +283,8 @@ impl Target {
     /// Le périphérique annonce-t-il ce code ?
     pub fn available(self, keys: &[u16], abs: &[u16]) -> bool {
         match self {
-            Target::Key(c) => keys.contains(&c),
+            // Croix directionnelle : boutons (Windows, certaines manettes) ou axe « hat » (Linux).
+            Target::Key(c) => keys.contains(&c) || gestures::evdev::dpad_axis(c).is_some_and(|axis| abs.contains(&axis)),
             Target::Axis(c) => abs.contains(&c),
         }
     }
@@ -340,6 +342,8 @@ pub struct Config {
     pub mode: Mode,
     /// Apparence de l'interface `cds`.
     pub look: Look,
+    /// cds : enregistrer et appliquer tout seul, peu après la dernière modification.
+    pub autosave: bool,
     /// Windows : autoriser le rattachement de fil (`AttachThreadInput`) quand Windows refuse
     /// le premier plan. Désactivé par défaut : contourne une protection du système.
     pub windows_focus_assist: bool,
@@ -393,6 +397,7 @@ impl Look {
 #[serde(deny_unknown_fields)]
 struct RawInterface {
     look: Option<String>,
+    autosave: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -719,6 +724,7 @@ impl Config {
         Ok(Config {
             mode: Mode::Active,
             look,
+            autosave: raw.interface.autosave.unwrap_or(false),
             windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
             windows_input,
             updates,
@@ -899,7 +905,7 @@ impl Config {
         s.push_str(&format!("[workspaces]\ncycle = \"{cycle}\"\n\n"));
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
-        s.push_str(&format!("\n[interface]\nlook = \"{}\"\n", self.look.name()));
+        s.push_str(&format!("\n[interface]\nlook = \"{}\"\nautosave = {}\n", self.look.name(), self.autosave));
         s.push_str(&format!("\n[windows]\nfocus_assist = {}\ninput = \"{}\"\n", self.windows_focus_assist, self.windows_input.name()));
         s.push_str(&format!("\n[updates]\nmode = \"{}\"\n", self.updates.name()));
         for app in &self.apps {
@@ -1139,6 +1145,7 @@ mod tests {
         let mut c = Config::defaults();
         c.cycle = Cycle::All;
         c.look = Look::Square;
+        c.autosave = true;
         c.windows_focus_assist = true;
         c.windows_input = WindowsInput::RawInput;
         c.updates = UpdateMode::Auto;

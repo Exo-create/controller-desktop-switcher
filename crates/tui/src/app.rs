@@ -5,7 +5,11 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Enregistrement automatique : délai après la dernière modification (plusieurs appuis
+/// rapprochés sur + ne redémarrent le service qu'une fois).
+pub const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
 
 use config::{Action, AppSpec, Config, Cycle, GestureSpec, IfFocused, Shortcut, Target};
 
@@ -207,6 +211,10 @@ pub fn friendly(t: Target) -> String {
         Target::Key(0x13d) => Some("L3"),
         Target::Key(0x13e) => Some("R3"),
         Target::Key(167) => Some("Share"),
+        Target::Key(0x220) => Some("D-pad up"),
+        Target::Key(0x221) => Some("D-pad down"),
+        Target::Key(0x222) => Some("D-pad left"),
+        Target::Key(0x223) => Some("D-pad right"),
         Target::Axis(2) => Some("LT"),
         Target::Axis(5) => Some("RT"),
         _ => None,
@@ -233,7 +241,7 @@ pub fn describe_gesture(g: GestureSpec) -> String {
 }
 
 /// Réglages modifiables : (libellé, valeur affichée).
-pub const SETTINGS_COUNT: usize = 10;
+pub const SETTINGS_COUNT: usize = 11;
 
 pub struct App {
     pub tab: Tab,
@@ -261,6 +269,8 @@ pub struct App {
     pub help: bool,
     /// Settings : la valeur sélectionnée est en cours de modification.
     pub setting_edit: bool,
+    /// Moment de la dernière modification de la configuration (enregistrement automatique).
+    pub last_edit: Option<Instant>,
     /// Indices sur la police du terminal (pour l'apparence arrondie ou carrée).
     pub probe: Probe,
     /// Interface pour Windows : pas d'actions de bureau virtuel (réglé par `main`, faux dans les tests).
@@ -301,6 +311,7 @@ impl App {
             confirm: None,
             help: false,
             setting_edit: false,
+            last_edit: None,
             probe: Probe::default(),
             windows_mode: false,
             quit: false,
@@ -473,6 +484,10 @@ impl App {
                 self.windows_only(name)
             }),
             ("Updates".into(), self.config.updates.describe().to_string()),
+            (
+                "Autosave".into(),
+                (if self.config.autosave { "on (saved and applied 1 s after a change)" } else { "off (press s to save)" }).to_string(),
+            ),
         ]
     }
 
@@ -507,7 +522,8 @@ impl App {
             6 => self.config.look = if delta > 0 { self.config.look.next() } else { self.config.look.previous() },
             7 => self.config.windows_focus_assist = !self.config.windows_focus_assist,
             8 => self.config.windows_input = self.config.windows_input.toggled(),
-            _ => self.config.updates = self.config.updates.step(delta),
+            9 => self.config.updates = self.config.updates.step(delta),
+            _ => self.config.autosave = !self.config.autosave,
         }
     }
 
@@ -910,6 +926,44 @@ impl App {
     // ---- touches --------------------------------------------------------
 
     pub fn on_key(&mut self, key: Key) -> Effect {
+        let before = self.config.clone();
+        let effect = self.handle_key(key);
+        if self.config != before {
+            self.last_edit = Some(Instant::now());
+        }
+        effect
+    }
+
+    /// Enregistrement automatique actif (ou en train d'être désactivé : ce choix-là aussi
+    /// est enregistré tout seul).
+    pub fn autosave(&self) -> bool {
+        self.config.autosave || self.saved.autosave
+    }
+
+    /// Faut-il enregistrer maintenant ? Jamais au milieu d'un formulaire, d'une question ou
+    /// d'une valeur en cours de réglage, et seulement `AUTOSAVE_DELAY` après la dernière modification.
+    pub fn autosave_due(&self, now: Instant) -> bool {
+        self.autosave()
+            && self.dirty()
+            && self.wizard.is_none()
+            && self.app_form.is_none()
+            && self.confirm.is_none()
+            && !self.setting_edit
+            && self.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= AUTOSAVE_DELAY)
+    }
+
+    /// Appelé à chaque tour de la boucle : enregistre et applique si c'est le moment.
+    /// En cas d'échec, nouvel essai au plus une fois par délai.
+    pub fn autosave_tick(&mut self, now: Instant, service: &dyn Service) -> bool {
+        if !self.autosave_due(now) {
+            return false;
+        }
+        self.last_edit = Some(now);
+        self.perform(Effect::Save, service);
+        true
+    }
+
+    fn handle_key(&mut self, key: Key) -> Effect {
         // Une erreur ou un avertissement reste jusqu'à la prochaine touche, qui agit quand même.
         if self.notice.as_ref().is_some_and(Notice::sticky) {
             self.notice = None;
@@ -940,6 +994,9 @@ impl App {
         }
         match key {
             Key::Char('q') => {
+                if self.dirty() && self.autosave() {
+                    return Effect::SaveAndQuit;
+                }
                 if self.dirty() {
                     self.confirm = Some(Confirm::Quit);
                 } else {
@@ -1122,6 +1179,7 @@ pub fn setting_help(i: usize) -> &'static str {
         6 => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
         7 => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
         8 => "Windows only. XInput reads Xbox and XInput controllers. Raw Input also reads PlayStation and other HID controllers; use it for those, or if `cds-probe background-check` fails with XInput.",
+        10 => "on: cds saves and applies your changes by itself, 1 s after the last one (never in the middle of a form or a question; q saves and quits). off: changes wait until you press s.",
         _ => "How new versions (new commits on main, checked with git in your clone) are installed. off: never. ask: every time cds opens, you are asked. auto: on Windows at sign-in, built in the background at low priority and installed silently; on Linux when cds opens, without the question (pacman still asks your password).",
     }
 }
@@ -1716,5 +1774,46 @@ mod tests {
         a.on_key(Key::Char('-'));
         a.on_key(Key::Char('-'));
         assert_eq!(a.config.updates, config::UpdateMode::Off);
+    }
+
+    #[test]
+    fn autosave_waits_then_saves_and_applies() {
+        let mut a = app("autosave");
+        let svc = FakeService::default();
+        *svc.running.borrow_mut() = true;
+        a.service = ServiceState::Running;
+        a.on_key(Key::Char('4'));
+        a.on_key(Key::Char('+'));
+        assert!(!a.autosave_tick(Instant::now() + ms(5000), &svc), "off by default: nothing saved");
+        assert!(a.dirty());
+        a.config.autosave = true;
+        a.on_key(Key::Char('+'));
+        assert!(!a.autosave_due(Instant::now()), "not right after a change");
+        assert!(a.autosave_tick(Instant::now() + ms(1100), &svc));
+        assert!(!a.dirty());
+        assert_eq!(*svc.calls.borrow(), vec!["restart"], "one restart for several changes");
+        assert_eq!(config::load(&a.config_path).unwrap().config, a.config);
+        let _ = std::fs::remove_dir_all(a.config_path.parent().unwrap());
+    }
+
+    #[test]
+    fn autosave_never_interrupts_and_q_saves() {
+        let mut a = app("autosave2");
+        a.config.autosave = true;
+        a.saved.autosave = true;
+        a.on_key(Key::Char('4'));
+        a.on_key(Key::Enter);
+        a.on_key(Key::Right);
+        assert!(a.setting_edit);
+        assert!(!a.autosave_due(Instant::now() + ms(5000)), "value still being adjusted");
+        a.on_key(Key::Enter);
+        assert!(a.autosave_due(Instant::now() + ms(5000)));
+        assert_eq!(a.on_key(Key::Char('q')), Effect::SaveAndQuit, "q saves without asking");
+        // Désactiver l'enregistrement automatique : ce choix est enregistré lui aussi.
+        let mut b = app("autosave3");
+        b.config.autosave = true;
+        b.saved.autosave = true;
+        b.config.autosave = false;
+        assert!(b.autosave_due(Instant::now() + ms(5000)));
     }
 }

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use config::Target;
+use gestures::evdev::{DpadHat, ABS_HAT0X, ABS_HAT0Y};
 use gestures::{normalize, Edge, TriggerThreshold};
 use input::codes::{EV_ABS, EV_KEY};
 use input::linux::{enumerate, PassiveDevice, RawEvent};
@@ -18,6 +19,7 @@ struct Pad {
     name: String,
     dev: PassiveDevice,
     triggers: Vec<(u16, (i32, i32), TriggerThreshold)>,
+    hat: DpadHat,
 }
 
 pub struct Pads {
@@ -25,12 +27,17 @@ pub struct Pads {
     last_scan: Option<Instant>,
 }
 
-/// Boutons pressés dans un lot d'événements (appuis seulement).
-pub fn presses(events: &[RawEvent], triggers: &mut [(u16, (i32, i32), TriggerThreshold)]) -> Vec<Target> {
+/// Boutons pressés dans un lot d'événements (appuis seulement). La croix « hat »
+/// devient les boutons `BTN_DPAD_*`, comme pour le service.
+pub fn presses(events: &[RawEvent], triggers: &mut [(u16, (i32, i32), TriggerThreshold)], hat: &mut DpadHat) -> Vec<Target> {
     let mut out = Vec::new();
     for e in events {
         match e.type_ {
             EV_KEY if e.value == 1 => out.push(Target::Key(e.code)),
+            EV_ABS if e.code == ABS_HAT0X || e.code == ABS_HAT0Y => {
+                let edges = hat.update(e.code, e.value);
+                out.extend(edges.into_iter().filter(|(_, edge)| *edge == Edge::Press).map(|(code, _)| Target::Key(code)));
+            }
             EV_ABS => {
                 if let Some((code, (min, max), th)) = triggers.iter_mut().find(|(c, _, _)| *c == e.code) {
                     if th.update(normalize(e.value, *min, *max)) == Some(Edge::Press) {
@@ -73,7 +80,7 @@ impl Pads {
                 .filter_map(|&c| d.abs_info.iter().find(|a| a.code == c && a.max > a.min))
                 .map(|a| (a.code, (a.min, a.max), TriggerThreshold::default()))
                 .collect();
-            self.pads.push(Pad { path: d.path.clone(), name: d.display_name(), dev, triggers });
+            self.pads.push(Pad { path: d.path.clone(), name: d.display_name(), dev, triggers, hat: DpadHat::default() });
         }
     }
 
@@ -83,7 +90,7 @@ impl Pads {
         let mut out = Vec::new();
         self.pads.retain_mut(|p| match p.dev.read_events() {
             Ok(events) => {
-                out.extend(presses(&events, &mut p.triggers).into_iter().map(|t| (t, p.name.clone())));
+                out.extend(presses(&events, &mut p.triggers, &mut p.hat).into_iter().map(|t| (t, p.name.clone())));
                 true
             }
             Err(_) => false,
@@ -111,8 +118,17 @@ mod tests {
             ev(EV_ABS, 5, 250),
             ev(EV_ABS, 0, 32767),
         ];
-        assert_eq!(presses(&events, &mut triggers), vec![Target::Key(0x13e), Target::Axis(5)]);
+        let mut hat = DpadHat::default();
+        assert_eq!(presses(&events, &mut triggers, &mut hat), vec![Target::Key(0x13e), Target::Axis(5)]);
         // Gâchette toujours enfoncée : pas de second appui.
-        assert!(presses(&[ev(EV_ABS, 5, 255)], &mut triggers).is_empty());
+        assert!(presses(&[ev(EV_ABS, 5, 255)], &mut triggers, &mut hat).is_empty());
+    }
+
+    #[test]
+    fn dpad_hat_is_captured_as_dpad_buttons() {
+        let mut triggers = Vec::new();
+        let mut hat = DpadHat::default();
+        let events = [ev(EV_ABS, ABS_HAT0Y, -1), ev(EV_ABS, ABS_HAT0Y, 0), ev(EV_ABS, ABS_HAT0X, 1)];
+        assert_eq!(presses(&events, &mut triggers, &mut hat), vec![Target::Key(0x220), Target::Key(0x223)], "up, then right");
     }
 }
