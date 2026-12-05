@@ -76,7 +76,7 @@ Install from your clone (INSTALL.md): `git clone …`, `cd controller-desktop-sw
 - [ ] W.4 `cds-daemon stop`, then open `cds`: a notice says the service is not running; `t` → spinner, then `SERVICE ON`. `cds-daemon status` says `running` and `Starts with Windows: yes`.
 - [ ] W.5 Apps tab: open Discord first, `a`, pick it; `Enter`, press R3 twice (double click) — the app gets its shortcut; `s`.
 - [ ] W.6 With another window in front, double click R3: Discord comes to the front. Dashboard activity: `[OK] … → show Discord: … shown`. If it says `Windows refused to bring … to the front`, copy the line.
-- [ ] W.6b Only if W.6 was refused: Settings → Windows focus assist → on, `s`, try again; note whether it now works.
+- [ ] W.6b Only if W.6 was refused: Settings → Windows → Focus assist → On, `s`, try again; note whether it now works.
 - [ ] W.7 Same shortcut again: back to the window you were on.
 - [ ] W.8 With a game (borderless windowed): the game keeps reacting to the controller normally; show Discord, then back to the game.
 - [ ] W.9 With Steam running (Steam Input on), the same press does not fire twice (the log may show `same press already seen on another slot`).
@@ -110,7 +110,7 @@ Windows:
 - [ ] R.1 `cds-probe list` shows the controller under Raw Input (and under XInput for an Xbox controller).
 - [ ] R.2 `cds-probe monitor --rawinput`: with a PlayStation controller, Cross prints `BTN_SOUTH`, Circle `BTN_EAST`, Options `BTN_START`, the D-pad `BTN_DPAD_*`.
 - [ ] R.3 `cds-probe background-check --rawinput`: `PASSED`.
-- [ ] R.4 Settings → Windows controller input → Raw Input, `s`: the dashboard lists the controller; a shortcut shows Discord while a game is in front.
+- [ ] R.4 Settings → Windows → Controller reading → Raw Input, `s`: the dashboard lists the controller; a shortcut shows Discord while a game is in front.
 - [ ] R.5 The game still receives the controller normally while the service reads it with Raw Input.
 - [ ] R.6 `cds-probe gestures` shows your shortcuts being recognised and says "not executed".
 - [ ] R.7 `cds report -o report.txt` contains no user name, no window title and no launch command.

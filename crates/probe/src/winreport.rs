@@ -165,6 +165,6 @@ mod tests {
         let g = describe_output(&c, &Output::Gesture { binding: BindingId(0), t_ms: 0 }, "XInput #1");
         assert!(g.contains("double click") && g.contains("Discord") && g.contains("not executed"), "{g}");
         let i = describe_output(&c, &Output::Suppressed { binding: BindingId(0), t_ms: 0, reason: SuppressReason::Cooldown }, "x");
-        assert!(i.contains("cooldown"));
+        assert!(i.contains("too soon"));
     }
 }

@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 /// rapprochés sur + ne redémarrent le service qu'une fois).
 pub const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
 
-use config::{Action, AppSpec, Config, Cycle, GestureSpec, IfFocused, Shortcut, Target};
+use config::{Action, AppSpec, Config, GestureSpec, IfFocused, Shortcut, Target};
 
 use crate::fonts::{self, Probe, Shape};
 use crate::notify::{Expect, Level, Notice, ServiceCheck};
+use crate::settings::{self, Setting};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -104,7 +105,7 @@ impl ServiceState {
             ServiceState::Stopped => "stopped".into(),
             ServiceState::Failed => "failed (see the log below)".into(),
             ServiceState::Starting => "starting...".into(),
-            ServiceState::NotInstalled => "not installed (install the package, see README)".into(),
+            ServiceState::NotInstalled => "not installed (see INSTALL.md)".into(),
             ServiceState::Unknown(s) => format!("unknown ({s})"),
         }
     }
@@ -234,14 +235,37 @@ pub fn if_focused_text(v: IfFocused) -> &'static str {
 
 pub fn describe_gesture(g: GestureSpec) -> String {
     match g {
-        GestureSpec::Single(t) => format!("single click {}", friendly(t)),
-        GestureSpec::Double(t) => format!("double click {}", friendly(t)),
-        GestureSpec::Combo { hold, button } => format!("hold {} + {}", friendly(hold), friendly(button)),
+        GestureSpec::Single(t) => format!("single click {}", short_name(t)),
+        GestureSpec::Double(t) => format!("double click {}", short_name(t)),
+        GestureSpec::Combo { hold, button } => format!("hold {} + {}", short_name(hold), short_name(button)),
     }
 }
 
-/// Réglages modifiables : (libellé, valeur affichée).
-pub const SETTINGS_COUNT: usize = 11;
+/// Remplace les codes techniques des boutons connus (« BTN_THUMBR ») par leur nom habituel
+/// (« R3 ») dans une ligne du journal du service.
+pub fn friendly_codes(line: &str) -> String {
+    let known = (0x130..=0x13e).chain([167, 0x220, 0x221, 0x222, 0x223]).map(Target::Key).chain([Target::Axis(2), Target::Axis(5)]);
+    let mut out = line.to_string();
+    for t in known {
+        let short = short_name(t);
+        let code = t.name();
+        if short != code {
+            // Mot entier seulement (BTN_THUMB ne doit pas toucher BTN_THUMBR).
+            out = out
+                .split_inclusive(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .map(|piece| {
+                    let word = piece.trim_end_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+                    if word == code {
+                        format!("{short}{}", &piece[word.len()..])
+                    } else {
+                        piece.to_string()
+                    }
+                })
+                .collect();
+        }
+    }
+    out
+}
 
 pub struct App {
     pub tab: Tab,
@@ -269,6 +293,10 @@ pub struct App {
     pub help: bool,
     /// Settings : la valeur sélectionnée est en cours de modification.
     pub setting_edit: bool,
+    /// Settings : l'explication supplémentaire du réglage sélectionné est ouverte (touche i).
+    pub setting_more: bool,
+    /// Informations de l'entrée About (version installée, système, documentation).
+    pub about: About,
     /// Moment de la dernière modification de la configuration (enregistrement automatique).
     pub last_edit: Option<Instant>,
     /// Indices sur la police du terminal (pour l'apparence arrondie ou carrée).
@@ -276,6 +304,17 @@ pub struct App {
     /// Interface pour Windows : pas d'actions de bureau virtuel (réglé par `main`, faux dans les tests).
     pub windows_mode: bool,
     pub quit: bool,
+}
+
+/// Informations de l'entrée About, recueillies une fois au lancement (par `main`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    /// Système : « Arch Linux », « Windows 11 23H2 (build 22631) »…
+    pub system: String,
+    /// Version installée, d'où elle vient (paquet, commit) ; vide si inconnue.
+    pub installed: String,
+    /// Guide de l'utilisateur, là où il est installé.
+    pub guide: String,
 }
 
 const MAX_LINES: usize = 200;
@@ -311,6 +350,8 @@ impl App {
             confirm: None,
             help: false,
             setting_edit: false,
+            setting_more: false,
+            about: About::default(),
             last_edit: None,
             probe: Probe::default(),
             windows_mode: false,
@@ -390,7 +431,7 @@ impl App {
             None => {}
         }
         if self.setting_edit {
-            return vec![("←/→", "change value"), ("Enter", "done")];
+            return vec![("←/→", "change"), ("Enter", "done")];
         }
         // Seulement les touches qui font quelque chose maintenant.
         let mut keys: Vec<(&'static str, &'static str)> = Vec::new();
@@ -420,7 +461,17 @@ impl App {
                     keys.push(("a", "add app"));
                 }
             }
-            Tab::Settings => keys.extend([("↑/↓", "choose"), ("Enter", "change"), ("R", "reset all")]),
+            Tab::Settings => {
+                keys.push(("↑/↓", "choose"));
+                let current = self.current_setting();
+                if current.kind() != settings::Kind::Info {
+                    keys.push(("Enter", "change"));
+                }
+                if current.more().is_some() {
+                    keys.push(("i", if self.setting_more { "hide details" } else { "details" }));
+                }
+                keys.push(("R", "reset all"));
+            }
         }
         if self.dirty() {
             keys.push(("s", "save"));
@@ -455,76 +506,33 @@ impl App {
 
     // ---- réglages -------------------------------------------------------
 
-    pub fn setting_rows(&self) -> [(String, String); SETTINGS_COUNT] {
-        let e = &self.config.engine;
-        [
-            ("Double-click delay".into(), format!("{} ms", e.double_click_window_ms)),
-            ("Pause between two actions".into(), format!("{} ms", e.cooldown_ms)),
-            ("Next / previous workspace".into(), self.config.cycle.describe().into()),
-            ("Emergency combo hold time".into(), format!("{:.1} s", e.emergency_hold_ms as f64 / 1000.0)),
-            ("Ignore virtual controllers (Steam)".into(), if self.config.ignore_virtual { "yes".into() } else { "no".into() }),
-            ("Max actions per minute".into(), e.max_actions_per_minute.to_string()),
-            ("Look (rounded or square)".into(), {
-                let (shape, why) = self.shape();
-                let shape = match shape {
-                    Shape::Rounded => "rounded",
-                    Shape::Square => "square",
-                };
-                match self.config.look {
-                    config::Look::Auto => format!("auto: {shape} ({why})"),
-                    other => other.name().to_string(),
-                }
-            }),
-            ("Windows focus assist".into(), self.windows_only(if self.config.windows_focus_assist { "on" } else { "off" })),
-            ("Windows controller input".into(), {
-                let name = match self.config.windows_input {
-                    config::WindowsInput::XInput => "XInput (Xbox and compatible)",
-                    config::WindowsInput::RawInput => "Raw Input (PlayStation, other HID)",
-                };
-                self.windows_only(name)
-            }),
-            ("Updates".into(), self.config.updates.describe().to_string()),
-            (
-                "Autosave".into(),
-                (if self.config.autosave { "on (saved and applied 1 s after a change)" } else { "off (press s to save)" }).to_string(),
-            ),
-        ]
+    /// Réglages listés sur ce système, dans l'ordre.
+    pub fn settings(&self) -> Vec<Setting> {
+        settings::visible(self.windows_mode)
     }
 
-    /// Valeur d'un réglage propre à Windows, signalée comme telle ailleurs.
-    fn windows_only(&self, value: &str) -> String {
-        if self.windows_mode {
-            value.to_string()
+    /// Réglage sélectionné.
+    pub fn current_setting(&self) -> Setting {
+        let list = self.settings();
+        list[self.setting_sel.min(list.len() - 1)]
+    }
+
+    /// Valeur affichée dans la liste ; « Auto » de l'apparence dit ce qu'il a choisi.
+    pub fn setting_value(&self, s: Setting) -> String {
+        let value = s.value_text(&self.config);
+        if s == Setting::Look && self.config.look == config::Look::Auto {
+            let shape = match self.shape().0 {
+                Shape::Rounded => "rounded",
+                Shape::Square => "square",
+            };
+            format!("{value} ({shape})")
         } else {
-            format!("{value} (Windows only)")
+            value
         }
-    }
-
-    fn step(value: u64, delta: i64, step: u64, min: u64, max: u64) -> u64 {
-        let v = value as i64 + delta * step as i64;
-        v.clamp(min as i64, max as i64) as u64
     }
 
     pub fn adjust_setting(&mut self, delta: i64) {
-        let e = &mut self.config.engine;
-        match self.setting_sel {
-            0 => e.double_click_window_ms = Self::step(e.double_click_window_ms, delta, 25, 150, 600),
-            1 => e.cooldown_ms = Self::step(e.cooldown_ms, delta, 100, 0, 3000),
-            2 => {
-                self.config.cycle = match self.config.cycle {
-                    Cycle::Monitor => Cycle::All,
-                    Cycle::All => Cycle::Monitor,
-                }
-            }
-            3 => e.emergency_hold_ms = Self::step(e.emergency_hold_ms, delta, 500, 1000, 10_000),
-            4 => self.config.ignore_virtual = !self.config.ignore_virtual,
-            5 => e.max_actions_per_minute = Self::step(u64::from(e.max_actions_per_minute), delta, 5, 5, 60) as u32,
-            6 => self.config.look = if delta > 0 { self.config.look.next() } else { self.config.look.previous() },
-            7 => self.config.windows_focus_assist = !self.config.windows_focus_assist,
-            8 => self.config.windows_input = self.config.windows_input.toggled(),
-            9 => self.config.updates = self.config.updates.step(delta),
-            _ => self.config.autosave = !self.config.autosave,
-        }
+        self.current_setting().adjust(&mut self.config, delta);
     }
 
     // ---- raccourcis -----------------------------------------------------
@@ -861,8 +869,11 @@ impl App {
                     n => format!("Delete {name} and its {n} shortcuts?"),
                 }
             }
+            Some(Confirm::ResetAll) if self.autosave() => {
+                "Reset ALL settings, apps and shortcuts to the defaults? Autosave will save it right away.".into()
+            }
             Some(Confirm::ResetAll) => {
-                "Reset ALL settings, apps and shortcuts to the defaults? Nothing is written until you save (s).".into()
+                "Reset ALL settings, apps and shortcuts to the defaults? Nothing is written until you press s.".into()
             }
             Some(Confirm::Quit) => "You have unsaved changes.".into(),
             None => String::new(),
@@ -908,7 +919,11 @@ impl App {
                 self.config = Config { mode: self.config.mode, ..Config::platform_defaults() };
                 self.shortcut_sel = 0;
                 self.app_sel = 0;
-                self.notify(Level::Success, "Everything is back to the defaults. Press s to save, or q to quit without saving.");
+                if self.autosave() {
+                    self.notify(Level::Success, "Everything is back to the defaults.");
+                } else {
+                    self.notify(Level::Success, "Everything is back to the defaults. Press s to save, or q to quit without saving.");
+                }
             }
             Confirm::ResetAll if no => {
                 self.confirm = None;
@@ -1048,9 +1063,16 @@ impl App {
             },
             Tab::Apps => self.apps_key(key),
             Tab::Settings => match key {
-                Key::Up => self.setting_sel = self.setting_sel.saturating_sub(1),
-                Key::Down => self.setting_sel = (self.setting_sel + 1).min(SETTINGS_COUNT - 1),
-                Key::Enter => self.setting_edit = true,
+                Key::Up => {
+                    self.setting_sel = self.setting_sel.saturating_sub(1);
+                    self.setting_more = false;
+                }
+                Key::Down => {
+                    self.setting_sel = (self.setting_sel + 1).min(self.settings().len() - 1);
+                    self.setting_more = false;
+                }
+                Key::Enter if self.current_setting().kind() != settings::Kind::Info => self.setting_edit = true,
+                Key::Char('i') if self.current_setting().more().is_some() => self.setting_more = !self.setting_more,
                 Key::Char('-') => self.adjust_setting(-1),
                 Key::Char('+') => self.adjust_setting(1),
                 Key::Char('R') => self.confirm = Some(Confirm::ResetAll),
@@ -1081,7 +1103,7 @@ impl App {
         }
         match self.service.clone() {
             ServiceState::NotInstalled => {
-                self.notify(Level::Warning, "Saved, but the service is not installed, so the settings are not in use yet (see README).")
+                self.notify(Level::Warning, "Saved, but the service is not installed, so the settings are not in use yet (see INSTALL.md).")
             }
             ServiceState::Stopped => self.notify(Level::Warning, "Saved. The service is stopped: press t on the dashboard to start it."),
             _ => match service.restart() {
@@ -1134,7 +1156,7 @@ impl App {
             Tab::Dashboard => vec![
                 ("t", "start or stop the background service"),
                 ("r", "restart the service"),
-                ("", "Activity: what the service did ([OK], [IGNORED], [FAILED]) and the messages of this window"),
+                ("", "Activity: what the service did with your presses, and the messages of this window"),
             ],
             Tab::Shortcuts => vec![
                 ("a", "add a shortcut: press the controller button, pick the gesture, then the action"),
@@ -1153,34 +1175,14 @@ impl App {
             ],
             Tab::Settings => vec![
                 ("↑/↓", "choose a setting"),
-                ("Enter", "change it: ←/→ adjust, Enter when done"),
-                ("+/-", "adjust without entering edit mode"),
-                ("R", "reset everything (settings, apps, shortcuts) to the defaults; asks first, saved only with s"),
+                ("Enter", "change it with ←/→, then Enter"),
+                ("+/-", "change it directly"),
+                ("i", "more details about the setting"),
+                ("R", "reset everything to the defaults (asks first)"),
             ],
         };
-        lines.extend([
-            ("s", "save and apply (the service restarts; you see when it is done)"),
-            ("←/→ Tab 1-4", "switch tab"),
-            ("q", "quit (asks if something is not saved)"),
-        ]);
+        lines.extend([("s", "save and apply"), ("←/→ Tab 1-4", "switch tab"), ("q", "quit (asks if something is not saved)")]);
         lines
-    }
-}
-
-/// Explication du réglage `i` de l'onglet Settings.
-pub fn setting_help(i: usize) -> &'static str {
-    match i {
-        0 => "Maximum time between the two presses of a double click. Raise it if double clicks are missed.",
-        1 => "Minimum time between two actions, so a burst of presses cannot switch twice.",
-        2 => "\"current screen only\" cycles through the workspaces of the screen you are on.",
-        3 => "How long to hold the emergency combo to turn all shortcuts off or back on.",
-        4 => "Steam Input creates virtual controllers that copy your real one; ignoring them avoids double actions.",
-        5 => "Safety limit: beyond this many actions in one minute, shortcuts pause (protection against loops).",
-        6 => "Rounded panels and badges need a Nerd Font (Omarchy's default). \"auto\" checks your terminal's font; pick \"square\" if you see boxes or question marks.",
-        7 => "Windows only. If Windows refuses to bring an app to the front (its taskbar button blinks instead), \"on\" allows a workaround that briefly attaches to the foreground window's input. Off by default: it works around a Windows protection.",
-        8 => "Windows only. XInput reads Xbox and XInput controllers. Raw Input also reads PlayStation and other HID controllers; use it for those, or if `cds-probe background-check` fails with XInput.",
-        10 => "on: cds saves and applies your changes by itself, 1 s after the last one (never in the middle of a form or a question; q saves and quits). off: changes wait until you press s.",
-        _ => "How new versions (new commits on main, checked with git in your clone) are installed. off: never. ask: every time cds opens, you are asked. auto: on Windows at sign-in, built in the background at low priority and installed silently; on Linux when cds opens, without the question (pacman still asks your password).",
     }
 }
 
@@ -1196,7 +1198,14 @@ pub fn short_name(t: Target) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use config::Cycle;
     use std::cell::RefCell;
+
+    /// Ouvre Settings et sélectionne un réglage (sans dépendre de l'ordre de la liste).
+    fn select(a: &mut App, s: Setting) {
+        a.on_key(Key::Char('4'));
+        a.setting_sel = a.settings().iter().position(|x| *x == s).expect("setting listed on this system");
+    }
 
     #[derive(Default)]
     struct FakeService {
@@ -1332,7 +1341,7 @@ mod tests {
     #[test]
     fn settings_stay_within_bounds() {
         let mut a = app("settings");
-        a.on_key(Key::Char('4'));
+        select(&mut a, Setting::DoubleClick);
         a.on_key(Key::Enter);
         assert!(a.setting_edit);
         for _ in 0..50 {
@@ -1345,8 +1354,7 @@ mod tests {
         assert_eq!(a.config.engine.double_click_window_ms, 150);
         a.on_key(Key::Enter);
         assert!(!a.setting_edit);
-        a.on_key(Key::Down);
-        a.on_key(Key::Down);
+        select(&mut a, Setting::Workspaces);
         a.on_key(Key::Char('+'));
         assert_eq!(a.config.cycle, Cycle::All, "+ works without edit mode");
         assert!(a.config.engine.validate().is_ok());
@@ -1362,7 +1370,7 @@ mod tests {
         let svc = FakeService::default();
         *svc.running.borrow_mut() = true;
         a.service = ServiceState::Running;
-        a.on_key(Key::Char('4'));
+        select(&mut a, Setting::DoubleClick);
         a.on_key(Key::Char('+'));
         let effect = a.on_key(Key::Char('s'));
         assert_eq!(effect, Effect::Save);
@@ -1759,21 +1767,34 @@ mod tests {
     #[test]
     fn new_settings_toggle() {
         let mut a = app("newsettings");
-        a.on_key(Key::Char('4'));
-        for _ in 0..8 {
-            a.on_key(Key::Down);
-        }
-        a.on_key(Key::Char('+'));
-        assert_eq!(a.config.windows_input, config::WindowsInput::RawInput);
-        a.on_key(Key::Down);
+        select(&mut a, Setting::Updates);
         a.on_key(Key::Char('+'));
         assert_eq!(a.config.updates, config::UpdateMode::Ask);
-        assert_eq!(a.setting_rows()[9].1, "ask when cds opens");
+        assert_eq!(a.setting_value(Setting::Updates), "Ask");
         a.on_key(Key::Char('+'));
         assert_eq!(a.config.updates, config::UpdateMode::Auto);
         a.on_key(Key::Char('-'));
         a.on_key(Key::Char('-'));
         assert_eq!(a.config.updates, config::UpdateMode::Off);
+        // Linux : pas de réglage Windows dans la liste ; Windows : pas de réglage Linux.
+        assert!(!a.settings().contains(&Setting::FocusAssist));
+        a.windows_mode = true;
+        assert!(a.settings().contains(&Setting::ControllerInput) && !a.settings().contains(&Setting::Workspaces));
+    }
+
+    #[test]
+    fn details_open_on_demand_and_about_cannot_be_edited() {
+        let mut a = app("details");
+        select(&mut a, Setting::Updates);
+        assert!(a.footer_keys().contains(&("i", "details")));
+        a.on_key(Key::Char('i'));
+        assert!(a.setting_more);
+        a.on_key(Key::Down);
+        assert!(!a.setting_more, "details close when moving to another setting");
+        select(&mut a, Setting::About);
+        a.on_key(Key::Enter);
+        assert!(!a.setting_edit, "About is information only");
+        assert!(!a.footer_keys().iter().any(|(k, _)| *k == "Enter"));
     }
 
     #[test]
@@ -1782,7 +1803,7 @@ mod tests {
         let svc = FakeService::default();
         *svc.running.borrow_mut() = true;
         a.service = ServiceState::Running;
-        a.on_key(Key::Char('4'));
+        select(&mut a, Setting::DoubleClick);
         a.on_key(Key::Char('+'));
         assert!(!a.autosave_tick(Instant::now() + ms(5000), &svc), "off by default: nothing saved");
         assert!(a.dirty());
@@ -1801,7 +1822,7 @@ mod tests {
         let mut a = app("autosave2");
         a.config.autosave = true;
         a.saved.autosave = true;
-        a.on_key(Key::Char('4'));
+        select(&mut a, Setting::DoubleClick);
         a.on_key(Key::Enter);
         a.on_key(Key::Right);
         assert!(a.setting_edit);
@@ -1815,5 +1836,13 @@ mod tests {
         b.saved.autosave = true;
         b.config.autosave = false;
         assert!(b.autosave_due(Instant::now() + ms(5000)));
+    }
+
+    #[test]
+    fn technical_codes_become_usual_names() {
+        assert_eq!(friendly_codes("double click BTN_THUMBR (Xbox) → next workspace"), "double click R3 (Xbox) → next workspace");
+        assert_eq!(friendly_codes("hold BTN_SELECT + BTN_THUMBL"), "hold View + L3");
+        assert_eq!(friendly_codes("BTN_TRIGGER_HAPPY1 pressed"), "BTN_TRIGGER_HAPPY1 pressed", "no usual name: unchanged");
+        assert_eq!(describe_gesture(GestureSpec::Double(Target::Key(0x13e))), "double click R3");
     }
 }

@@ -93,7 +93,7 @@ impl SuppressReason {
     /// Explication pour les journaux.
     pub fn describe(self) -> &'static str {
         match self {
-            SuppressReason::Cooldown => "cooldown",
+            SuppressReason::Cooldown => "too soon after the previous action",
             SuppressReason::RateLimit => "too many actions in one minute (loop protection)",
             SuppressReason::Disabled => "shortcuts turned off with the emergency combo",
         }

@@ -9,14 +9,17 @@ use std::time::Instant;
 
 use config::{GestureSpec, Target};
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, List, ListItem, Padding, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Padding, Paragraph, Row, Table, TableState, Wrap,
+};
 use ratatui::Frame;
 
-use crate::app::{setting_help, short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard, GESTURE_CHOICES};
+use crate::app::{short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard, GESTURE_CHOICES};
 use crate::fonts::Shape;
 use crate::notify::Level;
+use crate::settings::{Kind, Setting};
 use crate::theme::{self, Badge, Theme};
 
 fn th() -> &'static Theme {
@@ -191,7 +194,9 @@ fn service_badge(app: &App) -> Vec<Span<'static>> {
 }
 
 fn config_badge(app: &App) -> Vec<Span<'static>> {
-    if app.dirty() {
+    if app.dirty() && app.autosave() {
+        pill("● SAVING…", th().badge(Badge::Accent))
+    } else if app.dirty() {
         pill("● UNSAVED CHANGES (s)", th().badge(Badge::Warn))
     } else {
         pill("✓ SAVED", th().badge(Badge::Ok))
@@ -315,9 +320,9 @@ fn log_line(line: &str) -> Line<'static> {
         Some((tag, style)) => {
             let label = tag.trim_start_matches('[').trim_end_matches(']').trim_start_matches("cds ");
             spans.push(Span::styled(format!("{label:<8}"), *style));
-            spans.push(Span::raw(rest[tag.len()..].trim_start().to_string()));
+            spans.push(Span::raw(crate::app::friendly_codes(rest[tag.len()..].trim_start())));
         }
-        None => spans.push(muted(rest.to_string())),
+        None => spans.push(muted(crate::app::friendly_codes(rest))),
     }
     Line::from(spans)
 }
@@ -511,7 +516,7 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
     emergency.extend(cap(e1));
     emergency.push(Span::raw(" + "));
     emergency.extend(cap(e2));
-    emergency.push(muted(" 3 s: all off / on"));
+    emergency.push(muted(format!(" for {:.1} s: every shortcut off / on", app.config.engine.emergency_hold_ms as f64 / 1000.0)));
     lines.push(Line::from(emergency));
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block("Selected shortcut")), detail);
 }
@@ -585,15 +590,23 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
                 Span::styled("a", t.accent),
                 Span::raw(" here and pick its window."),
             ]),
-            Line::from(vec![
-                Span::styled("2", t.accent),
-                Span::raw(" Select it, press "),
-                Span::styled("Enter", t.accent),
-                Span::raw(", then the controller button you want. "),
-                Span::styled("s", t.accent),
-                Span::raw(" to save."),
-            ]),
-            Line::from(muted("Nothing is sent to the game: Hyprland only changes which window is in front.")),
+            Line::from({
+                let mut step = vec![
+                    Span::styled("2", t.accent),
+                    Span::raw(" Select it, press "),
+                    Span::styled("Enter", t.accent),
+                    Span::raw(", then the controller button you want."),
+                ];
+                if !app.autosave() {
+                    step.extend([Span::raw(" "), Span::styled("s", t.accent), Span::raw(" to save.")]);
+                }
+                step
+            }),
+            Line::from(muted(if app.windows_mode {
+                "Nothing is sent to the game: Windows only changes which window is in front."
+            } else {
+                "Nothing is sent to the game: Hyprland only changes which window is in front."
+            })),
         ])
         .wrap(Wrap { trim: true })
         .block(block("How it works")),
@@ -613,6 +626,7 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
         muted(if a.enabled { "  · e to disable" } else { "  · e to enable" }),
     ])];
     lines.push(match window {
+        Some(w) if w.workspace.is_empty() => Line::from(vec![label("Status"), Span::styled("● open", t.ok)]),
         Some(w) => Line::from(vec![label("Status"), Span::styled("● open", t.ok), muted(format!("  (workspace {})", w.workspace))]),
         None => Line::from(vec![label("Status"), Span::styled("○ not open", t.warn)]),
     });
@@ -649,39 +663,165 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
 
 fn settings(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
-    let [list, detail, _] =
-        Layout::vertical([Constraint::Length(crate::app::SETTINGS_COUNT as u16 + 2), Constraint::Length(6), Constraint::Min(0)])
-            .areas(area);
-    let rows: Vec<ListItem> = app
-        .setting_rows()
-        .iter()
-        .enumerate()
-        .map(|(i, (label, value))| {
-            let selected = i == app.setting_sel;
-            let marker = if selected { Span::styled("▶ ", t.accent) } else { Span::raw("  ") };
-            let value = if selected && app.setting_edit {
+    let list = app.settings();
+    let current = app.current_setting();
+    let (list_area, detail_area) = list_and_detail(area, 15);
+
+    // Liste : un titre par section, une ligne par réglage, la valeur mise en avant.
+    let label_width = list.iter().map(|s| s.title().len()).max().unwrap_or(0) + 3;
+    let mut items: Vec<ListItem> = Vec::new();
+    let mut selected_item = 0;
+    let mut last_section = None;
+    for &s in &list {
+        if last_section != Some(s.section()) {
+            if last_section.is_some() {
+                items.push(ListItem::new(Line::from("")));
+            }
+            items.push(ListItem::new(Line::from(Span::styled(s.section().title(), t.title))));
+            last_section = Some(s.section());
+        }
+        let selected = s == current;
+        if selected {
+            selected_item = items.len();
+        }
+        let marker = if selected { Span::styled(" ▶ ", t.accent) } else { Span::raw("   ") };
+        let label = format!("{:<label_width$}", s.title());
+        let label = if selected { Span::styled(label, t.accent.add_modifier(Modifier::BOLD)) } else { Span::raw(label) };
+        let value = app.setting_value(s);
+        let value = if selected && app.setting_edit {
+            Span::styled(format!(" ◀ {value} ▶ "), t.keycap)
+        } else if s.kind() == Kind::Info {
+            muted(value)
+        } else {
+            Span::styled(value, t.accent)
+        };
+        items.push(ListItem::new(Line::from(vec![marker, label, value])));
+    }
+    let mut state = ListState::default().with_selected(Some(selected_item));
+    f.render_stateful_widget(List::new(items).block(focus_block("Settings")), list_area, &mut state);
+
+    // Détail : titre, une phrase, puis chaque possibilité sur sa ligne.
+    let mut lines = vec![Line::from(Span::styled(current.title(), t.title)), Line::from(current.summary()), Line::from("")];
+    match current.kind() {
+        Kind::Choices(choices) => {
+            let now = current.choice_index(&app.config);
+            let width = choices.iter().map(|c| c.label.len()).max().unwrap_or(0);
+            // Explication alignée sous elle-même quand elle passe à la ligne.
+            let indent = 3 + width + 3;
+            let room = content_width(detail_area).saturating_sub(indent).max(12);
+            for (i, c) in choices.iter().enumerate() {
+                let label = format!("{:<width$}", c.label);
+                let text = wrap_words(c.text, room);
+                let (mark, label, style) = if i == now {
+                    (Span::styled(" ● ", t.accent), Span::styled(label, t.accent.add_modifier(Modifier::BOLD)), Style::new())
+                } else {
+                    (muted(" ○ "), Span::raw(label), t.muted)
+                };
+                let mut rows = text.into_iter();
+                lines.push(Line::from(vec![mark, label, Span::raw("   "), Span::styled(rows.next().unwrap_or_default(), style)]));
+                for more in rows {
+                    lines.push(Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(more, style)]));
+                }
+            }
+        }
+        Kind::Number { min, max, unit, .. } => {
+            let value = unit.format(current.number(&app.config));
+            let value = if app.setting_edit {
                 Span::styled(format!(" ◀ {value} ▶ "), t.keycap)
-            } else if selected {
-                Span::styled(value.clone(), t.accent)
             } else {
-                Span::raw(value.clone())
+                Span::styled(format!(" {value}"), t.accent.add_modifier(Modifier::BOLD))
             };
-            let label = if selected { Span::styled(format!("{label:<38}"), t.accent) } else { Span::raw(format!("{label:<38}")) };
-            ListItem::new(Line::from(vec![marker, label, value]))
-        })
-        .collect();
-    f.render_widget(List::new(rows).block(focus_block("Settings")), list);
-    let hint = if app.setting_edit {
-        Line::from(vec![Span::styled("←/→", t.accent), muted(" change the value   "), Span::styled("Enter", t.accent), muted(" done")])
-    } else {
-        Line::from(vec![Span::styled("Enter", t.accent), muted(" to change this setting")])
+            lines.push(Line::from(vec![value, muted(format!("     from {} to {}", unit.format(min), unit.format(max)))]));
+        }
+        Kind::Info => lines.extend(about_lines(app, content_width(detail_area))),
+    }
+    lines.push(Line::from(""));
+    let mut hint = Vec::new();
+    if app.setting_edit {
+        hint.extend([Span::styled("←/→", t.accent), muted(" change   "), Span::styled("Enter", t.accent), muted(" done")]);
+    } else if current.kind() != Kind::Info {
+        hint.extend([Span::styled("Enter", t.accent), muted(" change")]);
+    }
+    if current.more().is_some() && !app.setting_edit {
+        hint.extend([muted("   "), Span::styled("i", t.accent), muted(if app.setting_more { " hide details" } else { " more details" })]);
+    }
+    lines.push(Line::from(hint));
+    if app.setting_more {
+        if let Some(more) = current.more() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(muted(more)));
+        }
+    }
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block(current.section().title())), detail_area);
+}
+
+/// Largeur utile d'un cadre `block` (bordures et marges retirées).
+fn content_width(area: Rect) -> usize {
+    (area.width as usize).saturating_sub(4)
+}
+
+/// Coupe un texte en lignes d'au plus `width` caractères, entre les mots ; un mot plus
+/// long que la ligne (un chemin de fichier) est coupé lui-même.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let pieces = text.split_whitespace().flat_map(|w| {
+        let chars: Vec<char> = w.chars().collect();
+        chars.chunks(width).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>()
+    });
+    for word in pieces {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(&word);
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Linux : le dossier personnel écrit « ~ », plus court à lire.
+fn home_short(text: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !cfg!(windows) && !home.is_empty() && home != "/" => text.replace(&home, "~"),
+        _ => text.to_string(),
+    }
+}
+
+/// Entrée About : version, système, mises à jour, documentation, diagnostic.
+fn about_lines(app: &App, width: usize) -> Vec<Line<'static>> {
+    let t = th();
+    const LABEL: usize = 15;
+    let room = width.saturating_sub(LABEL).max(12);
+    let row = |label: &str, value: String| -> Vec<Line<'static>> {
+        let mut parts = wrap_words(&value, room).into_iter();
+        let mut out =
+            vec![Line::from(vec![muted(format!(" {label:<width$}", width = LABEL - 1)), Span::raw(parts.next().unwrap_or_default())])];
+        out.extend(parts.map(|p| Line::from(vec![Span::raw(" ".repeat(LABEL)), Span::raw(p)])));
+        out
     };
-    f.render_widget(
-        Paragraph::new(vec![Line::from(setting_help(app.setting_sel)), Line::from(""), hint])
-            .wrap(Wrap { trim: true })
-            .block(block("About this setting")),
-        detail,
-    );
+    let installed =
+        if app.about.installed.is_empty() { "not installed by the install script".to_string() } else { home_short(&app.about.installed) };
+    let mut lines = vec![
+        Line::from(vec![Span::styled(" Controller Desktop Switcher ", t.title), Span::styled(env!("CARGO_PKG_VERSION"), t.accent)]),
+        Line::from(""),
+    ];
+    for (label, value) in [
+        ("System", app.about.system.clone()),
+        ("Installed", installed),
+        ("Updates", format!("{} · check now: cds update --check", Setting::Updates.value_text(&app.config))),
+        ("Settings file", home_short(&app.config_path.display().to_string())),
+        ("User guide", app.about.guide.clone()),
+        ("Diagnostics", "cds report -o report.txt".into()),
+    ] {
+        lines.extend(row(label, value));
+    }
+    lines
 }
 
 // ---- fenêtres surgissantes ----------------------------------------------------
@@ -986,7 +1126,13 @@ mod tests {
         let mut a = app();
         a.on_key(Key::Char('4'));
         let s = screen(&a);
-        assert!(s.contains("Double-click delay") && s.contains("300 ms") && s.contains("Maximum time between"), "{s}");
+        for needle in ["General", "Controller", "Behavior", "Linux (Hyprland)", "About", "Double-click speed", "300 ms"] {
+            assert!(s.contains(needle), "missing {needle:?}\n{s}");
+        }
+        assert!(!s.contains("Focus assist") && !s.contains("Windows"), "no Windows setting on Linux\n{s}");
+        assert!(s.contains("● Auto") && s.contains("○ Square"), "each choice on its own line, the current one marked\n{s}");
+        a.setting_sel = a.settings().iter().position(|x| *x == crate::settings::Setting::DoubleClick).unwrap();
+        assert!(screen(&a).contains("from 150 ms to 600 ms"));
         a.on_key(Key::Enter);
         assert!(screen(&a).contains("◀ 300 ms ▶"));
         a.on_key(Key::Enter);
@@ -1031,6 +1177,38 @@ mod tests {
         let s = screen(&a);
         assert!(s.contains("✗  Not saved: disk full") && s.contains("any key to dismiss"), "{s}");
     }
+
+    #[test]
+    fn settings_details_about_and_windows_list() {
+        use crate::settings::Setting;
+        let mut a = app();
+        a.on_key(Key::Char('4'));
+        a.setting_sel = a.settings().iter().position(|x| *x == Setting::Updates).unwrap();
+        let s = screen(&a);
+        assert!(s.contains("Checks for new versions") && s.contains("● Off") && s.contains("○ Ask") && s.contains("○ Auto"), "{s}");
+        assert!(!s.contains("fetched with git"), "details only on demand\n{s}");
+        a.on_key(Key::Char('i'));
+        assert!(screen(&a).contains("fetched with git"));
+        a.setting_sel = a.settings().len() - 1;
+        a.about =
+            crate::app::About { system: "Arch Linux".into(), installed: "0.11.0.r48.g820d2d1-1".into(), guide: "/usr/share/doc/x".into() };
+        let s = screen(&a);
+        for needle in ["Arch Linux", "0.11.0.r48.g820d2d1-1", "cds update --check", "cds report -o report.txt", "/usr/share/doc/x"] {
+            assert!(s.contains(needle), "About misses {needle:?}\n{s}");
+        }
+        a.windows_mode = true;
+        a.setting_sel = 0;
+        let s = screen(&a);
+        assert!(s.contains("Windows") && s.contains("Controller reading") && s.contains("Focus assist"), "{s}");
+        assert!(!s.contains("Workspace switching") && !s.contains("Steam virtual"), "no Linux setting on Windows\n{s}");
+    }
+
+    #[test]
+    fn long_choice_texts_wrap_under_themselves() {
+        assert_eq!(wrap_words("one two three four", 9), vec!["one two", "three", "four"]);
+        assert_eq!(wrap_words("/usr/share/doc", 6), vec!["/usr/s", "hare/d", "oc"], "a path longer than the line is cut");
+        assert_eq!(wrap_words("", 5), vec![String::new()]);
+    }
 }
 
 #[cfg(test)]
@@ -1044,7 +1222,11 @@ mod preview {
     use ratatui::Terminal;
 
     fn show(app: &App) {
-        let mut term = Terminal::new(TestBackend::new(140, 34)).unwrap();
+        show_at(app, 140, 34);
+    }
+
+    fn show_at(app: &App, width: u16, height: u16) {
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
         term.draw(|f| draw(f, app)).unwrap();
         let buf = term.backend().buffer().clone();
         for y in 0..buf.area.height {
@@ -1142,6 +1324,36 @@ mod preview {
         show(&a);
         a.on_key(Key::Esc);
         a.on_key(Key::Char('?'));
+        show(&a);
+    }
+
+    #[test]
+    #[ignore]
+    fn preview_settings() {
+        use crate::settings::Setting;
+        let mut a = App::new(Config::defaults(), "/home/you/.config/controller-desktop-switcher/config.toml".into(), None);
+        a.service = ServiceState::Running;
+        a.probe =
+            crate::fonts::Probe { terminal: Some("alacritty".into()), font: Some("JetBrainsMono Nerd Font".into()), ..Default::default() };
+        a.about = crate::app::About {
+            system: "Arch Linux".into(),
+            installed: "0.11.0.r50.g9850fce-1 · from /home/you/Projects/controller-desktop-switcher".into(),
+            guide: "/usr/share/doc/controller-desktop-switcher/USER_GUIDE.md".into(),
+        };
+        a.on_key(Key::Char('4'));
+        let at = |a: &mut App, s: Setting| a.setting_sel = a.settings().iter().position(|x| *x == s).unwrap();
+        at(&mut a, Setting::Updates);
+        show(&a);
+        a.on_key(Key::Char('i'));
+        show_at(&a, 96, 40);
+        at(&mut a, Setting::DoubleClick);
+        a.on_key(Key::Enter);
+        show(&a);
+        a.on_key(Key::Enter);
+        at(&mut a, Setting::About);
+        show(&a);
+        a.windows_mode = true;
+        at(&mut a, Setting::ControllerInput);
         show(&a);
     }
 }

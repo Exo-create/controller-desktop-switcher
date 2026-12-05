@@ -11,6 +11,7 @@ mod notify;
 mod pads;
 #[cfg(windows)]
 mod pads_win;
+mod settings;
 #[cfg(target_os = "linux")]
 mod system;
 #[cfg(windows)]
@@ -44,13 +45,19 @@ fn run() -> Result<(), String> {
     let path = config::platform_path().ok_or("cannot find the configuration folder (HOME or APPDATA is not set)")?;
     let (cfg, note) = match config::load(&path) {
         Ok(l) => (l.config, l.note),
-        Err(e) => (config::Config::platform_defaults(), Some(format!("Your configuration file has an error, showing defaults: {e}"))),
+        Err(e) => (
+            config::Config::platform_defaults(),
+            Some(format!(
+                "Your settings file has an error, so the defaults are shown ({e}). Saving replaces it; the old file is kept as .bak."
+            )),
+        ),
     };
 
     cli::auto_update_before_ui(&cfg);
 
     let mut app = App::new(cfg, path, note);
     app.probe = fonts::probe();
+    app.about = about();
     app.windows_mode = cfg!(windows);
     let service = system::PlatformService::default();
     if app.notice.is_none() {
@@ -148,6 +155,34 @@ fn run() -> Result<(), String> {
     })();
     ratatui::restore();
     result
+}
+
+/// Informations de l'entrée About (lues une fois, sans réseau).
+#[cfg(any(target_os = "linux", windows))]
+fn about() -> app::About {
+    use platform::update;
+    let mut installed = update::installed().map(|(version, _)| version).unwrap_or_default();
+    if let (false, Ok(dir)) = (installed.is_empty(), update::source_dir()) {
+        installed = format!("{installed} · from {}", dir.display());
+    }
+    #[cfg(windows)]
+    let (system, guide) = {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let guide = exe.parent().map(|d| d.join("docs").join("USER_GUIDE.md")).unwrap_or_default();
+        (platform::windows_version(), guide.display().to_string())
+    };
+    #[cfg(not(windows))]
+    let (system, guide) = {
+        let os = std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
+            .unwrap_or_else(|| "Linux".into());
+        let packaged = "/usr/share/doc/controller-desktop-switcher/USER_GUIDE.md";
+        let guide =
+            if std::path::Path::new(packaged).exists() { packaged.to_string() } else { "docs/USER_GUIDE.md in the repository".into() };
+        (os, guide)
+    };
+    app::About { system, installed, guide }
 }
 
 #[cfg(any(target_os = "linux", windows))]

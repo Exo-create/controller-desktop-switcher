@@ -266,7 +266,7 @@ mod ffi {
                     }
                 }
             }
-            let hint = if self.focus_assist { "" } else { " To allow a workaround, turn on Settings > Windows focus assist in cds." };
+            let hint = if self.focus_assist { "" } else { " To allow a workaround, turn on Settings > Windows > Focus assist in cds." };
             Err(WmError::Denied(format!(
                 "Windows refused to bring {} to the front (focus lock); its taskbar button blinks instead.{hint}",
                 target.label()

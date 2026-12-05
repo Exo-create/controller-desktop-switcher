@@ -38,7 +38,7 @@ Controller Desktop Switcher runs in the background next to games. It has to be h
 
 Windows does not let a background program steal the focus at will: instead, the target's taskbar button may blink. By default, the program respects this. It then reports that Windows refused, and suggests a fix.
 
-The setting **Windows focus assist** (`[windows] focus_assist = true`, off by default) enables one documented workaround: it briefly attaches to the foreground window's input queue (`AttachThreadInput`) before asking again. It is skipped when the foreground window is not responding. It works around a Windows protection, which is why it is opt-in. The undocumented `SwitchToThisWindow` API is not used.
+The setting **Focus assist** (Settings → Windows) (`[windows] focus_assist = true`, off by default) enables one documented workaround: it briefly attaches to the foreground window's input queue (`AttachThreadInput`) before asking again. It is skipped when the foreground window is not responding. It works around a Windows protection, which is why it is opt-in. The undocumented `SwitchToThisWindow` API is not used.
 
 ## Accepted risks
 

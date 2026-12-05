@@ -52,21 +52,24 @@ Other keys: `n` renames, `l` sets the command that starts the app when it is clo
 
 ### Settings
 
-`↑` / `↓` choose a setting; `Enter` to edit, `←` / `→` to adjust, `Enter` when done (`+` / `-` also adjust directly). `R` puts **everything** (settings, apps, shortcuts) back to the defaults after asking; nothing is written until you save with `s`.
+Settings are grouped in sections. Only the settings that work on your system are shown: Linux shows a **Linux (Hyprland)** section, Windows a **Windows** section. A configuration file copied from the other system keeps its values; they are simply not shown and not used.
 
-| Setting | What it does |
-| --- | --- |
-| Double-click delay | maximum time between the two presses of a double click (150–600 ms) |
-| Pause between actions | minimum time between two actions, so a burst of presses cannot switch twice |
-| Workspaces | "current screen only" or "all screens" (Hyprland) |
-| Emergency hold | how long to hold View + Menu to turn shortcuts off / on |
-| Ignore virtual controllers | ignores copies created by Steam Input, to avoid double actions |
-| Max actions per minute | safety limit; beyond it, shortcuts pause |
-| Look | rounded (needs a Nerd Font), square, or auto |
-| Windows focus assist | Windows only, off by default: see Troubleshooting |
-| Windows controller input | Windows only: **XInput** (Xbox and compatible, default) or **Raw Input** (HID: PlayStation and other controllers; also the fallback if `cds-probe background-check` fails with XInput) |
-| Updates | off (default), ask, or auto; see [Updates](#updates) |
-| Autosave | off (default): changes wait for `s`. On: they are saved and applied by themselves 1 s after the last change (never in the middle of a form, a question or a value being adjusted); `q` saves and quits |
+`↑` / `↓` choose a setting. The panel on the right explains it in one sentence and lists each possible choice on its own line; `●` marks the current one. `Enter` then `←` / `→` changes it (`+` / `-` also work directly), `Enter` when done. `i` opens more details when there are any. `R` puts **everything** (settings, apps, shortcuts) back to the defaults after asking.
+
+| Section | Setting | Choices |
+| --- | --- | --- |
+| General | Look | Auto (rounded if your font allows it) · Rounded · Square |
+| | Autosave | Off (press `s` to save) · On (saved and applied 1 s after your last change; `q` saves and quits) |
+| | Automatic updates | Off · Ask · Auto, see [Updates](#updates) |
+| Controller | Double-click speed | 150 to 600 ms |
+| | Emergency switch | how long to hold the emergency combo (View + Menu): 1 to 10 s |
+| Behavior | Pause between actions | 0 to 3000 ms, so one burst of presses acts only once |
+| | Safety limit | 5 to 60 actions per minute; beyond, shortcuts pause |
+| Linux (Hyprland) | Workspace switching | Current screen · All screens |
+| | Steam virtual controllers | Ignore (recommended) · Use |
+| Windows | Controller reading | XInput (Xbox and compatible, recommended) · Raw Input (PlayStation and other controllers, or if XInput fails in the background) |
+| | Focus assist | Off (recommended) · On (when the app's taskbar button only blinks) |
+| About | Version and help | version, system, installed build, update mode, settings file, user guide, diagnostics |
 
 ## How "show an app" and "back to the game" behave
 
@@ -140,7 +143,7 @@ Completion is dynamic: it asks `cds` at every `Tab`, so it always offers the act
 
 `cds update --check` only tells you. `cds update` works for copies installed with `install.sh` / `install.ps1`; a copy installed with the Windows installer is updated by running a newer installer.
 
-**Choose how updates happen** with `cds config updates <mode>` or `cds` → Settings → Updates:
+**Choose how updates happen** with `cds config updates <mode>` or `cds` → Settings → General → Automatic updates:
 
 | Mode | Linux | Windows |
 | --- | --- | --- |
@@ -158,10 +161,10 @@ With `auto` on Windows, git must reach the repository without asking anything (a
 | Double clicks are missed | Raise the double-click delay in Settings. |
 | Actions happen twice (Steam) | Keep "Ignore virtual controllers" on. |
 | Linux: "Hyprland not found" | Workspaces and app focus need Hyprland. Other desktops are not supported. |
-| Windows: the app's taskbar button blinks but the app does not come forward | Windows refused to give the focus to a background program. Try again from the game, or enable **Windows focus assist** in Settings (see [SECURITY.md](../SECURITY.md#windows-foreground-lock)). |
+| Windows: the app's taskbar button blinks but the app does not come forward | Windows refused to give the focus to a background program. Try again from the game, or turn on Settings → Windows → **Focus assist** (see [SECURITY.md](../SECURITY.md#windows-foreground-lock)). |
 | Windows: the game minimises when the app appears | The game uses exclusive fullscreen. Switch it to borderless windowed. |
 | Windows: nothing happens while a game is in front | Run `cds-probe background-check`. If it says `FAILED`, try `cds-probe background-check --rawinput`; if that passes, choose Raw Input in Settings. |
-| Windows: a PlayStation controller is not seen | Settings → Windows controller input → Raw Input, then `s`. Check with `cds-probe list`. |
+| Windows: a PlayStation controller is not seen | Settings → Windows → Controller reading → Raw Input, then `s`. Check with `cds-probe list`. |
 | `cds update` says git cannot reach the repository | your git access is the one used: try `git fetch` in your clone (SSH key loaded? token still valid?). |
 | `cds update` does not know where your clone is | run `install.sh` / `install.ps1` from your clone once (it records the location). |
 | Something else | `cds report -o report.txt` and send the file. |
