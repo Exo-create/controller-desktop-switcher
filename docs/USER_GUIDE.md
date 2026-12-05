@@ -48,7 +48,9 @@ Apps are windows you want to call with the controller: Discord, a browser, Spoti
 2. Press `Enter` on the app, press the controller button you want, and choose the gesture. That is its shortcut.
 3. `s` to save.
 
-Other keys: `n` renames, `l` sets the command that starts the app when it is closed (filled in for you when possible; empty means never start it), `f` chooses what a second press does (go back to the game, or stay on the app), `e` disables or enables the app (its shortcuts do nothing while it is off), `d` deletes it and its shortcuts.
+Other keys: `x` removes the app's shortcut (the app stays), `n` renames, `l` sets the command that starts the app when it is closed (filled in for you when possible; empty means never start it), `f` chooses what happens **when the shortcut is pressed again** while the app is in front (go back to the game, or stay on the app), `e` disables or enables the app (its shortcuts do nothing while it is off), `d` deletes the app and its shortcuts.
+
+Every confirmation is a yes / no question: `y` yes, `n` no (`Enter` and `Esc` work too). When quitting with unsaved changes, `y` saves and quits, `n` quits without saving, `Esc` stays in `cds`. With autosave on, the top bar shows `EDITING` while you are still changing something, then `SAVING…`.
 
 ### Settings
 

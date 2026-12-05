@@ -192,6 +192,8 @@ pub enum Effect {
 pub enum Confirm {
     DeleteShortcut(usize),
     DeleteApp(usize),
+    /// Retirer le ou les raccourcis d'une application (l'application reste).
+    RemoveAppShortcuts(usize),
     /// Tout remettre par défaut (réglages, applications, raccourcis).
     ResetAll,
     Quit,
@@ -228,8 +230,8 @@ pub fn friendly(t: Target) -> String {
 
 pub fn if_focused_text(v: IfFocused) -> &'static str {
     match v {
-        IfFocused::Back => "if already shown, go back to the game",
-        IfFocused::Stay => "if already shown, stay on it",
+        IfFocused::Back => "when pressed again, goes back to the game",
+        IfFocused::Stay => "when pressed again, stays on the app",
     }
 }
 
@@ -414,9 +416,8 @@ impl App {
             return vec![("any key", "close help")];
         }
         match self.confirm {
-            Some(Confirm::Quit) => return vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "stay")],
-            Some(Confirm::ResetAll) => return vec![("y", "reset"), ("n", "cancel")],
-            Some(_) => return vec![("y", "delete"), ("n", "keep")],
+            Some(Confirm::Quit) => return vec![("y", "yes"), ("n", "no"), ("Esc", "cancel")],
+            Some(_) => return vec![("y", "yes"), ("n", "no")],
             None => {}
         }
         match &self.wizard {
@@ -456,7 +457,10 @@ impl App {
                     }
                     keys.push(("a", "add app"));
                     keys.push(("e", if app.enabled { "disable" } else { "enable" }));
-                    keys.extend([("n", "rename"), ("l", "launch command"), ("f", "second press"), ("d", "delete")]);
+                    if !self.shortcuts_of_app(self.app_sel).is_empty() {
+                        keys.push(("x", "remove shortcut"));
+                    }
+                    keys.extend([("n", "rename"), ("l", "launch command"), ("f", "when pressed again"), ("d", "delete app")]);
                 } else if !self.pickable_windows().is_empty() {
                     keys.push(("a", "add app"));
                 }
@@ -838,6 +842,14 @@ impl App {
                     self.notify(Level::Info, text);
                 }
             }
+            Key::Char('x') => match selected {
+                Some(i) if !self.shortcuts_of_app(i).is_empty() => self.confirm = Some(Confirm::RemoveAppShortcuts(i)),
+                Some(i) => {
+                    let name = self.config.apps[i].name.clone();
+                    self.notify(Level::Info, format!("{name} has no shortcut to remove."));
+                }
+                None => {}
+            },
             Key::Char('d') | Key::Delete => {
                 if let Some(i) = selected {
                     self.confirm = Some(Confirm::DeleteApp(i));
@@ -869,13 +881,20 @@ impl App {
                     n => format!("Delete {name} and its {n} shortcuts?"),
                 }
             }
+            Some(Confirm::RemoveAppShortcuts(i)) => {
+                let name = self.config.apps.get(i).map(|a| a.name.clone()).unwrap_or_default();
+                match self.shortcuts_of_app(i).as_slice() {
+                    [one] => format!("Remove the shortcut of {name} ({})? {name} stays in your apps.", describe_gesture(*one)),
+                    many => format!("Remove the {} shortcuts of {name}? {name} stays in your apps.", many.len()),
+                }
+            }
             Some(Confirm::ResetAll) if self.autosave() => {
                 "Reset ALL settings, apps and shortcuts to the defaults? Autosave will save it right away.".into()
             }
             Some(Confirm::ResetAll) => {
                 "Reset ALL settings, apps and shortcuts to the defaults? Nothing is written until you press s.".into()
             }
-            Some(Confirm::Quit) => "You have unsaved changes.".into(),
+            Some(Confirm::Quit) => "You have unsaved changes. Save them before quitting?".into(),
             None => String::new(),
         }
     }
@@ -884,13 +903,15 @@ impl App {
         let yes = matches!(key, Key::Char('y') | Key::Enter);
         let no = matches!(key, Key::Char('n') | Key::Esc);
         match confirm {
+            // Question oui / non : y (ou Entrée) enregistre et quitte, n quitte sans enregistrer,
+            // Échap reste dans cds.
             Confirm::Quit => match key {
-                Key::Char('s') => {
+                Key::Char('y') | Key::Enter | Key::Char('s') => {
                     self.confirm = None;
                     return Effect::SaveAndQuit;
                 }
-                Key::Char('q') | Key::Char('y') => self.quit = true,
-                Key::Esc | Key::Char('n') => self.confirm = None,
+                Key::Char('n') | Key::Char('q') => self.quit = true,
+                Key::Esc => self.confirm = None,
                 _ => {}
             },
             Confirm::DeleteShortcut(i) if yes => {
@@ -913,6 +934,20 @@ impl App {
                     };
                     self.notify(Level::Success, text);
                 }
+            }
+            Confirm::RemoveAppShortcuts(i) if yes => {
+                self.confirm = None;
+                let before = self.config.shortcuts.len();
+                self.config.shortcuts.retain(|s| s.action != Action::FocusApp(i));
+                let removed = before - self.config.shortcuts.len();
+                self.shortcut_sel = self.shortcut_sel.min(self.config.shortcuts.len().saturating_sub(1));
+                let name = self.config.apps.get(i).map(|a| a.name.clone()).unwrap_or_default();
+                let what = if removed == 1 { "Shortcut removed".to_string() } else { format!("{removed} shortcuts removed") };
+                self.notify(Level::Success, format!("{what}: {name} has none now. Press Enter to give it one."));
+            }
+            Confirm::RemoveAppShortcuts(_) if no => {
+                self.confirm = None;
+                self.notify(Level::Info, "Nothing removed.");
             }
             Confirm::ResetAll if yes => {
                 self.confirm = None;
@@ -960,11 +995,14 @@ impl App {
     pub fn autosave_due(&self, now: Instant) -> bool {
         self.autosave()
             && self.dirty()
-            && self.wizard.is_none()
-            && self.app_form.is_none()
-            && self.confirm.is_none()
-            && !self.setting_edit
+            && !self.editing()
             && self.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= AUTOSAVE_DELAY)
+    }
+
+    /// Une saisie est en cours (assistant, formulaire, question, valeur en réglage) :
+    /// l'enregistrement automatique attend qu'elle soit terminée.
+    pub fn editing(&self) -> bool {
+        self.wizard.is_some() || self.app_form.is_some() || self.confirm.is_some() || self.setting_edit
     }
 
     /// Appelé à chaque tour de la boucle : enregistre et applique si c'est le moment.
@@ -1169,7 +1207,8 @@ impl App {
                 ("a", "add an app: open it first, then pick its window"),
                 ("n", "rename the selected app"),
                 ("l", "command that starts the app when it is closed (empty = never)"),
-                ("f", "what pressing the shortcut again does: back to the game, or stay"),
+                ("x", "remove the app's shortcut (the app stays; asks first)"),
+                ("f", "when pressed again: go back to the game, or stay on the app"),
                 ("e / space", "disable or enable the app: while disabled its shortcuts do nothing"),
                 ("d", "delete the app and its shortcuts (asks first)"),
             ],
@@ -1755,7 +1794,7 @@ mod tests {
         a.config.engine.double_click_window_ms = 450;
         a.on_key(Key::Char('R'));
         assert_eq!(a.confirm, Some(Confirm::ResetAll));
-        assert!(a.footer_keys().contains(&("y", "reset")));
+        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no")]);
         a.on_key(Key::Char('n'));
         assert_eq!(a.config.engine.double_click_window_ms, 450, "n keeps everything");
         a.on_key(Key::Char('R'));
@@ -1844,5 +1883,69 @@ mod tests {
         assert_eq!(friendly_codes("hold BTN_SELECT + BTN_THUMBL"), "hold View + L3");
         assert_eq!(friendly_codes("BTN_TRIGGER_HAPPY1 pressed"), "BTN_TRIGGER_HAPPY1 pressed", "no usual name: unchanged");
         assert_eq!(describe_gesture(GestureSpec::Double(Target::Key(0x13e))), "double click R3");
+    }
+
+    fn with_discord(name: &str) -> App {
+        let mut a = app(name);
+        a.config.apps =
+            vec![AppSpec { name: "Discord".into(), class: "discord".into(), launch: None, if_focused: IfFocused::Back, enabled: true }];
+        a.config.shortcuts.push(Shortcut { gesture: GestureSpec::Double(Target::Key(0x13d)), action: Action::FocusApp(0), enabled: true });
+        a
+    }
+
+    #[test]
+    fn remove_an_apps_shortcut_but_keep_the_app() {
+        let mut a = with_discord("removeshortcut");
+        let others = a.config.shortcuts.len() - 1;
+        a.on_key(Key::Char('3'));
+        assert!(a.footer_keys().contains(&("x", "remove shortcut")));
+        a.on_key(Key::Char('x'));
+        assert_eq!(a.confirm, Some(Confirm::RemoveAppShortcuts(0)));
+        assert!(a.confirm_question().contains("double click L3") && a.confirm_question().contains("stays in your apps"));
+        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no")]);
+        a.on_key(Key::Char('n'));
+        assert_eq!(a.shortcuts_of_app(0).len(), 1, "Esc keeps it");
+        a.on_key(Key::Char('x'));
+        a.on_key(Key::Char('y'));
+        assert!(a.shortcuts_of_app(0).is_empty());
+        assert_eq!(a.config.apps.len(), 1, "the app stays");
+        assert_eq!(a.config.shortcuts.len(), others, "other shortcuts untouched");
+        assert!(!a.footer_keys().iter().any(|(k, _)| *k == "x"), "nothing left to remove");
+    }
+
+    #[test]
+    fn confirmations_are_yes_or_no() {
+        let mut a = with_discord("confirmkeys");
+        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('d'));
+        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no")]);
+        a.on_key(Key::Char('n'));
+        assert_eq!(a.config.apps.len(), 1, "n: nothing deleted");
+        a.on_key(Key::Char('d'));
+        a.on_key(Key::Esc);
+        assert_eq!(a.config.apps.len(), 1, "Esc also cancels");
+        a.config.cycle = config::Cycle::All;
+        a.on_key(Key::Char('q'));
+        assert!(a.confirm_question().ends_with("Save them before quitting?"));
+        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no"), ("Esc", "cancel")]);
+        assert_eq!(a.on_key(Key::Char('y')), Effect::SaveAndQuit, "y saves and quits");
+        let mut b = app("quitno");
+        b.config.cycle = config::Cycle::All;
+        b.on_key(Key::Char('q'));
+        b.on_key(Key::Char('n'));
+        assert!(b.quit && b.dirty(), "n quits without saving");
+    }
+
+    #[test]
+    fn autosave_says_editing_until_the_value_is_done() {
+        let mut a = app("editingbadge");
+        a.config.autosave = true;
+        a.saved.autosave = true;
+        select(&mut a, Setting::DoubleClick);
+        a.on_key(Key::Enter);
+        a.on_key(Key::Right);
+        assert!(a.editing() && a.dirty());
+        a.on_key(Key::Enter);
+        assert!(!a.editing());
     }
 }

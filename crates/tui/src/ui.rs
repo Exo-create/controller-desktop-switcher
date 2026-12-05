@@ -194,7 +194,10 @@ fn service_badge(app: &App) -> Vec<Span<'static>> {
 }
 
 fn config_badge(app: &App) -> Vec<Span<'static>> {
-    if app.dirty() && app.autosave() {
+    if app.dirty() && app.autosave() && app.editing() {
+        // L'enregistrement automatique attend la fin de la saisie.
+        pill("● EDITING", th().badge(Badge::Accent))
+    } else if app.dirty() && app.autosave() {
         pill("● SAVING…", th().badge(Badge::Accent))
     } else if app.dirty() {
         pill("● UNSAVED CHANGES (s)", th().badge(Badge::Warn))
@@ -279,19 +282,33 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
-    let [_, toast, _, keys_area] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(3), Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    draw_toast(f, app, toast);
     let t = th();
-    let mut keys: Vec<Span> = Vec::new();
-    for (i, (k, label)) in app.footer_keys().into_iter().enumerate() {
-        if i > 0 {
-            keys.push(Span::raw("   "));
+    // Touches utilisables, sur une ligne ou deux : une touche n'est jamais séparée de son action.
+    let width = area.width as usize;
+    let mut lines: Vec<Vec<Span>> = vec![Vec::new()];
+    let mut used = 0;
+    for (k, label) in app.footer_keys() {
+        let len = k.chars().count() + 1 + label.chars().count();
+        if used > 0 && used + 3 + len > width {
+            lines.push(Vec::new());
+            used = 0;
         }
-        keys.push(Span::styled(k, t.accent));
-        keys.push(muted(format!(" {label}")));
+        let line = lines.last_mut().expect("at least one line");
+        if used > 0 {
+            line.push(Span::raw("   "));
+            used += 3;
+        }
+        line.push(Span::styled(k, t.accent));
+        line.push(muted(format!(" {label}")));
+        used += len;
     }
-    f.render_widget(Paragraph::new(Line::from(keys)), keys_area);
+    lines.truncate(2);
+    let gap = if lines.len() > 1 { 0 } else { 1 };
+    let [_, toast, _, keys_area] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(3), Constraint::Length(gap), Constraint::Length(lines.len() as u16)])
+            .areas(area);
+    draw_toast(f, app, toast);
+    f.render_widget(Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>()), keys_area);
 }
 
 /// Ligne du journal : horodatage en gris, étiquette colorée, reste en couleur normale.
@@ -619,7 +636,7 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     let i = app.app_sel.min(app.config.apps.len() - 1);
     let a = &app.config.apps[i];
     let window = app.windows.iter().find(|w| a.matches(&w.class));
-    let label = |s: &str| muted(format!("{s:<10}"));
+    let label = |s: &str| muted(format!("{s:<15}"));
     let mut lines = vec![Line::from(vec![
         label("State"),
         if a.enabled { Span::styled("on", t.ok) } else { Span::styled("off: its shortcuts do nothing", t.warn) },
@@ -644,15 +661,18 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
             let mut spans = vec![label("Shortcut")];
             spans.extend(caps(g));
             spans.push(muted(format!(" {}", gesture_word(g))));
+            spans.push(muted("  · "));
+            spans.push(Span::styled("x", t.accent));
+            spans.push(muted(" to remove"));
             lines.push(Line::from(spans));
         }
     }
     lines.push(Line::from(vec![label("Press"), Span::styled(format!("brings {} to the front", a.name), t.ok)]));
     let again = match a.if_focused {
-        config::IfFocused::Back => "back to the game",
-        config::IfFocused::Stay => "stays on it",
+        config::IfFocused::Back => "goes back to the game",
+        config::IfFocused::Stay => "stays on the app",
     };
-    lines.push(Line::from(vec![label("Again"), Span::styled(again, t.ok), muted("  (f to change)")]));
+    lines.push(Line::from(vec![label("Pressed again"), Span::styled(again, t.ok), muted("  · f to change")]));
     lines.push(match &a.launch {
         Some(cmd) => Line::from(vec![label("Closed?"), Span::raw(format!("starts {cmd}"))]),
         None => Line::from(vec![label("Closed?"), Span::styled("nothing happens (l to set a command)", t.warn)]),
@@ -955,12 +975,12 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
                 Line::from(Span::styled(question, t.title)),
                 Line::from(""),
                 Line::from(vec![
-                    Span::styled("s", t.accent),
-                    Span::raw(" save and quit   "),
-                    Span::styled("q", t.accent),
-                    Span::raw(" quit without saving   "),
+                    Span::styled("y", t.accent),
+                    Span::raw(" yes   "),
+                    Span::styled("n", t.accent),
+                    Span::raw(" no   "),
                     Span::styled("Esc", t.accent),
-                    Span::raw(" stay"),
+                    Span::raw(" cancel"),
                 ]),
             ],
         ),
@@ -970,7 +990,16 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
             vec![
                 Line::from(Span::styled(question, t.title)),
                 Line::from(""),
-                Line::from(vec![Span::styled("y", t.accent), Span::raw(" reset   "), Span::styled("n", t.accent), Span::raw(" cancel")]),
+                Line::from(vec![Span::styled("y", t.accent), Span::raw(" yes   "), Span::styled("n", t.accent), Span::raw(" no")]),
+            ],
+        ),
+        Confirm::RemoveAppShortcuts(_) => (
+            "Remove shortcut",
+            t.warn,
+            vec![
+                Line::from(Span::styled(question, t.title)),
+                Line::from(""),
+                Line::from(vec![Span::styled("y", t.accent), Span::raw(" yes   "), Span::styled("n", t.accent), Span::raw(" no")]),
             ],
         ),
         _ => (
@@ -979,7 +1008,7 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
             vec![
                 Line::from(Span::styled(question, t.title)),
                 Line::from(""),
-                Line::from(vec![Span::styled("y", t.accent), Span::raw(" delete   "), Span::styled("n", t.accent), Span::raw(" keep")]),
+                Line::from(vec![Span::styled("y", t.accent), Span::raw(" yes   "), Span::styled("n", t.accent), Span::raw(" no")]),
             ],
         ),
     };
@@ -1208,6 +1237,46 @@ mod tests {
         assert_eq!(wrap_words("one two three four", 9), vec!["one two", "three", "four"]);
         assert_eq!(wrap_words("/usr/share/doc", 6), vec!["/usr/s", "hare/d", "oc"], "a path longer than the line is cut");
         assert_eq!(wrap_words("", 5), vec![String::new()]);
+    }
+
+    #[test]
+    fn badge_says_editing_then_saving() {
+        let mut a = app();
+        a.config.autosave = true;
+        a.saved.autosave = true;
+        a.on_key(Key::Char('4'));
+        a.setting_sel = a.settings().iter().position(|x| *x == crate::settings::Setting::DoubleClick).unwrap();
+        a.on_key(Key::Enter);
+        a.on_key(Key::Right);
+        let s = screen(&a);
+        assert!(s.contains("EDITING") && !s.contains("SAVING"), "{s}");
+        a.on_key(Key::Enter);
+        assert!(screen(&a).contains("SAVING"));
+    }
+
+    #[test]
+    fn footer_wraps_instead_of_cutting_keys() {
+        let mut a = app();
+        a.on_key(Key::Char('3'));
+        a.config.apps = vec![config::AppSpec {
+            name: "Discord".into(),
+            class: "discord".into(),
+            launch: None,
+            if_focused: config::IfFocused::Back,
+            enabled: true,
+        }];
+        a.config.shortcuts.push(config::Shortcut {
+            gesture: GestureSpec::Double(Target::Key(0x13d)),
+            action: config::Action::FocusApp(0),
+            enabled: true,
+        });
+        let mut term = Terminal::new(TestBackend::new(110, 40)).unwrap();
+        term.draw(|f| draw(f, &a)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let text: String = (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n")
+            .collect();
+        assert!(text.contains("x remove shortcut") && text.contains("? help") && text.contains("q quit"), "{text}");
     }
 }
 
