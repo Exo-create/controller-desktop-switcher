@@ -18,6 +18,7 @@ mod system;
 mod system_win;
 mod theme;
 mod ui;
+mod widgets;
 
 #[cfg(windows)]
 use {pads_win as pads, system_win as system};
@@ -57,6 +58,8 @@ fn run() -> Result<(), String> {
 
     let mut app = App::new(cfg, path, note);
     app.probe = fonts::probe();
+    // Avant d'ouvrir l'interface : la question au terminal (fond clair ou sombre) passe par le clavier.
+    app.terminal = theme::Terminal::detect();
     app.about = about();
     app.windows_mode = cfg!(windows);
     let service = system::PlatformService::default();
@@ -79,9 +82,21 @@ fn run() -> Result<(), String> {
     let mut last_draw: Option<Instant> = None;
     let mut changed = true;
 
+    // En cas de plantage, le terminal doit retrouver son état : ce crochet est appelé par celui
+    // de ratatui (installé juste après), une fois l'écran rendu.
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        leave_modes();
+        previous_hook(info);
+    }));
     let mut terminal = ratatui::init();
-    // Titre de la fenêtre du terminal (barre des tâches, alt-tab).
-    let _ = ratatui::crossterm::execute!(std::io::stdout(), ratatui::crossterm::terminal::SetTitle("Controller Desktop Switcher"));
+    // Titre de la fenêtre (barre des tâches, alt-tab) et collage « entre crochets » : un texte
+    // collé arrive d'un bloc dans le champ de saisie, au lieu d'être tapé touche par touche.
+    let _ = ratatui::crossterm::execute!(
+        std::io::stdout(),
+        ratatui::crossterm::terminal::SetTitle("Controller Desktop Switcher"),
+        ratatui::crossterm::event::EnableBracketedPaste
+    );
     let mut capture_signal: Option<Instant> = None;
     let result = (|| -> Result<(), String> {
         while !app.quit {
@@ -138,7 +153,11 @@ fn run() -> Result<(), String> {
 
             if event::poll(KEY_POLL).map_err(|e| e.to_string())? {
                 changed = true;
-                if let Event::Key(k) = event::read().map_err(|e| e.to_string())? {
+                let ev = event::read().map_err(|e| e.to_string())?;
+                if let Event::Paste(text) = &ev {
+                    app.on_paste(text);
+                }
+                if let Event::Key(k) = ev {
                     if k.kind != KeyEventKind::Press {
                         continue;
                     }
@@ -173,6 +192,7 @@ fn run() -> Result<(), String> {
         }
         Ok(())
     })();
+    leave_modes();
     ratatui::restore();
     if capture_signal.is_some() {
         let _ = platform::capture::set(false);
@@ -235,4 +255,13 @@ fn main() {
 fn main() {
     eprintln!("cds: this system is not supported (Linux with Hyprland, or Windows).");
     std::process::exit(1);
+}
+
+/// Rend au terminal les modes activés par cds (collage, souris). Sans danger si déjà fait.
+fn leave_modes() {
+    let _ = ratatui::crossterm::execute!(
+        std::io::stdout(),
+        ratatui::crossterm::event::DisableBracketedPaste,
+        ratatui::crossterm::event::DisableMouseCapture
+    );
 }

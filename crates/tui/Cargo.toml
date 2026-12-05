@@ -17,4 +17,5 @@ cds-input = { path = "../input" }
 cds-wm = { path = "../wm" }
 cds-platform = { path = "../platform" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+terminal-colorsaurus = "1.0"
 clap = { version = "4.5", features = ["derive"] }

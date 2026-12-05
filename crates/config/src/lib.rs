@@ -38,7 +38,10 @@ ignore_virtual = true          # ignore virtual pads created by Steam Input & co
 only = []                      # restrict to some controllers ("vid:pid", see cds-probe list); empty = all
 
 [interface]
-look = "auto"                  # cds look: "auto" (rounded with a Nerd Font), "rounded" or "square"
+look = "auto"                  # cds look: "auto", "rounded" (needs a Nerd Font), "square" or "ascii"
+colors = "auto"                # cds colors: "auto" (follows a light or dark background), "dark", "light", "terminal" (its 16 colors) or "none"
+language = "auto"              # cds language: "auto" (system language), "en" or "fr"
+mouse = true                   # cds: clicks and wheel (false keeps the terminal's own text selection)
 autosave = false               # cds: save and apply changes by itself, 1 s after the last one
 
 [windows]
@@ -344,6 +347,12 @@ pub struct Config {
     pub look: Look,
     /// cds : enregistrer et appliquer tout seul, peu après la dernière modification.
     pub autosave: bool,
+    /// Couleurs de l'interface `cds`.
+    pub colors: Colors,
+    /// cds : clics et molette (désactivable pour garder la sélection de texte du terminal).
+    pub mouse: bool,
+    /// Langue de l'interface `cds`.
+    pub language: Language,
     /// Windows : autoriser le rattachement de fil (`AttachThreadInput`) quand Windows refuse
     /// le premier plan. Désactivé par défaut : contourne une protection du système.
     pub windows_focus_assist: bool,
@@ -361,35 +370,95 @@ pub struct Config {
     pub shortcuts: Vec<Shortcut>,
 }
 
-/// Apparence de l'interface : coins et pastilles arrondis (police Nerd Font) ou carrés.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Look {
-    /// Arrondi si la police du terminal le permet (détection automatique).
-    #[default]
-    Auto,
-    Rounded,
-    Square,
+/// Réglage à choix fermé, écrit en toutes lettres dans le fichier : la liste des choix,
+/// leur nom dans le fichier, la lecture et le passage au choix suivant / précédent.
+macro_rules! choice {
+    ($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+        pub enum $name {
+            #[default]
+            $($(#[$vm])* $variant),+
+        }
+
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$variant),+];
+
+            pub fn name(self) -> &'static str {
+                match self {
+                    $($name::$variant => $text),+
+                }
+            }
+
+            pub fn parse(text: &str) -> Option<$name> {
+                Self::ALL.iter().copied().find(|c| c.name() == text)
+            }
+
+            /// Choix suivant (`delta` = 1) ou précédent (-1), en boucle.
+            pub fn step(self, delta: i64) -> $name {
+                let i = Self::ALL.iter().position(|c| *c == self).unwrap_or(0) as i64;
+                Self::ALL[(i + delta).rem_euclid(Self::ALL.len() as i64) as usize]
+            }
+
+            /// Les noms acceptés dans le fichier, pour les messages d'erreur.
+            pub fn names() -> String {
+                Self::ALL.iter().map(|c| format!("\"{}\"", c.name())).collect::<Vec<_>>().join(", ")
+            }
+        }
+    };
+}
+
+/// Lit un choix de `[interface]` : absent = valeur par défaut ; inconnu = erreur qui liste les choix.
+fn choice_value<T: Default>(key: &str, value: Option<&str>, parse: fn(&str) -> Option<T>, names: fn() -> String) -> Result<T, ConfigError> {
+    match value {
+        None => Ok(T::default()),
+        Some(v) => parse(v).map_or_else(|| err(format!("[interface]: unknown {key} \"{v}\" (use {}).", names())), Ok),
+    }
+}
+
+choice! {
+    /// Apparence : coins et pastilles arrondis (police Nerd Font), carrés, ou ASCII seul
+    /// (terminal ou police sans caractères de dessin).
+    Look {
+        /// Arrondi si la police du terminal le permet, ASCII si le terminal n'est pas en UTF-8.
+        Auto = "auto",
+        Rounded = "rounded",
+        Square = "square",
+        Ascii = "ascii",
+    }
 }
 
 impl Look {
-    pub fn name(self) -> &'static str {
-        match self {
-            Look::Auto => "auto",
-            Look::Rounded => "rounded",
-            Look::Square => "square",
-        }
-    }
-
     pub fn next(self) -> Look {
-        match self {
-            Look::Auto => Look::Rounded,
-            Look::Rounded => Look::Square,
-            Look::Square => Look::Auto,
-        }
+        self.step(1)
     }
 
     pub fn previous(self) -> Look {
-        self.next().next()
+        self.step(-1)
+    }
+}
+
+choice! {
+    /// Couleurs de l'interface.
+    Colors {
+        /// Palette de l'application adaptée au fond (clair ou sombre, détecté) ;
+        /// couleurs du terminal s'il n'a pas assez de couleurs ; aucune avec `NO_COLOR`.
+        Auto = "auto",
+        Dark = "dark",
+        Light = "light",
+        /// Les 16 couleurs du thème du terminal.
+        Terminal = "terminal",
+        None = "none",
+    }
+}
+
+choice! {
+    /// Langue de l'interface.
+    Language {
+        /// Langue du système (anglais si elle n'est pas disponible).
+        Auto = "auto",
+        English = "en",
+        French = "fr",
     }
 }
 
@@ -398,6 +467,9 @@ impl Look {
 struct RawInterface {
     look: Option<String>,
     autosave: Option<bool>,
+    colors: Option<String>,
+    mouse: Option<bool>,
+    language: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -622,12 +694,9 @@ impl Config {
             return err("[emergency]: the two buttons must be different.");
         }
 
-        let look = match raw.interface.look.as_deref() {
-            None | Some("auto") => Look::Auto,
-            Some("rounded") => Look::Rounded,
-            Some("square") => Look::Square,
-            Some(other) => return err(format!("[interface]: unknown look \"{other}\" (use \"auto\", \"rounded\" or \"square\").")),
-        };
+        let look = choice_value("look", raw.interface.look.as_deref(), Look::parse, Look::names)?;
+        let colors = choice_value("colors", raw.interface.colors.as_deref(), Colors::parse, Colors::names)?;
+        let language = choice_value("language", raw.interface.language.as_deref(), Language::parse, Language::names)?;
         let cycle = match raw.workspaces.cycle.as_deref() {
             None | Some("monitor") => Cycle::Monitor,
             Some("all") => Cycle::All,
@@ -725,6 +794,9 @@ impl Config {
             mode: Mode::Active,
             look,
             autosave: raw.interface.autosave.unwrap_or(false),
+            colors,
+            mouse: raw.interface.mouse.unwrap_or(true),
+            language,
             windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
             windows_input,
             updates,
@@ -905,7 +977,14 @@ impl Config {
         s.push_str(&format!("[workspaces]\ncycle = \"{cycle}\"\n\n"));
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
-        s.push_str(&format!("\n[interface]\nlook = \"{}\"\nautosave = {}\n", self.look.name(), self.autosave));
+        s.push_str(&format!(
+            "\n[interface]\nlook = \"{}\"\ncolors = \"{}\"\nlanguage = \"{}\"\nmouse = {}\nautosave = {}\n",
+            self.look.name(),
+            self.colors.name(),
+            self.language.name(),
+            self.mouse,
+            self.autosave
+        ));
         s.push_str(&format!("\n[windows]\nfocus_assist = {}\ninput = \"{}\"\n", self.windows_focus_assist, self.windows_input.name()));
         s.push_str(&format!("\n[updates]\nmode = \"{}\"\n", self.updates.name()));
         for app in &self.apps {
@@ -1025,6 +1104,22 @@ pub fn default_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Opti
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn interface_choices_default_and_validate() {
+        // Ancien fichier, sans les nouvelles clés : valeurs par défaut.
+        let old = Config::from_toml("[interface]\nlook = \"square\"\nautosave = true\n").unwrap();
+        assert_eq!((old.look, old.colors, old.language, old.mouse), (Look::Square, Colors::Auto, Language::Auto, true));
+        let c = Config::from_toml("[interface]\nlook = \"ascii\"\ncolors = \"light\"\nlanguage = \"fr\"\nmouse = false\n").unwrap();
+        assert_eq!((c.look, c.colors, c.language, c.mouse), (Look::Ascii, Colors::Light, Language::French, false));
+        let back = Config::from_toml(&c.to_toml()).unwrap();
+        assert_eq!(back, c, "written then read back identically");
+        let e = Config::from_toml("[interface]\ncolors = \"purple\"\n").unwrap_err().to_string();
+        assert!(e.contains("unknown colors \"purple\"") && e.contains("\"terminal\""), "{e}");
+        let e = Config::from_toml("[interface]\nlanguage = \"de\"\n").unwrap_err().to_string();
+        assert!(e.contains("\"en\", \"fr\""), "{e}");
+    }
+
     use super::*;
 
     #[test]

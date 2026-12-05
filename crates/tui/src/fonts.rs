@@ -20,6 +20,8 @@ use config::Look;
 pub enum Shape {
     Rounded,
     Square,
+    /// Lettres et `+-|` seulement : terminal ou police sans caractères de dessin.
+    Ascii,
 }
 
 /// Indices recueillis une fois au démarrage.
@@ -35,6 +37,27 @@ pub struct Probe {
     pub symbols_installed: bool,
     /// Une police Nerd Font, quelle qu'elle soit, est installée.
     pub any_nerd_installed: bool,
+    /// La langue du système annonce un jeu de caractères qui n'est pas UTF-8 (ou « C » dans
+    /// la console Linux) : les caractères de dessin s'afficheraient mal.
+    pub not_utf8: bool,
+}
+
+/// Jeu de caractères d'après `LC_ALL`, `LC_CTYPE` puis `LANG` (le premier défini compte).
+/// Vrai seulement si un jeu autre qu'UTF-8 est annoncé, ou « C » / « POSIX » dans la
+/// console Linux : ailleurs, les terminaux sont en UTF-8 même avec `LANG=C`.
+pub fn locale_not_utf8(get: &dyn Fn(&str) -> Option<String>, linux_console: bool) -> bool {
+    let Some(locale) = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|k| get(k)) else { return false };
+    let lower = locale.to_ascii_lowercase();
+    if lower == "c" || lower == "posix" {
+        return linux_console;
+    }
+    match lower.split_once('.') {
+        Some((_, charset)) => {
+            let charset = charset.split('@').next().unwrap_or(charset);
+            charset != "utf-8" && charset != "utf8"
+        }
+        None => false,
+    }
 }
 
 pub fn is_nerd_font(name: &str) -> bool {
@@ -47,7 +70,11 @@ pub fn decide(look: Look, p: &Probe) -> (Shape, String) {
     match look {
         Look::Rounded => return (Shape::Rounded, "forced in Settings".into()),
         Look::Square => return (Shape::Square, "forced in Settings".into()),
+        Look::Ascii => return (Shape::Ascii, "forced in Settings".into()),
         Look::Auto => {}
+    }
+    if p.not_utf8 {
+        return (Shape::Ascii, "the system language is not UTF-8".into());
     }
     match p.nerd_env.as_deref() {
         Some("1") => return (Shape::Rounded, "NERD_FONTS=1".into()),
@@ -143,10 +170,11 @@ pub fn probe() -> Probe {
     let families = run("fc-list", &[":", "family"]).unwrap_or_default();
     Probe {
         nerd_env: get("NERD_FONTS"),
-        terminal,
         font,
         symbols_installed: families.lines().any(|l| l.contains("Symbols Nerd Font")),
         any_nerd_installed: families.lines().any(is_nerd_font),
+        not_utf8: cfg!(unix) && locale_not_utf8(&get, terminal.as_deref() == Some("linux console")),
+        terminal,
     }
 }
 
@@ -187,6 +215,25 @@ mod tests {
         assert_eq!(decide(Look::Rounded, &probe(Some("linux console"), None)).0, Shape::Rounded);
         let (_, why) = decide(Look::Auto, &probe(Some("alacritty"), Some("JetBrainsMono Nerd Font")));
         assert_eq!(why, "JetBrainsMono Nerd Font in alacritty");
+    }
+
+    #[test]
+    fn ascii_when_the_locale_is_not_utf8() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(key, _)| *key == k).map(|(_, v)| v.to_string())
+        };
+        assert!(!locale_not_utf8(&env(&[("LANG", "fr_CH.UTF-8")]), false));
+        assert!(!locale_not_utf8(&env(&[("LANG", "en_US.utf8")]), true));
+        assert!(locale_not_utf8(&env(&[("LANG", "fr_FR.ISO-8859-1")]), false));
+        assert!(locale_not_utf8(&env(&[("LC_ALL", "de_DE@euro.ISO-8859-15"), ("LANG", "de_DE.UTF-8")]), false), "LC_ALL wins");
+        assert!(!locale_not_utf8(&env(&[("LANG", "C")]), false), "C in a modern terminal is still UTF-8");
+        assert!(locale_not_utf8(&env(&[("LANG", "C")]), true), "but not in the Linux console");
+        assert!(!locale_not_utf8(&env(&[]), true), "nothing said: keep Unicode");
+        let mut p = probe(Some("alacritty"), Some("JetBrainsMono Nerd Font"));
+        p.not_utf8 = true;
+        assert_eq!(decide(Look::Auto, &p).0, Shape::Ascii);
+        assert_eq!(decide(Look::Rounded, &p).0, Shape::Rounded, "Settings win");
+        assert_eq!(decide(Look::Ascii, &probe(None, None)).0, Shape::Ascii);
     }
 
     #[test]

@@ -61,6 +61,70 @@ pub enum Field {
 }
 
 /// Formulaire de l'onglet Apps.
+/// Champ de saisie d'une ligne : curseur déplaçable, collage, longueur bornée.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextInput {
+    pub text: String,
+    /// Position du curseur, en caractères.
+    pub cursor: usize,
+}
+
+impl TextInput {
+    pub const MAX: usize = 200;
+
+    pub fn new(text: impl Into<String>) -> TextInput {
+        let text: String = text.into();
+        let cursor = text.chars().count();
+        TextInput { text, cursor }
+    }
+
+    fn byte(&self, chars: usize) -> usize {
+        self.text.char_indices().nth(chars).map_or(self.text.len(), |(i, _)| i)
+    }
+
+    fn len(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    /// Traite une touche d'édition ; faux si elle ne concerne pas le champ (Entrée, Échap…).
+    pub fn key(&mut self, key: Key) -> bool {
+        match key {
+            Key::Char(c) if !c.is_control() => self.insert(&c.to_string()),
+            Key::Backspace if self.cursor > 0 => {
+                let (a, b) = (self.byte(self.cursor - 1), self.byte(self.cursor));
+                self.text.replace_range(a..b, "");
+                self.cursor -= 1;
+            }
+            Key::Delete if self.cursor < self.len() => {
+                let (a, b) = (self.byte(self.cursor), self.byte(self.cursor + 1));
+                self.text.replace_range(a..b, "");
+            }
+            Key::Left => self.cursor = self.cursor.saturating_sub(1),
+            Key::Right => self.cursor = (self.cursor + 1).min(self.len()),
+            Key::Home => self.cursor = 0,
+            Key::End => self.cursor = self.len(),
+            Key::Backspace | Key::Delete => {}
+            _ => return false,
+        }
+        true
+    }
+
+    /// Insère du texte (frappe ou collage) : retours à la ligne et tabulations deviennent des
+    /// espaces, les autres caractères de contrôle sont retirés, la longueur reste bornée.
+    pub fn insert(&mut self, text: &str) {
+        let room = Self::MAX.saturating_sub(self.len());
+        let clean: String = text
+            .chars()
+            .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+            .filter(|c| !c.is_control())
+            .take(room)
+            .collect();
+        let at = self.byte(self.cursor);
+        self.text.insert_str(at, &clean);
+        self.cursor += clean.chars().count();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppForm {
     /// Choix parmi les fenêtres ouvertes (`choices` : indices dans `windows`).
@@ -71,7 +135,7 @@ pub enum AppForm {
     Edit {
         index: usize,
         field: Field,
-        text: String,
+        input: TextInput,
     },
     /// Retrait de raccourcis d'une app : un, plusieurs ou tous (cochés avec Espace).
     Remove {
@@ -333,8 +397,12 @@ pub struct App {
     pub file_stamp: Option<SystemTime>,
     /// Moment de la dernière modification de la configuration (enregistrement automatique).
     pub last_edit: Option<Instant>,
+    /// Bouton actif de la question ouverte (←/→ le change, Entrée l'actionne).
+    pub button_focus: usize,
     /// Indices sur la police du terminal (pour l'apparence arrondie ou carrée).
     pub probe: Probe,
+    /// Couleurs et fond du terminal, recueillis une fois au démarrage.
+    pub terminal: crate::theme::Terminal,
     /// Interface pour Windows : pas d'actions de bureau virtuel (réglé par `main`, faux dans les tests).
     pub windows_mode: bool,
     pub quit: bool,
@@ -385,6 +453,8 @@ impl App {
             confirm: None,
             help: false,
             setting_edit: false,
+            terminal: crate::theme::Terminal::default(),
+            button_focus: 0,
             setting_before: None,
             file_stamp,
             setting_more: false,
@@ -450,14 +520,9 @@ impl App {
         if self.help {
             return vec![("Esc", "close help")];
         }
-        match self.confirm {
-            Some(Confirm::Quit) if self.dirty() && !self.autosave() => {
-                return vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "cancel")];
-            }
-            // « q quit » est déjà dans les raccourcis globaux.
-            Some(Confirm::Quit) => return vec![("Esc", "cancel")],
-            Some(_) => return vec![("y", "yes"), ("n", "no")],
-            None => {}
+        // Question : les touches de chaque choix sont sur ses boutons.
+        if self.confirm.is_some() {
+            return vec![("←/→", "choose"), ("Enter", "confirm"), ("Esc", "cancel")];
         }
         match &self.wizard {
             Some(Wizard::Button | Wizard::Hold { .. }) => return vec![("controller", "press a button"), ("Esc", "cancel")],
@@ -467,7 +532,7 @@ impl App {
         }
         match &self.app_form {
             Some(AppForm::Pick { .. }) => return vec![("↑/↓", "choose"), ("Enter", "add"), ("Esc", "cancel")],
-            Some(AppForm::Edit { .. }) => return vec![("type", "edit"), ("Enter", "confirm"), ("Esc", "cancel")],
+            Some(AppForm::Edit { .. }) => return vec![("Enter", "confirm"), ("Esc", "cancel"), ("←/→", "move")],
             Some(AppForm::Remove { marked, .. }) => {
                 let all = marked.iter().all(|&m| m);
                 let enter = if marked.iter().any(|&m| m) { "remove selected" } else { "remove this one" };
@@ -611,10 +676,29 @@ impl App {
             let shape = match self.shape().0 {
                 Shape::Rounded => "rounded",
                 Shape::Square => "square",
+                Shape::Ascii => "ASCII",
             };
             format!("{value} ({shape})")
+        } else if s == Setting::Colors && self.config.colors == config::Colors::Auto {
+            let chosen = match crate::theme::mode(self.config.colors, &self.terminal) {
+                crate::theme::Mode::None => "none",
+                crate::theme::Mode::Terminal => "terminal",
+                crate::theme::Mode::Palette(crate::theme::Background::Light, _) => "light",
+                crate::theme::Mode::Palette(crate::theme::Background::Dark, _) => "dark",
+            };
+            format!("{value} ({chosen})")
         } else {
             value
+        }
+    }
+
+    /// Couleurs et symboles de l'image à dessiner, d'après les réglages et le terminal.
+    pub fn look(&self) -> crate::theme::Look {
+        let shape = self.shape().0;
+        crate::theme::Look {
+            theme: crate::theme::Theme::new(crate::theme::mode(self.config.colors, &self.terminal)),
+            glyphs: crate::theme::Glyphs::for_shape(shape),
+            shape,
         }
     }
 
@@ -878,17 +962,10 @@ impl App {
                 }
                 self.app_form = Some(AppForm::Remove { app, items, sel, marked });
             }
-            AppForm::Edit { index, field, mut text } => match key {
-                Key::Char(c) if text.chars().count() < 200 => {
-                    text.push(c);
-                    self.app_form = Some(AppForm::Edit { index, field, text });
-                }
-                Key::Backspace => {
-                    text.pop();
-                    self.app_form = Some(AppForm::Edit { index, field, text });
-                }
+            AppForm::Edit { index, field, mut input } => match key {
+                _ if input.key(key) => self.app_form = Some(AppForm::Edit { index, field, input }),
                 Key::Enter => {
-                    let value = text.trim().to_string();
+                    let value = input.text.trim().to_string();
                     match field {
                         Field::Name if value.is_empty() => self.notify(Level::Warning, "The name cannot be empty."),
                         Field::Name if self.unique_name(&value, Some(index)) != value => {
@@ -929,13 +1006,14 @@ impl App {
             }
             Key::Char('n') => {
                 if let Some(i) = selected {
-                    self.app_form = Some(AppForm::Edit { index: i, field: Field::Name, text: self.config.apps[i].name.clone() });
+                    self.app_form =
+                        Some(AppForm::Edit { index: i, field: Field::Name, input: TextInput::new(self.config.apps[i].name.clone()) });
                 }
             }
             Key::Char('l') => {
                 if let Some(i) = selected {
                     let text = self.config.apps[i].launch.clone().unwrap_or_default();
-                    self.app_form = Some(AppForm::Edit { index: i, field: Field::Launch, text });
+                    self.app_form = Some(AppForm::Edit { index: i, field: Field::Launch, input: TextInput::new(text) });
                 }
             }
             Key::Enter | Key::Char('k') => match selected {
@@ -1091,6 +1169,24 @@ impl App {
     }
 
     fn confirm_key(&mut self, confirm: Confirm, key: Key) -> Effect {
+        // Boutons : ←/→ changent le bouton actif ; Entrée fait comme sa touche.
+        let buttons = self.confirm_buttons();
+        match key {
+            Key::Left => {
+                self.button_focus = self.button_focus.saturating_sub(1);
+                return Effect::None;
+            }
+            Key::Right => {
+                self.button_focus = (self.button_focus + 1).min(buttons.len().saturating_sub(1));
+                return Effect::None;
+            }
+            Key::Enter => {
+                if let Some(&(k, _)) = buttons.get(self.button_focus) {
+                    return self.handle_key(k);
+                }
+            }
+            _ => {}
+        }
         let yes = matches!(key, Key::Char('y') | Key::Enter);
         let no = matches!(key, Key::Char('n') | Key::Esc);
         match confirm {
@@ -1172,11 +1268,36 @@ impl App {
 
     pub fn on_key(&mut self, key: Key) -> Effect {
         let before = self.config.clone();
+        let asked = self.confirm;
         let effect = self.handle_key(key);
         if self.config != before {
             self.last_edit = Some(Instant::now());
         }
+        // Nouvelle question : le bouton actif revient au premier (le choix habituel d'Entrée).
+        if self.confirm != asked {
+            self.button_focus = 0;
+        }
         effect
+    }
+
+    /// Texte collé (collage « entre crochets » du terminal) : seulement dans un champ de saisie.
+    pub fn on_paste(&mut self, text: &str) {
+        if let Some(AppForm::Edit { input, .. }) = &mut self.app_form {
+            input.insert(text);
+        }
+    }
+
+    /// Boutons de la question ouverte : (touche, libellé), dans l'ordre d'affichage.
+    /// Le premier est actif à l'ouverture : c'est ce que faisait Entrée.
+    pub fn confirm_buttons(&self) -> Vec<(Key, &'static str)> {
+        match self.confirm {
+            Some(Confirm::Quit) if self.dirty() && !self.autosave() => {
+                vec![(Key::Char('s'), "Save and quit"), (Key::Char('q'), "Quit without saving"), (Key::Esc, "Cancel")]
+            }
+            Some(Confirm::Quit) => vec![(Key::Char('q'), "Quit"), (Key::Esc, "Cancel")],
+            Some(_) => vec![(Key::Char('y'), "Yes"), (Key::Char('n'), "No")],
+            None => Vec::new(),
+        }
     }
 
     /// Enregistrement automatique actif (ou en train d'être désactivé : ce choix-là aussi
@@ -2084,7 +2205,8 @@ mod tests {
         a.config.engine.double_click_window_ms = 450;
         a.on_key(Key::Char('R'));
         assert_eq!(a.confirm, Some(Confirm::ResetAll));
-        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no")]);
+        assert_eq!(a.confirm_buttons(), vec![(Key::Char('y'), "Yes"), (Key::Char('n'), "No")]);
+        assert_eq!(a.footer_keys(), vec![("←/→", "choose"), ("Enter", "confirm"), ("Esc", "cancel")]);
         a.on_key(Key::Char('n'));
         assert_eq!(a.config.engine.double_click_window_ms, 450, "n keeps everything");
         a.on_key(Key::Char('R'));
@@ -2193,7 +2315,8 @@ mod tests {
         a.on_key(Key::Char('x'));
         assert_eq!(a.confirm, Some(Confirm::RemoveAppShortcuts(0)));
         assert!(a.confirm_question().contains("L3 ×2 (double click)") && a.confirm_question().contains("stays in your apps"));
-        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no")]);
+        assert_eq!(a.confirm_buttons(), vec![(Key::Char('y'), "Yes"), (Key::Char('n'), "No")]);
+        assert_eq!(a.footer_keys(), vec![("←/→", "choose"), ("Enter", "confirm"), ("Esc", "cancel")]);
         a.on_key(Key::Char('n'));
         assert_eq!(a.shortcuts_of_app(0).len(), 1, "Esc keeps it");
         a.on_key(Key::Char('x'));
@@ -2209,7 +2332,8 @@ mod tests {
         let mut a = with_discord("confirmkeys");
         a.on_key(Key::Char('3'));
         a.on_key(Key::Char('d'));
-        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no")]);
+        assert_eq!(a.confirm_buttons(), vec![(Key::Char('y'), "Yes"), (Key::Char('n'), "No")]);
+        assert_eq!(a.footer_keys(), vec![("←/→", "choose"), ("Enter", "confirm"), ("Esc", "cancel")]);
         a.on_key(Key::Char('n'));
         assert_eq!(a.config.apps.len(), 1, "n: nothing deleted");
         a.on_key(Key::Char('d'));
@@ -2257,7 +2381,7 @@ mod tests {
         a.on_key(Key::Esc);
         assert!(!a.quit, "Esc never quits by itself");
         assert_eq!(a.confirm_question(), "Quit Controller Desktop Switcher?");
-        assert_eq!(a.footer_keys(), vec![("Esc", "cancel")]);
+        assert_eq!(a.confirm_buttons(), vec![(Key::Char('q'), "Quit"), (Key::Esc, "Cancel")]);
         assert_eq!(a.global_keys()[2], ("q", "quit", true));
         a.on_key(Key::Esc);
         assert!(a.confirm.is_none() && !a.quit, "Esc: back to the application");
@@ -2276,7 +2400,10 @@ mod tests {
         b.config.cycle = Cycle::All;
         b.on_key(Key::Char('q'));
         assert!(!b.quit && b.confirm == Some(Confirm::Quit));
-        assert_eq!(b.footer_keys(), vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "cancel")]);
+        assert_eq!(
+            b.confirm_buttons(),
+            vec![(Key::Char('s'), "Save and quit"), (Key::Char('q'), "Quit without saving"), (Key::Esc, "Cancel")]
+        );
         assert_eq!(b.on_key(Key::Char('s')), Effect::SaveAndQuit);
         let mut c = app("quitdirty2");
         c.config.cycle = Cycle::All;
@@ -2321,7 +2448,7 @@ mod tests {
         a.on_key(Key::Char('Q'));
         assert!(!a.quit && !a.help);
         match &a.app_form {
-            Some(AppForm::Edit { text, .. }) => assert!(text.ends_with("?Q"), "typed: {text}"),
+            Some(AppForm::Edit { input, .. }) => assert!(input.text.ends_with("?Q"), "typed: {}", input.text),
             other => panic!("{other:?}"),
         }
     }
@@ -2414,6 +2541,72 @@ mod tests {
         assert_eq!(n.level, Level::Warning);
         assert!(n.text.contains("could not be paused") && n.text.contains("/run/x"));
         assert!(a.capturing(), "the choice goes on: the user decides");
+    }
+
+    #[test]
+    fn text_input_edits_anywhere_and_accepts_pastes() {
+        let mut i = TextInput::new("discrd");
+        assert_eq!(i.cursor, 6);
+        for k in [Key::Left, Key::Left] {
+            i.key(k);
+        }
+        i.key(Key::Char('o'));
+        assert_eq!((i.text.as_str(), i.cursor), ("discord", 5));
+        i.key(Key::Home);
+        i.key(Key::Delete);
+        assert_eq!(i.text, "iscord");
+        i.key(Key::End);
+        i.key(Key::Backspace);
+        assert_eq!(i.text, "iscor");
+        assert!(!i.key(Key::Enter), "Enter is not for the field");
+        let mut p = TextInput::new("");
+        p.insert("flatpak run\ncom.discordapp.Discord\t");
+        assert_eq!(p.text, "flatpak run com.discordapp.Discord ", "newlines and tabs become spaces");
+        p.insert(&"x".repeat(500));
+        assert_eq!(p.text.chars().count(), TextInput::MAX, "bounded");
+        let mut e = TextInput::new("é");
+        e.key(Key::Left);
+        e.key(Key::Char('à'));
+        assert_eq!(e.text, "àé", "multi-byte characters");
+    }
+
+    #[test]
+    fn paste_goes_into_the_field_only() {
+        let mut a = with_discord("paste");
+        a.on_paste("ignored");
+        assert_eq!(a.config.apps[0].name, "Discord");
+        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('l'));
+        a.on_paste("/opt/discord/Discord --start-minimized");
+        a.on_key(Key::Enter);
+        assert_eq!(a.config.apps[0].launch.as_deref(), Some("/opt/discord/Discord --start-minimized"));
+    }
+
+    #[test]
+    fn dialog_buttons_follow_arrows_and_enter() {
+        let mut a = with_discord("buttons");
+        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('d'));
+        assert_eq!(a.button_focus, 0, "Yes is active: Enter does what it always did");
+        a.on_key(Key::Right);
+        assert_eq!(a.button_focus, 1);
+        a.on_key(Key::Right);
+        assert_eq!(a.button_focus, 1, "stays on the last one");
+        a.on_key(Key::Enter);
+        assert!(a.confirm.is_none() && a.config.apps.len() == 1, "Enter on No keeps the app");
+        a.on_key(Key::Char('d'));
+        assert_eq!(a.button_focus, 0, "a new question starts on its first button");
+        a.on_key(Key::Enter);
+        assert!(a.config.apps.is_empty(), "Enter on Yes deletes");
+        // Quitter : → puis Entrée = Cancel.
+        let mut q = app("buttonsquit");
+        q.on_key(Key::Esc);
+        q.on_key(Key::Right);
+        q.on_key(Key::Enter);
+        assert!(q.confirm.is_none() && !q.quit);
+        q.on_key(Key::Esc);
+        q.on_key(Key::Enter);
+        assert!(q.quit, "Quit is the first button");
     }
 
     #[test]

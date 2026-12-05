@@ -4,27 +4,22 @@
 //! jaune plein = bouton de manette, vert = OK, rouge = problème, gris clair =
 //! secondaire). Chaque couleur d'état est doublée d'un texte ou d'un symbole.
 
-use std::cell::Cell as FlagCell;
 use std::time::Instant;
 
 use config::{GestureSpec, Target};
-use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Padding, Paragraph, Row, Table, TableState, Wrap,
-};
+use ratatui::widgets::{Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 
-use crate::app::{gesture_meaning, gesture_notation, short_name, App, AppForm, Confirm, Field, ServiceState, Tab, Wizard, GESTURE_CHOICES};
+use crate::app::{gesture_meaning, gesture_notation, App, AppForm, Confirm, Field, Key, ServiceState, Tab, Wizard, GESTURE_CHOICES};
 use crate::fonts::Shape;
 use crate::notify::Level;
 use crate::settings::{Kind, Setting};
-use crate::theme::{self, Badge, Theme};
-
-fn th() -> &'static Theme {
-    theme::get()
-}
+use crate::theme::{self, Badge};
+#[allow(unused_imports)]
+use crate::widgets::*;
 
 /// En dessous de cette largeur, le détail passe sous la liste au lieu d'être à côté.
 const NARROW: u16 = 110;
@@ -40,41 +35,16 @@ fn list_and_detail(area: Rect, detail_height: u16) -> (Rect, Rect) {
     }
 }
 
-thread_local! {
-    /// Apparence arrondie (pastilles Nerd Font) pour l'image en cours de dessin.
-    /// Par fil : le dessin se fait sur un seul fil, et les tests en parallèle ne se gênent pas.
-    static ROUNDED: FlagCell<bool> = const { FlagCell::new(false) };
-}
-
-fn rounded() -> bool {
-    ROUNDED.with(FlagCell::get)
-}
-
-/// Demi-cercles Powerline (Nerd Font) : U+E0B6 à gauche, U+E0B4 à droite.
-const CAP_LEFT: &str = "\u{e0b6}";
-const CAP_RIGHT: &str = "\u{e0b4}";
-
-/// Pastille : texte sur fond coloré, bouts arrondis si la police le permet.
-fn pill(text: impl Into<String>, style: Style) -> Vec<Span<'static>> {
-    let text = text.into();
-    match style.bg {
-        Some(bg) if rounded() => {
-            vec![Span::styled(CAP_LEFT, Style::new().fg(bg)), Span::styled(text, style), Span::styled(CAP_RIGHT, Style::new().fg(bg))]
-        }
-        _ => vec![Span::styled(format!(" {text} "), style)],
-    }
-}
-
-fn border_type() -> BorderType {
-    if rounded() {
-        BorderType::Rounded
-    } else {
-        BorderType::Plain
-    }
-}
-
 pub fn draw(f: &mut Frame, app: &App) {
-    ROUNDED.with(|r| r.set(app.shape().0 == Shape::Rounded));
+    let look = app.look();
+    theme::set(look);
+    draw_frame(f, app);
+    if look.shape == Shape::Ascii {
+        ascii_pass(f.buffer_mut());
+    }
+}
+
+fn draw_frame(f: &mut Frame, app: &App) {
     // Toute la fenêtre du terminal, avec une petite marge sur les côtés.
     let full = f.area();
     let margin = if full.width >= 80 { 1 } else { 0 };
@@ -105,93 +75,6 @@ pub fn draw(f: &mut Frame, app: &App) {
 }
 
 // ---- éléments communs ----------------------------------------------------
-
-/// Bouton de manette affiché comme une touche arrondie : (R3).
-fn cap(t: Target) -> Vec<Span<'static>> {
-    pill(short_name(t), th().keycap)
-}
-
-/// Bouton dans une liste : texte ambre en gras, sans fond. Une pastille pleine
-/// occupe toute la hauteur de la ligne : sur deux lignes voisines, elles se
-/// toucheraient (un terminal ne sait pas faire d'interligne).
-fn cap_outline(t: Target) -> Vec<Span<'static>> {
-    vec![Span::styled(short_name(t), th().warn.add_modifier(ratatui::style::Modifier::BOLD))]
-}
-
-/// Touches d'un geste, partout la même notation : « R3 », « R3 ×2 », « View + R3 ».
-/// `pills` : touches pleines (ligne isolée) ; sinon texte ambre (listes : deux pastilles
-/// pleines sur deux lignes voisines se toucheraient). Inactif : grisé.
-fn gesture_keys(g: GestureSpec, pills: bool, active: bool) -> Vec<Span<'static>> {
-    let one = |t: Target| -> Vec<Span<'static>> {
-        if !active {
-            vec![Span::styled(short_name(t), off_style())]
-        } else if pills {
-            cap(t)
-        } else {
-            cap_outline(t)
-        }
-    };
-    match g {
-        GestureSpec::Single(t) => one(t),
-        GestureSpec::Double(t) => [one(t), vec![muted(" ×2")]].concat(),
-        GestureSpec::Combo { hold, button } => [one(hold), vec![muted(" + ")], one(button)].concat(),
-    }
-}
-
-fn spans_width(spans: &[Span]) -> usize {
-    spans.iter().map(Span::width).sum()
-}
-
-/// Un raccourci dans une liste : son geste, s'il agit, et ce qu'il fait (absent quand
-/// la liste appartient déjà à une app).
-struct ShortcutItem {
-    gesture: GestureSpec,
-    active: bool,
-    action: Option<Vec<Span<'static>>>,
-}
-
-/// Liste de raccourcis en colonnes alignées : touches, geste, puis action. Un seul rendu
-/// pour tous les écrans, quel que soit le nombre de raccourcis.
-fn shortcut_rows(items: &[ShortcutItem]) -> Vec<Vec<Span<'static>>> {
-    let keys: Vec<Vec<Span>> = items.iter().map(|i| gesture_keys(i.gesture, false, i.active)).collect();
-    let keys_w = keys.iter().map(|k| spans_width(k)).max().unwrap_or(0);
-    let meaning_w = items.iter().map(|i| gesture_meaning(i.gesture).chars().count()).max().unwrap_or(0);
-    items
-        .iter()
-        .zip(keys)
-        .map(|(item, mut row)| {
-            row.push(Span::raw(" ".repeat(keys_w - spans_width(&row) + 3)));
-            let meaning = gesture_meaning(item.gesture);
-            match &item.action {
-                Some(action) => {
-                    row.push(muted(format!("{meaning:<meaning_w$}")));
-                    row.push(muted("  →  "));
-                    row.extend(action.iter().cloned());
-                }
-                None => row.push(muted(meaning)),
-            }
-            row
-        })
-        .collect()
-}
-
-/// Cadre arrondi, bordure discrète.
-fn block(title: &str) -> Block<'static> {
-    Block::bordered()
-        .border_type(border_type())
-        .border_style(th().border)
-        .padding(Padding::horizontal(1))
-        .title(Span::styled(format!(" {title} "), th().title))
-}
-
-/// Cadre principal de l'onglet (celui où l'on agit) : bordure bleue.
-fn focus_block(title: &str) -> Block<'static> {
-    block(title).border_style(th().focus)
-}
-
-fn muted(text: impl Into<String>) -> Span<'static> {
-    Span::styled(text.into(), th().muted)
-}
 
 fn service_badge(app: &App) -> Vec<Span<'static>> {
     let t = th();
@@ -258,8 +141,6 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(badges).alignment(Alignment::Right), right);
 }
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
 /// Notification : bande sombre avec une barre de couleur à gauche (comme la maquette).
 fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
@@ -271,8 +152,9 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
     };
     let (style, symbol) = match n.level {
         Level::Pending => {
-            let i = (now.saturating_duration_since(n.at).as_millis() / 100) as usize % SPINNER.len();
-            (t.warn, SPINNER[i].to_string())
+            let frames = g().spinner;
+            let i = (now.saturating_duration_since(n.at).as_millis() / 100) as usize % frames.len();
+            (t.warn, frames[i].to_string())
         }
         Level::Success => (t.ok, n.level.symbol().into()),
         Level::Info => (t.accent, n.level.symbol().into()),
@@ -285,9 +167,10 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
         None => s,
     };
     // Bande pleine largeur sur trois lignes, barre de couleur à gauche, texte au milieu.
-    f.render_widget(Paragraph::new(vec![Line::from(Span::styled("▌", on(style))); 3]).style(on(Style::new())), area);
+    let bar = g().bar;
+    f.render_widget(Paragraph::new(vec![Line::from(Span::styled(bar, on(style))); 3]).style(on(Style::new())), area);
     let mut spans = vec![
-        Span::styled("▌", on(style)),
+        Span::styled(bar, on(style)),
         Span::styled(format!("  {symbol}  {}", n.text), on(style.add_modifier(ratatui::style::Modifier::BOLD))),
     ];
     match n.level {
@@ -304,119 +187,6 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     draw_toast(f, app, toast);
     let bar = command_bar(&app.footer_keys(), &app.global_keys(), area.width as usize);
     f.render_widget(Paragraph::new(bar), keys_area);
-}
-
-/// Espace entre deux commandes, et écart minimal entre les deux zones de la barre.
-const KEY_GAP: usize = 3;
-const ZONE_GAP: usize = 4;
-
-/// Description raccourcie quand la place manque.
-fn short_label(label: &str) -> &str {
-    match label {
-        "stop service" => "stop",
-        "restart service" => "restart",
-        "start service" => "start",
-        "add shortcut" => "shortcut",
-        "add app" => "add",
-        "remove shortcut" => "remove",
-        "launch command" => "launch",
-        "when pressed again" => "again",
-        "delete app" => "delete",
-        "hide details" => "hide",
-        "reset all" => "reset",
-        "save and quit" => "save",
-        "quit without saving" => "don't save",
-        "press a button" => "press",
-        "close help" => "close",
-        other => other,
-    }
-}
-
-/// Barre de commandes sur une ligne : à gauche les commandes de l'écran (par ordre
-/// d'importance), à droite les raccourcis globaux, toujours au même endroit et plus discrets.
-/// Quand la place manque : descriptions raccourcies, puis commandes les moins importantes
-/// cachées (« … » ; l'aide les liste toutes), puis raccourcis globaux réduits à leurs touches.
-/// `Esc` n'est jamais caché : c'est la sortie. Les deux zones ne se chevauchent jamais.
-pub(crate) fn command_bar(
-    context: &[(&'static str, &'static str)],
-    globals: &[(&'static str, &'static str, bool)],
-    width: usize,
-) -> Line<'static> {
-    let t = th();
-    let room = width.saturating_sub(2); // une colonne de marge de chaque côté
-    let item_w = |k: &str, l: &str| k.chars().count() + if l.is_empty() { 0 } else { 1 + l.chars().count() };
-    let row_w = |items: &[(&str, &str)]| items.iter().map(|(k, l)| item_w(k, l)).sum::<usize>() + KEY_GAP * items.len().saturating_sub(1);
-    let global_items = |full: bool| globals.iter().map(|&(k, l, _)| (k, if full { l } else { "" })).collect::<Vec<_>>();
-
-    // Ensembles de commandes de plus en plus petits : on retire la dernière qui n'est pas Esc.
-    let mut subsets = vec![(0..context.len()).collect::<Vec<_>>()];
-    while let Some(last) = subsets.last() {
-        let Some(pos) = last.iter().rposition(|&i| context[i].0 != "Esc") else { break };
-        let mut next = last.clone();
-        next.remove(pos);
-        subsets.push(next);
-    }
-    let mut choice = None;
-    'search: for (full_globals, short, min_kept) in [(true, false, usize::MAX), (true, true, usize::MAX), (true, true, 2), (false, true, 0)]
-    {
-        let gw = row_w(&global_items(full_globals));
-        for kept in &subsets {
-            if min_kept != usize::MAX && kept.len() < min_kept.min(context.len()) {
-                break;
-            }
-            if min_kept == usize::MAX && kept.len() < context.len() {
-                break;
-            }
-            let items: Vec<(&str, &str)> =
-                kept.iter().map(|&i| (context[i].0, if short { short_label(context[i].1) } else { context[i].1 })).collect();
-            let hidden = kept.len() < context.len();
-            let cw = row_w(&items)
-                + match (hidden, items.is_empty()) {
-                    (false, _) => 0,
-                    (true, true) => 1,
-                    (true, false) => KEY_GAP + 1,
-                };
-            let gap = if items.is_empty() && !hidden { 0 } else { ZONE_GAP };
-            if cw + gap + gw <= room {
-                choice = Some((items, hidden, full_globals, cw, gw));
-                break 'search;
-            }
-        }
-    }
-    let mut spans = vec![Span::raw(" ")];
-    let Some((items, hidden, full_globals, cw, gw)) = choice else {
-        // Trop étroit même pour les touches globales seules : on coupe, sans déborder.
-        let keys: String = globals.iter().map(|g| g.0).collect::<Vec<_>>().join(" ");
-        spans.push(Span::styled(keys.chars().take(room).collect::<String>(), t.muted.add_modifier(ratatui::style::Modifier::BOLD)));
-        return Line::from(spans);
-    };
-    for (n, (k, l)) in items.iter().enumerate() {
-        if n > 0 {
-            spans.push(Span::raw(" ".repeat(KEY_GAP)));
-        }
-        spans.push(Span::styled(k.to_string(), t.accent));
-        spans.push(Span::raw(format!(" {l}")));
-    }
-    if hidden {
-        if !items.is_empty() {
-            spans.push(Span::raw(" ".repeat(KEY_GAP)));
-        }
-        spans.push(muted("…"));
-    }
-    spans.push(Span::raw(" ".repeat(room - cw - gw)));
-    let off = t.muted.add_modifier(ratatui::style::Modifier::DIM);
-    for (n, &(k, l, on)) in globals.iter().enumerate() {
-        if n > 0 {
-            spans.push(Span::raw(" ".repeat(KEY_GAP)));
-        }
-        let (key_style, label_style) = if on { (t.muted.add_modifier(ratatui::style::Modifier::BOLD), t.muted) } else { (off, off) };
-        spans.push(Span::styled(k.to_string(), key_style));
-        if full_globals {
-            spans.push(Span::styled(format!(" {l}"), label_style));
-        }
-    }
-    spans.push(Span::raw(" "));
-    Line::from(spans)
 }
 
 /// Ligne du journal : horodatage en gris, étiquette colorée, reste en couleur normale.
@@ -518,7 +288,7 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
         app.controllers
             .iter()
             .map(|c| {
-                let mark = if c.used { Span::styled("● ", t.ok) } else { Span::styled("○ ", t.warn) };
+                let mark = if c.used { Span::styled(format!("{} ", g().on), t.ok) } else { Span::styled(format!("{} ", g().off), t.warn) };
                 ListItem::new(Line::from(vec![
                     mark,
                     Span::styled(format!("{:<38}", c.name), Style::new().add_modifier(ratatui::style::Modifier::BOLD)),
@@ -545,24 +315,6 @@ fn dashboard(f: &mut Frame, app: &App, area: Rect) {
         app.presses.iter().rev().take(height).rev().map(|l| Line::from(l.clone())).collect()
     };
     f.render_widget(Paragraph::new(lines).block(block("Last buttons")), presses);
-}
-
-/// État d'un élément : « on » en vert, « off » en gris.
-fn state_cell(on: bool) -> Span<'static> {
-    if on {
-        Span::styled("on", th().ok)
-    } else {
-        muted("off")
-    }
-}
-
-/// Texte d'un élément désactivé : gris et barré.
-fn off_style() -> Style {
-    th().muted.add_modifier(ratatui::style::Modifier::CROSSED_OUT)
-}
-
-fn header_row(cols: &[&'static str]) -> Row<'static> {
-    Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted))).collect::<Vec<_>>()).bottom_margin(1)
 }
 
 fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
@@ -600,21 +352,23 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
             [Constraint::Length(5), Constraint::Length(keys_w + 3), Constraint::Length(meaning_w + 3), Constraint::Min(16)],
         )
         .header(header_row(&["", "BUTTON", "GESTURE", "ACTION"]))
-        .highlight_symbol(Span::styled("▶ ", t.accent))
+        .highlight_symbol(highlight_symbol())
         .block(focus_block("Shortcuts"));
         let mut state = TableState::default().with_selected(Some(app.shortcut_sel));
         f.render_stateful_widget(table, list, &mut state);
     }
 
     let (e1, e2) = app.config.emergency;
-    let label = |s: &str| muted(format!("{s:<11}"));
+    let label = |s: &str| label(s, 11);
     let mut lines: Vec<Line> = Vec::new();
     if let Some(s) = app.config.shortcuts.get(app.shortcut_sel) {
-        lines.push(Line::from(vec![
-            label("State"),
-            if s.enabled { Span::styled("on", t.ok) } else { Span::styled("off", t.warn) },
-            muted(if s.enabled { "  · e to disable" } else { "  · e to enable" }),
-        ]));
+        lines.push(Line::from(
+            [
+                vec![label("State"), if s.enabled { Span::styled("on", t.ok) } else { Span::styled("off", t.warn) }],
+                hint("e", if s.enabled { "to disable" } else { "to enable" }),
+            ]
+            .concat(),
+        ));
         let mut press = vec![label("Press")];
         press.extend(gesture_keys(s.gesture, true, true));
         press.push(muted(format!("  {}", gesture_meaning(s.gesture))));
@@ -705,7 +459,7 @@ fn apps(f: &mut Frame, app: &App, area: Rect) {
             .collect();
         let table = Table::new(rows, [Constraint::Length(5), Constraint::Length(2), Constraint::Length(16), Constraint::Min(14)])
             .header(header_row(&["", "", "APP", "SHORTCUTS"]))
-            .highlight_symbol(Span::styled("▶ ", t.accent))
+            .highlight_symbol(highlight_symbol())
             .block(focus_block("Your apps"));
         let mut state = TableState::default().with_selected(Some(app.app_sel.min(app.config.apps.len() - 1)));
         f.render_stateful_widget(table, list, &mut state);
@@ -749,29 +503,31 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     let i = app.app_sel.min(app.config.apps.len() - 1);
     let a = &app.config.apps[i];
     let window = app.windows.iter().find(|w| a.matches(&w.class));
-    let label = |s: &str| muted(format!("{s:<15}"));
-    let mut lines = vec![Line::from(vec![
-        label("State"),
-        if a.enabled { Span::styled("on", t.ok) } else { Span::styled("off: its shortcuts do nothing", t.warn) },
-        muted(if a.enabled { "  · e to disable" } else { "  · e to enable" }),
-    ])];
+    let label = |s: &str| label(s, 15);
+    let mut lines = vec![Line::from(
+        [
+            vec![label("State"), if a.enabled { Span::styled("on", t.ok) } else { Span::styled("off: its shortcuts do nothing", t.warn) }],
+            hint("e", if a.enabled { "to disable" } else { "to enable" }),
+        ]
+        .concat(),
+    )];
     lines.push(match window {
-        Some(w) if w.workspace.is_empty() => Line::from(vec![label("Status"), Span::styled("● open", t.ok)]),
-        Some(w) => Line::from(vec![label("Status"), Span::styled("● open", t.ok), muted(format!("  (workspace {})", w.workspace))]),
-        None => Line::from(vec![label("Status"), Span::styled("○ not open", t.warn)]),
+        Some(w) if w.workspace.is_empty() => Line::from(vec![label("Status"), status(true, "open")]),
+        Some(w) => Line::from(vec![label("Status"), status(true, "open"), muted(format!("  (workspace {})", w.workspace))]),
+        None => Line::from(vec![label("Status"), status(false, "not open")]),
     });
     lines.push(Line::from(vec![label("Window"), muted(format!("class \"{}\"", a.class))]));
 
     // Raccourcis : une section, une ligne par raccourci, colonnes alignées.
     let heading = |text: &str| Span::styled(text.to_string(), t.title);
-    let key = |k: &'static str| Span::styled(k, t.accent);
     lines.push(Line::from(""));
     let mine = app.app_shortcuts(i);
     if mine.is_empty() {
         lines.push(Line::from(heading("Shortcuts")));
-        lines.push(Line::from(vec![Span::raw("  "), Span::styled("none yet", t.bad), muted("  · "), key("Enter"), muted(" to add one")]));
+        lines.push(Line::from([vec![Span::raw("  "), Span::styled("none yet", t.bad)], hint("Enter", "to add one")].concat()));
     } else {
-        let mut head = vec![heading("Shortcuts"), muted("  · "), key("Enter"), muted(" to add, "), key("x"), muted(" to remove")];
+        let mut head =
+            [vec![heading("Shortcuts")], hint("Enter", "to add,"), vec![Span::styled(" x", t.accent), muted(" to remove")]].concat();
         if mine.len() > 1 {
             head.push(muted(format!("  ({})", mine.len())));
         }
@@ -789,7 +545,7 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
     }
 
     // Comportement : ce que fait le raccourci, puis les cas particuliers.
-    let label = |s: &str| muted(format!("  {s:<15}"));
+    let label = |s: &str| crate::widgets::label(&format!("  {s}"), 17);
     lines.push(Line::from(""));
     lines.push(Line::from(heading("Behavior")));
     lines.push(Line::from(vec![label("Shortcut"), Span::styled(format!("brings {} to the front", a.name), t.ok)]));
@@ -797,24 +553,18 @@ fn app_detail(f: &mut Frame, app: &App, area: Rect) {
         config::IfFocused::Back => "goes back to the game",
         config::IfFocused::Stay => "stays on the app",
     };
-    lines.push(Line::from(vec![label("Pressed again"), Span::styled(again, t.ok), muted("  · "), key("f"), muted(" to change")]));
+    lines.push(Line::from([vec![label("Pressed again"), Span::styled(again, t.ok)], hint("f", "to change")].concat()));
     lines.push(match &a.launch {
         Some(cmd) => {
             // La commande d'abord : l'indication « l to change » n'est ajoutée que si elle tient
             // sur la ligne (la barre du bas a toujours « l change if closed »).
             let mut spans = vec![label("If closed"), Span::raw(format!("starts {cmd}"))];
             if 4 + 17 + 7 + cmd.chars().count() + 15 <= area.width as usize {
-                spans.extend([muted("  · "), key("l"), muted(" to change")]);
+                spans.extend(hint("l", "to change"));
             }
             Line::from(spans)
         }
-        None => Line::from(vec![
-            label("If closed"),
-            Span::styled("nothing happens", t.warn),
-            muted("  · "),
-            key("l"),
-            muted(" to set a command"),
-        ]),
+        None => Line::from([vec![label("If closed"), Span::styled("nothing happens", t.warn)], hint("l", "to set a command")].concat()),
     });
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block(&a.name)), area);
 }
@@ -842,7 +592,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         if selected {
             selected_item = items.len();
         }
-        let marker = if selected { Span::styled(" ▶ ", t.accent) } else { Span::raw("   ") };
+        let marker = cursor(selected);
         let label = format!("{:<label_width$}", s.title());
         let label = if selected { Span::styled(label, t.accent.add_modifier(Modifier::BOLD)) } else { Span::raw(label) };
         let value = app.setting_value(s);
@@ -853,7 +603,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         } else {
             Span::styled(value, t.accent)
         };
-        items.push(ListItem::new(Line::from(vec![marker, label, value])));
+        items.push(ListItem::new(Line::from(vec![Span::raw(" "), marker, label, value])));
     }
     let mut state = ListState::default().with_selected(Some(selected_item));
     f.render_stateful_widget(List::new(items).block(focus_block("Settings")), list_area, &mut state);
@@ -871,9 +621,13 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
                 let label = format!("{:<width$}", c.label);
                 let text = wrap_words(c.text, room);
                 let (mark, label, style) = if i == now {
-                    (Span::styled(" ● ", t.accent), Span::styled(label, t.accent.add_modifier(Modifier::BOLD)), Style::new())
+                    (
+                        Span::styled(format!(" {} ", g().on), t.accent),
+                        Span::styled(label, t.accent.add_modifier(Modifier::BOLD)),
+                        Style::new(),
+                    )
                 } else {
-                    (muted(" ○ "), Span::raw(label), t.muted)
+                    (muted(format!(" {} ", g().off)), Span::raw(label), t.muted)
                 };
                 let mut rows = text.into_iter();
                 lines.push(Line::from(vec![mark, label, Span::raw("   "), Span::styled(rows.next().unwrap_or_default(), style)]));
@@ -971,6 +725,7 @@ fn about_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     ];
     for (label, value) in [
         ("System", app.about.system.clone()),
+        ("Terminal", format!("{}{}", app.probe.terminal.as_deref().map(|t| format!("{t}, ")).unwrap_or_default(), app.terminal.describe())),
         ("Installed", installed),
         ("Updates", format!("{} · check now: cds update --check", Setting::Updates.value_text(&app.config))),
         ("Settings file", home_short(&app.config_path.display().to_string())),
@@ -983,43 +738,6 @@ fn about_lines(app: &App, width: usize) -> Vec<Line<'static>> {
 }
 
 // ---- fenêtres surgissantes ----------------------------------------------------
-
-fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
-    let [v] = Layout::vertical([Constraint::Length(height.min(area.height))]).flex(Flex::Center).areas(area);
-    let [h] = Layout::horizontal([Constraint::Length(width.min(area.width))]).flex(Flex::Center).areas(v);
-    h
-}
-
-fn popup(f: &mut Frame, over: Rect, title: &str, border: Style, lines: Vec<Line<'static>>, width: u16) {
-    // Hauteur selon les lignes réellement affichées (une phrase longue passe à la ligne).
-    let inner = width.min(over.width.saturating_sub(2)).saturating_sub(2).max(1) as usize;
-    let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner)).sum();
-    let area = popup_area(over, width + 2, rows as u16 + 2);
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-            Block::bordered()
-                .border_type(border_type())
-                .padding(Padding::horizontal(1))
-                .title(Span::styled(format!(" {title} "), border.add_modifier(ratatui::style::Modifier::BOLD)))
-                .border_style(border),
-        ),
-        area,
-    );
-}
-
-fn choices(options: &[String], sel: usize) -> Vec<Line<'static>> {
-    let t = th();
-    options
-        .iter()
-        .enumerate()
-        .map(|(i, o)| if i == sel { Line::from(Span::styled(format!(" ▶ {o} "), t.selected)) } else { Line::from(format!("   {o}")) })
-        .collect()
-}
-
-fn owned(options: &[&str]) -> Vec<String> {
-    options.iter().map(|s| s.to_string()).collect()
-}
 
 fn gesture_line(g: GestureSpec) -> Line<'static> {
     let mut spans = vec![muted("Gesture  ")];
@@ -1068,7 +786,8 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
         Wizard::Number { gesture, digits } => {
             lines.push(gesture_line(*gesture));
             lines.push(Line::from(""));
-            lines.push(Line::from(vec![Span::styled("Workspace number (1-99): ", t.title), Span::styled(format!("{digits}_"), t.accent)]));
+            lines.push(Line::from(heading("Workspace number (1-99)")));
+            lines.push(text_input(&crate::app::TextInput::new(digits.clone()), "3"));
         }
         Wizard::App { gesture, sel } => {
             lines.push(gesture_line(*gesture));
@@ -1078,7 +797,7 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.extend(choices(&names, *sel));
         }
     }
-    popup(f, over, "Add a shortcut", t.accent, lines, 62);
+    popup(f, over, "Add a shortcut", t.focus, lines, 62);
 }
 
 fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
@@ -1096,7 +815,7 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
             lines.extend(choices(&labels, *sel));
             "Add an app"
         }
-        AppForm::Edit { index, field, text } => {
+        AppForm::Edit { index, field, input } => {
             let name = app.config.apps.get(*index).map(|a| a.name.clone()).unwrap_or_default();
             match field {
                 Field::Name => lines.push(Line::from(Span::styled(format!("New name for {name}:"), t.title))),
@@ -1106,7 +825,11 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
                 }
             }
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(format!("{text}_"), t.accent)));
+            let example = match field {
+                Field::Name => "Discord",
+                Field::Launch => "discord",
+            };
+            lines.push(text_input(input, example));
             match field {
                 Field::Name => "Rename",
                 Field::Launch => "If closed",
@@ -1123,10 +846,8 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
                 .collect();
             for (n, row) in shortcut_rows(&rows).into_iter().enumerate() {
                 let here = n == *sel;
-                let check = if marked.get(n).copied().unwrap_or(false) { Span::styled("[x] ", t.ok) } else { muted("[ ] ") };
-                let pointer = if here { Span::styled("▶ ", t.accent) } else { Span::raw("  ") };
-                let line = Line::from([vec![pointer, check], row].concat());
-                lines.push(if here { line.style(t.selected) } else { line });
+                let line = Line::from([vec![cursor(here), checkbox(marked.get(n).copied().unwrap_or(false))], row].concat());
+                lines.push(line);
             }
             lines.push(Line::from(""));
             let count = marked.iter().filter(|&&m| m).count();
@@ -1137,66 +858,48 @@ fn app_form(f: &mut Frame, over: Rect, app: &App, form: &AppForm) {
             "Remove shortcuts"
         }
     };
-    popup(f, over, title, t.accent, lines, 72);
+    popup(f, over, title, t.focus, lines, 72);
+}
+
+/// Nom d'une touche sur un bouton.
+fn key_name(k: Key) -> String {
+    match k {
+        Key::Char(c) => c.to_string(),
+        Key::Esc => "Esc".into(),
+        Key::Enter => "Enter".into(),
+        other => format!("{other:?}"),
+    }
 }
 
 fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
     let t = th();
-    let question = app.confirm_question();
-    let (title, border, lines) = match c {
+    let mut lines = vec![Line::from(Span::styled(app.confirm_question(), t.title))];
+    let (title, border) = match c {
         Confirm::Quit => {
             // Fermer la fenêtre n'arrête pas le service : le dire clairement.
-            let service = match app.service {
+            lines.push(match app.service {
                 ServiceState::Running | ServiceState::Starting => {
                     Line::from(muted("The background service keeps running: your controller shortcuts keep working."))
                 }
                 ServiceState::NotInstalled => Line::from(muted("The background service is not installed.")),
                 _ => Line::from(Span::styled("The background service is stopped: shortcuts do nothing until you start it.", t.warn)),
-            };
-            let mut lines = vec![Line::from(Span::styled(question, t.title)), service];
-            let keys: Vec<(&str, &str)> = if app.dirty() && !app.autosave() {
+            });
+            if app.dirty() && !app.autosave() {
                 lines.push(Line::from(Span::styled("You have unsaved changes.", t.warn)));
-                vec![("s", " save and quit   "), ("q", " quit without saving   "), ("Esc", " cancel")]
-            } else {
-                if app.dirty() {
-                    lines.push(Line::from(muted("Your last changes are saved first.")));
-                }
-                vec![("q", " quit   "), ("Esc", " cancel")]
-            };
-            lines.push(Line::from(""));
-            lines.push(Line::from(
-                keys.into_iter().flat_map(|(k, label)| [Span::styled(k, t.accent), Span::raw(label)]).collect::<Vec<_>>(),
-            ));
-            ("Quit", t.warn, lines)
+            } else if app.dirty() {
+                lines.push(Line::from(muted("Your last changes are saved first.")));
+            }
+            ("Quit", t.focus)
         }
-        Confirm::ResetAll => (
-            "Reset",
-            t.warn,
-            vec![
-                Line::from(Span::styled(question, t.title)),
-                Line::from(""),
-                Line::from(vec![Span::styled("y", t.accent), Span::raw(" yes   "), Span::styled("n", t.accent), Span::raw(" no")]),
-            ],
-        ),
-        Confirm::RemoveAppShortcuts(_) => (
-            "Remove shortcut",
-            t.warn,
-            vec![
-                Line::from(Span::styled(question, t.title)),
-                Line::from(""),
-                Line::from(vec![Span::styled("y", t.accent), Span::raw(" yes   "), Span::styled("n", t.accent), Span::raw(" no")]),
-            ],
-        ),
-        _ => (
-            "Delete",
-            t.bad,
-            vec![
-                Line::from(Span::styled(question, t.title)),
-                Line::from(""),
-                Line::from(vec![Span::styled("y", t.accent), Span::raw(" yes   "), Span::styled("n", t.accent), Span::raw(" no")]),
-            ],
-        ),
+        Confirm::ResetAll => ("Reset", t.warn),
+        Confirm::RemoveAppShortcuts(_) => ("Remove shortcut", t.warn),
+        Confirm::DeleteShortcut(_) | Confirm::DeleteApp(_) => ("Delete", t.bad),
     };
+    lines.push(Line::from(""));
+    let names: Vec<(String, &str)> = app.confirm_buttons().into_iter().map(|(k, text)| (key_name(k), text)).collect();
+    let items: Vec<(&str, &str)> = names.iter().map(|(k, text)| (k.as_str(), *text)).collect();
+    let (row, _) = buttons(&items, app.button_focus);
+    lines.push(row);
     popup(f, over, title, border, lines, 66);
 }
 
@@ -1210,7 +913,7 @@ fn help(f: &mut Frame, over: Rect, app: &App) {
             lines.push(Line::from(vec![Span::styled(format!("{k:<12}"), t.accent), Span::raw(text)]));
         }
     }
-    popup(f, over, "Help", t.accent, lines, 96);
+    popup(f, over, "Help", t.focus, lines, 96);
 }
 
 #[cfg(test)]
@@ -1344,7 +1047,15 @@ mod tests {
             assert!(s.contains(needle), "missing {needle:?}\n{s}");
         }
         assert!(!s.contains("Focus assist") && !s.contains("Windows"), "no Windows setting on Linux\n{s}");
-        assert!(s.contains("● Auto") && s.contains("○ Square"), "each choice on its own line, the current one marked\n{s}");
+        for needle in ["Interface", "Colors", "Look", "Mouse"] {
+            assert!(s.contains(needle), "missing {needle:?}\n{s}");
+        }
+        a.setting_sel = a.settings().iter().position(|x| *x == crate::settings::Setting::Look).unwrap();
+        let s = screen(&a);
+        assert!(
+            s.contains("● Auto") && s.contains("○ Square") && s.contains("○ ASCII"),
+            "each choice on its own line, the current one marked\n{s}"
+        );
         a.setting_sel = a.settings().iter().position(|x| *x == crate::settings::Setting::DoubleClick).unwrap();
         assert!(screen(&a).contains("from 150 ms to 600 ms"));
         a.on_key(Key::Enter);
@@ -1557,7 +1268,7 @@ mod tests {
         a.config.cycle = config::Cycle::All;
         a.on_key(Key::Esc);
         let s = screen(&a);
-        assert!(s.contains("is stopped") && s.contains("unsaved changes") && s.contains("s save and quit"), "{s}");
+        assert!(s.contains("is stopped") && s.contains("unsaved changes") && s.contains("s  Save and quit"), "{s}");
     }
 
     #[test]
@@ -1577,7 +1288,39 @@ mod tests {
         a.on_key(Key::Esc);
         let s = screen(&a);
         // La ligne des touches est dans la fenêtre (et pas seulement en bas de l'écran).
-        assert!(s.matches("q quit").count() >= 2, "{s}");
+        assert!(s.contains("q  Quit") && s.contains("Esc  Cancel"), "the buttons are inside the window\n{s}");
+    }
+
+    #[test]
+    fn ascii_look_leaves_no_symbol_the_terminal_cannot_draw() {
+        let mut a = app();
+        a.config.look = config::Look::Ascii;
+        a.notify(Level::Success, "Saved and applied");
+        let mut screens = Vec::new();
+        for tab in ['1', '2', '3', '4'] {
+            a.on_key(Key::Char(tab));
+            screens.push(screen(&a));
+        }
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('d'));
+        screens.push(screen(&a));
+        a.on_key(Key::Esc);
+        a.on_key(Key::Esc);
+        screens.push(screen(&a));
+        for s in screens {
+            let bad: Vec<char> = s.chars().filter(|c| !c.is_ascii()).collect();
+            assert!(bad.is_empty(), "non-ASCII {bad:?}\n{s}");
+        }
+    }
+
+    #[test]
+    fn dialog_shows_its_buttons_with_their_keys() {
+        let mut a = app();
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('d'));
+        let s = screen(&a);
+        assert!(s.contains("y  Yes") && s.contains("n  No"), "{s}");
+        assert!(s.contains("Enter confirm") && s.contains("Esc cancel"), "{s}");
     }
 }
 
@@ -1605,24 +1348,46 @@ mod preview {
         // CDS_PREVIEW_HTML=fichier : ajoute l'écran en HTML coloré (pour vérifier les couleurs).
         if let Ok(path) = std::env::var("CDS_PREVIEW_HTML") {
             use std::io::Write;
+            // Terminal simulé : fond clair ou sombre selon `app.terminal`, palette ANSI courante.
+            let light = app.terminal.background == Some(theme::Background::Light);
+            let (page_bg, page_fg) = if light { ("#fafafa", "#1f2328") } else { ("#121212", "#d0d0d0") };
+            let named = |c: Color| -> Option<&'static str> {
+                Some(match (c, light) {
+                    (Color::Black, _) => "#1a1b26",
+                    (Color::Red, false) => "#f7768e",
+                    (Color::Red, true) => "#c4314b",
+                    (Color::Green, false) => "#9ece6a",
+                    (Color::Green, true) => "#2f7d32",
+                    (Color::Yellow, false) => "#e0af68",
+                    (Color::Yellow, true) => "#9a6700",
+                    (Color::Blue, false) => "#7aa2f7",
+                    (Color::Blue, true) => "#0550ae",
+                    (Color::Magenta, false) => "#bb9af7",
+                    (Color::Magenta, true) => "#8250df",
+                    _ => return None,
+                })
+            };
             let css = |c: Color, default: &str| match c {
                 Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
                 Color::Reset => default.to_string(),
-                other => format!("{other:?}").to_lowercase(),
+                other => named(other).map(String::from).unwrap_or_else(|| format!("{other:?}").to_lowercase()),
             };
-            let mut html = String::from(
-                "<pre style='background:#121212;color:#d0d0d0;font:14px monospace;line-height:1.25;padding:8px;margin:0 0 12px'>",
+            let mut html = format!(
+                "<pre style='background:{page_bg};color:{page_fg};font:14px monospace;line-height:1.25;padding:8px;margin:0 0 12px'>"
             );
             for y in 0..buf.area.height {
                 for x in 0..buf.area.width {
                     let c = &buf[(x, y)];
                     let sym = c.symbol().replace('&', "&amp;").replace('<', "&lt;");
-                    let bold = if c.modifier.contains(ratatui::style::Modifier::BOLD) { "font-weight:bold;" } else { "" };
-                    html.push_str(&format!(
-                        "<span style='color:{};background:{};{bold}'>{sym}</span>",
-                        css(c.fg, "#d0d0d0"),
-                        css(c.bg, "transparent")
-                    ));
+                    let m = c.modifier;
+                    let (mut fg, mut bg) = (css(c.fg, page_fg), css(c.bg, "transparent"));
+                    if m.contains(ratatui::style::Modifier::REVERSED) {
+                        (fg, bg) = (if bg == "transparent" { page_bg.to_string() } else { bg }, fg);
+                    }
+                    let bold = if m.contains(ratatui::style::Modifier::BOLD) { "font-weight:bold;" } else { "" };
+                    let dim = if m.contains(ratatui::style::Modifier::DIM) { "opacity:0.6;" } else { "" };
+                    let strike = if m.contains(ratatui::style::Modifier::CROSSED_OUT) { "text-decoration:line-through;" } else { "" };
+                    html.push_str(&format!("<span style='color:{fg};background:{bg};{bold}{dim}{strike}'>{sym}</span>"));
                 }
                 html.push('\n');
             }
@@ -1630,6 +1395,38 @@ mod preview {
             let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
             f.write_all(html.as_bytes()).unwrap();
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn preview_themes() {
+        let mut a = App::new(Config::defaults(), "/tmp/x/config.toml".into(), None);
+        a.service = ServiceState::Running;
+        a.controllers.push(crate::app::ControllerRow {
+            node: "event20".into(),
+            name: "Xbox Wireless Controller".into(),
+            vid_pid: "045e:0b13".into(),
+            used: true,
+            note: "used".into(),
+        });
+        a.push_journal("[OK] double click BTN_THUMBR (Xbox) → next workspace".into());
+        a.terminal = theme::Terminal { depth: theme::Depth::TrueColor, background: Some(theme::Background::Dark), no_color: false };
+        a.on_key(Key::Char('2'));
+        show(&a); // sombre
+        a.on_key(Key::Char('d'));
+        show(&a); // question
+        a.on_key(Key::Esc);
+        a.terminal.background = Some(theme::Background::Light);
+        show(&a); // clair
+        a.on_key(Key::Char('d'));
+        show(&a);
+        a.on_key(Key::Esc);
+        a.config.colors = config::Colors::Terminal;
+        show(&a); // 16 couleurs du terminal, fond clair
+        a.terminal.background = Some(theme::Background::Dark);
+        a.config.colors = config::Colors::Auto;
+        a.config.look = config::Look::Ascii;
+        show(&a); // ASCII
     }
 
     #[test]

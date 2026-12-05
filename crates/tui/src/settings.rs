@@ -5,10 +5,11 @@
 //! l'autre système restent dans le fichier (une configuration copiée d'un système à
 //! l'autre est conservée telle quelle), elles ne sont simplement ni montrées ni utilisées.
 
-use config::{Config, Cycle, Look as LookStyle, UpdateMode, WindowsInput};
+use config::{Colors as ColorChoice, Config, Cycle, Look as LookStyle, UpdateMode, WindowsInput};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
+    Interface,
     General,
     Controller,
     Behavior,
@@ -20,6 +21,7 @@ pub enum Section {
 impl Section {
     pub fn title(self) -> &'static str {
         match self {
+            Section::Interface => "Interface",
             Section::General => "General",
             Section::Controller => "Controller",
             Section::Behavior => "Behavior",
@@ -32,7 +34,9 @@ impl Section {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
+    Colors,
     Look,
+    Mouse,
     Autosave,
     Updates,
     DoubleClick,
@@ -93,7 +97,7 @@ const fn choice(label: &'static str, text: &'static str) -> Choice {
 /// Réglages listés, dans l'ordre d'affichage, pour ce système.
 pub fn visible(windows: bool) -> Vec<Setting> {
     use Setting::*;
-    let mut list = vec![Look, Autosave, Updates, DoubleClick, EmergencyHold, Cooldown, RateLimit];
+    let mut list = vec![Colors, Look, Mouse, Autosave, Updates, DoubleClick, EmergencyHold, Cooldown, RateLimit];
     if windows {
         list.extend([ControllerInput, FocusAssist]);
     } else {
@@ -107,7 +111,8 @@ impl Setting {
     pub fn section(self) -> Section {
         use Setting::*;
         match self {
-            Look | Autosave | Updates => Section::General,
+            Colors | Look | Mouse => Section::Interface,
+            Autosave | Updates => Section::General,
             DoubleClick | EmergencyHold => Section::Controller,
             Cooldown | RateLimit => Section::Behavior,
             Workspaces | SteamCopies => Section::Linux,
@@ -119,7 +124,9 @@ impl Setting {
     pub fn title(self) -> &'static str {
         use Setting::*;
         match self {
+            Colors => "Colors",
             Look => "Look",
+            Mouse => "Mouse",
             Autosave => "Autosave",
             Updates => "Automatic updates",
             DoubleClick => "Double-click speed",
@@ -138,7 +145,9 @@ impl Setting {
     pub fn summary(self) -> &'static str {
         use Setting::*;
         match self {
-            Look => "How cds draws its panels.",
+            Colors => "Colors of cds, adapted to your terminal.",
+            Look => "How cds draws its panels and symbols.",
+            Mouse => "Click, double-click and scroll in cds.",
             Autosave => "Saves and applies your changes without pressing s.",
             Updates => "Checks for new versions and installs them according to your preference.",
             DoubleClick => "Longest pause between the two presses of a double click.",
@@ -157,7 +166,9 @@ impl Setting {
     pub fn more(self) -> Option<&'static str> {
         use Setting::*;
         match self {
-            Look => Some("Rounded needs a Nerd Font in your terminal. If you see boxes or question marks, choose Square."),
+            Colors => Some("Auto asks your terminal whether its background is light or dark. If colors look wrong, choose Dark or Light."),
+            Look => Some("Rounded needs a Nerd Font in your terminal. If you see boxes or question marks, choose Square, or ASCII."),
+            Mouse => Some("With the mouse on, most terminals still select text while you hold Shift."),
             Autosave => Some("Never in the middle of a form, a question or a value being adjusted. q saves and quits."),
             Updates => Some("New versions are new commits on main, fetched with git in your clone. Check now: cds update --check."),
             DoubleClick => Some("Raise it if double clicks are missed. Lower it if a single press on the same button feels slow."),
@@ -174,10 +185,22 @@ impl Setting {
     pub fn kind(self) -> Kind {
         use Setting::*;
         match self {
+            Colors => Kind::Choices(vec![
+                choice("Auto", "Follows your terminal: light or dark background, number of colors."),
+                choice("Dark", "Colors made for a dark background."),
+                choice("Light", "Colors made for a light background."),
+                choice("Terminal", "The 16 colors of your terminal theme."),
+                choice("None", "No colors: bold and reversed text only."),
+            ]),
             Look => Kind::Choices(vec![
                 choice("Auto", "Rounded if your terminal font allows it, square otherwise."),
                 choice("Rounded", "Rounded corners and badges."),
-                choice("Square", "Plain corners; works with every font."),
+                choice("Square", "Plain corners; works with most fonts."),
+                choice("ASCII", "Letters and + - | only, for terminals that show boxes."),
+            ]),
+            Mouse => Kind::Choices(vec![
+                choice("On", "Click tabs, rows, values and buttons; scroll with the wheel."),
+                choice("Off", "Keyboard only; the terminal keeps its own text selection."),
             ]),
             Autosave => Kind::Choices(vec![
                 choice("Off", "Changes wait until you press s."),
@@ -220,11 +243,9 @@ impl Setting {
     pub fn choice_index(self, cfg: &Config) -> usize {
         use Setting::*;
         match self {
-            Look => match cfg.look {
-                LookStyle::Auto => 0,
-                LookStyle::Rounded => 1,
-                LookStyle::Square => 2,
-            },
+            Colors => ColorChoice::ALL.iter().position(|c| *c == cfg.colors).unwrap_or(0),
+            Look => LookStyle::ALL.iter().position(|l| *l == cfg.look).unwrap_or(0),
+            Mouse => usize::from(!cfg.mouse),
             Autosave => usize::from(cfg.autosave),
             Updates => match cfg.updates {
                 UpdateMode::Off => 0,
@@ -248,7 +269,9 @@ impl Setting {
     fn set_choice(self, cfg: &mut Config, index: usize) {
         use Setting::*;
         match self {
-            Look => cfg.look = [LookStyle::Auto, LookStyle::Rounded, LookStyle::Square][index],
+            Colors => cfg.colors = ColorChoice::ALL[index],
+            Look => cfg.look = LookStyle::ALL[index],
+            Mouse => cfg.mouse = index == 0,
             Autosave => cfg.autosave = index == 1,
             Updates => cfg.updates = UpdateMode::ALL[index],
             Workspaces => cfg.cycle = [Cycle::Monitor, Cycle::All][index],
