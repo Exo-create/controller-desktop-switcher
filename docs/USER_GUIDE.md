@@ -13,7 +13,12 @@ Open `cds` (Start menu on Windows; type `cds` in a terminal on Omarchy).
 
 - The **top bar** shows the version, the service state (`SERVICE ON` / `OFF`) and `UNSAVED CHANGES` when you have changes that are not saved.
 - The **bottom bar** lists only the keys that do something right now. `?` explains the current tab.
-- `←` / `→` (or `Tab`, `1`–`4`) switch tabs. `s` saves and applies. `q` quits; it asks first if something is not saved.
+- `←` / `→` (or `Tab`, `1`–`4`) switch tabs. `↑` / `↓` move in a list, `Home` / `End` jump to its first / last line. `s` saves and applies.
+- `Esc` goes back one step: it closes what is open (help, a question, a field, a value being changed — the change is cancelled), then returns to the Dashboard, then asks to quit.
+- `q` (or `Esc` on the Dashboard, or `Ctrl+C`) asks **Quit Controller Desktop Switcher?** — `q` quits, `Esc` cancels. Nothing quits without this question. While you type a name or a command, `q` and `Esc` belong to the field.
+- Quitting `cds` only closes this window: the **background service keeps running** and your shortcuts keep working. The question says so, or warns you if the service is stopped. To stop the service, use `t` on the Dashboard.
+- Closing the terminal window itself cannot be intercepted: unsaved changes are then lost. Autosave (Settings) avoids that.
+- If the settings file changes elsewhere (another `cds` window, `cds config …`), `cds` reloads it, or warns you if you have unsaved changes here (saving would replace those other changes).
 
 If the service is off, press `t` on the Dashboard. "Saved and applied" only appears once the service has been seen running with your new settings. If it fails to start, the message says so.
 
@@ -34,7 +39,7 @@ Service state, Hyprland state (Linux), your shortcuts at a glance, connected con
 
 ### Shortcuts
 
-- `a` adds a shortcut. Press the button on your controller, then choose the gesture (single click, double click, combo), then the action.
+- `a` adds a shortcut. Press the button on your controller, then choose the gesture (single click, double click, combo), then the action. While `cds` waits for that button, your existing shortcuts are paused, so pressing a button to choose it does not switch workspace. If no controller is connected (or it is unplugged meanwhile), the window says so; plug one in or press `Esc`.
 - `e` (or space) disables or enables a shortcut without deleting it. Re-enabling one is refused if another active shortcut already uses the same gesture.
 - `d` deletes it; you are asked to confirm.
 
@@ -50,7 +55,7 @@ Apps are windows you want to call with the controller: Discord, a browser, Spoti
 
 Other keys: `x` removes the app's shortcut (the app stays), `n` renames, `l` sets the command that starts the app when it is closed (filled in for you when possible; empty means never start it), `f` chooses what happens **when the shortcut is pressed again** while the app is in front (go back to the game, or stay on the app), `e` disables or enables the app (its shortcuts do nothing while it is off), `d` deletes the app and its shortcuts.
 
-Every confirmation is a yes / no question: `y` yes, `n` no (`Enter` and `Esc` work too). When quitting with unsaved changes, `y` saves and quits, `n` quits without saving, `Esc` stays in `cds`. With autosave on, the top bar shows `EDITING` while you are still changing something, then `SAVING…`.
+Every confirmation is a yes / no question: `y` yes, `n` no (`Enter` and `Esc` work too). When quitting with unsaved changes, `s` saves and quits, `q` quits without saving, `Esc` stays in `cds` (`Enter` saves and quits: nothing is lost). With autosave on, the top bar shows `EDITING` while you are still changing something, then `SAVING…`.
 
 ### Settings
 
@@ -61,7 +66,7 @@ Settings are grouped in sections. Only the settings that work on your system are
 | Section | Setting | Choices |
 | --- | --- | --- |
 | General | Look | Auto (rounded if your font allows it) · Rounded · Square |
-| | Autosave | Off (press `s` to save) · On (saved and applied 1 s after your last change; `q` saves and quits) |
+| | Autosave | Off (press `s` to save) · On (saved and applied 1 s after your last change; quitting saves first) |
 | | Automatic updates | Off · Ask · Auto, see [Updates](#updates) |
 | Controller | Double-click speed | 150 to 600 ms |
 | | Emergency switch | how long to hold the emergency combo (View + Menu): 1 to 10 s |

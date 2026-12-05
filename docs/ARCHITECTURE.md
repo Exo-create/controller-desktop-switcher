@@ -28,7 +28,9 @@ controller ──read-only──▶ input ──events──▶ gestures ──a
 
 **Windows.** `cds-service.exe` (no console window) starts `cds-daemon.exe run --background` at normal priority; in update mode `auto`, it then checks git and may start `install.ps1 -Update` in the background at the lowest priority. The daemon holds the `Local\cds-daemon-instance` mutex. It reads the slots of its `PadSource` every 8 ms (XInput has no events; Raw Input reports are stored by their own thread), reading empty slots only once per second. Each slot has its own gesture engine. A short cross-slot dedup window (150 ms) prevents double actions when the same pad appears twice. Actions go to the same queue design with a `WinExecutor`. `cds-daemon.exe stop` signals the `Local\cds-daemon-stop` event.
 
-**Configuration changes.** `cds` writes `config.toml` and restarts the service. It reports "applied" only after it has seen the service running for 1.5 s.
+**Configuration changes.** `cds` writes `config.toml` and restarts the service. It reports "applied" only after it has seen the service running for 1.5 s. Every 2 s, `cds` also checks the file's modification time: a change made elsewhere is reloaded, or announced if this window has unsaved changes.
+
+**Choosing a button.** While the "press a button" step is open, `cds` refreshes a small `capture` file (see `platform::capture`); the service skips recognised gestures while it is fresh (under 3 s), so choosing R3 does not also switch workspace. `cds` reads the button itself, passively, like the service.
 
 ## Design decisions
 

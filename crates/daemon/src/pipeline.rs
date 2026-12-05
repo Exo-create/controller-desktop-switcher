@@ -32,6 +32,10 @@ pub fn render(out: Output, cfg: &Config, device: &str, queue: &ActionQueue, log:
     match out {
         Output::Gesture { binding, .. } => {
             let s = cfg.shortcuts[binding.0 as usize];
+            if platform::capture::active() {
+                log(&format!("[IGNORED] {} ({device}): cds is waiting for you to choose a button", s.gesture.describe()));
+                return;
+            }
             queue.submit(Request {
                 action: s.action,
                 label: cfg.describe_action(&s.action),

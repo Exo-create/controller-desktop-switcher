@@ -853,7 +853,10 @@ fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 fn popup(f: &mut Frame, over: Rect, title: &str, border: Style, lines: Vec<Line<'static>>, width: u16) {
-    let area = popup_area(over, width + 2, lines.len() as u16 + 2);
+    // Hauteur selon les lignes réellement affichées (une phrase longue passe à la ligne).
+    let inner = width.min(over.width.saturating_sub(2)).saturating_sub(2).max(1) as usize;
+    let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner)).sum();
+    let area = popup_area(over, width + 2, rows as u16 + 2);
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(lines).wrap(Wrap { trim: false }).block(
@@ -887,6 +890,14 @@ fn gesture_line(g: GestureSpec) -> Line<'static> {
     Line::from(spans)
 }
 
+/// Pendant le choix d'un bouton : prévenir s'il n'y a aucune manette (ou si elle vient d'être débranchée).
+fn no_controller_hint(app: &App, lines: &mut Vec<Line<'static>>) {
+    if app.controllers.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled("No controller is connected: plug one in, or press Esc.", th().warn)));
+    }
+}
+
 fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
     let t = th();
     let mut lines: Vec<Line> = Vec::new();
@@ -894,6 +905,8 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
         Wizard::Button => {
             lines.push(Line::from(Span::styled("Press the button you want to use", t.title)));
             lines.push(Line::from("on your controller."));
+            lines.push(Line::from(muted("Existing shortcuts are paused meanwhile.")));
+            no_controller_hint(app, &mut lines);
         }
         Wizard::Gesture { button, sel } => {
             lines.push(Line::from([vec![muted("Button   ")], cap(*button)].concat()));
@@ -906,6 +919,7 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled("Now press the button to HOLD first", t.title)));
             lines.push(Line::from(muted("(for example View).")));
+            no_controller_hint(app, &mut lines);
         }
         Wizard::Action { gesture, sel } => {
             lines.push(gesture_line(*gesture));
@@ -968,22 +982,31 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
     let t = th();
     let question = app.confirm_question();
     let (title, border, lines) = match c {
-        Confirm::Quit => (
-            "Quit",
-            t.warn,
-            vec![
-                Line::from(Span::styled(question, t.title)),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled("y", t.accent),
-                    Span::raw(" yes   "),
-                    Span::styled("n", t.accent),
-                    Span::raw(" no   "),
-                    Span::styled("Esc", t.accent),
-                    Span::raw(" cancel"),
-                ]),
-            ],
-        ),
+        Confirm::Quit => {
+            // Fermer la fenêtre n'arrête pas le service : le dire clairement.
+            let service = match app.service {
+                ServiceState::Running | ServiceState::Starting => {
+                    Line::from(muted("The background service keeps running: your controller shortcuts keep working."))
+                }
+                ServiceState::NotInstalled => Line::from(muted("The background service is not installed.")),
+                _ => Line::from(Span::styled("The background service is stopped: shortcuts do nothing until you start it.", t.warn)),
+            };
+            let mut lines = vec![Line::from(Span::styled(question, t.title)), service];
+            let keys: Vec<(&str, &str)> = if app.dirty() && !app.autosave() {
+                lines.push(Line::from(Span::styled("You have unsaved changes.", t.warn)));
+                vec![("s", " save and quit   "), ("q", " quit without saving   "), ("Esc", " cancel")]
+            } else {
+                if app.dirty() {
+                    lines.push(Line::from(muted("Your last changes are saved first.")));
+                }
+                vec![("q", " quit   "), ("Esc", " cancel")]
+            };
+            lines.push(Line::from(""));
+            lines.push(Line::from(
+                keys.into_iter().flat_map(|(k, label)| [Span::styled(k, t.accent), Span::raw(label)]).collect::<Vec<_>>(),
+            ));
+            ("Quit", t.warn, lines)
+        }
         Confirm::ResetAll => (
             "Reset",
             t.warn,
@@ -1278,6 +1301,41 @@ mod tests {
             .collect();
         assert!(text.contains("x remove shortcut") && text.contains("? help") && text.contains("q quit"), "{text}");
     }
+
+    #[test]
+    fn quit_dialog_says_the_service_keeps_running() {
+        let mut a = app();
+        a.service = ServiceState::Running;
+        a.on_key(Key::Char('q'));
+        let s = screen(&a);
+        assert!(s.contains("Quit Controller Desktop Switcher?") && s.contains("keeps running") && s.contains("q quit"), "{s}");
+        a.on_key(Key::Esc);
+        a.service = ServiceState::Stopped;
+        a.config.cycle = config::Cycle::All;
+        a.on_key(Key::Char('q'));
+        let s = screen(&a);
+        assert!(s.contains("is stopped") && s.contains("unsaved changes") && s.contains("s save and quit"), "{s}");
+    }
+
+    #[test]
+    fn choosing_a_button_without_controller_says_so() {
+        let mut a = app();
+        a.controllers.clear();
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('a'));
+        let s = screen(&a);
+        assert!(s.contains("No controller is connected") && s.contains("paused meanwhile"), "{s}");
+    }
+
+    #[test]
+    fn a_popup_grows_when_a_sentence_wraps() {
+        let mut a = app();
+        a.service = ServiceState::Running;
+        a.on_key(Key::Char('q'));
+        let s = screen(&a);
+        // La ligne des touches est dans la fenêtre (et pas seulement en bas de l'écran).
+        assert!(s.matches("q quit").count() >= 2, "{s}");
+    }
 }
 
 #[cfg(test)]
@@ -1423,6 +1481,14 @@ mod preview {
         show(&a);
         a.windows_mode = true;
         at(&mut a, Setting::ControllerInput);
+        show(&a);
+        a.windows_mode = false;
+        a.on_key(Key::Char('1'));
+        a.on_key(Key::Char('q'));
+        show(&a);
+        a.on_key(Key::Esc);
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('a'));
         show(&a);
     }
 }

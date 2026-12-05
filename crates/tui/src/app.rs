@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Enregistrement automatique : délai après la dernière modification (plusieurs appuis
 /// rapprochés sur + ne redémarrent le service qu'une fois).
@@ -176,6 +176,10 @@ pub enum Key {
     BackTab,
     Delete,
     Backspace,
+    Home,
+    End,
+    /// Ctrl+C : demande de quitter (une seconde fois dans la question : quitte).
+    Interrupt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,10 +299,15 @@ pub struct App {
     pub help: bool,
     /// Settings : la valeur sélectionnée est en cours de modification.
     pub setting_edit: bool,
+    /// Valeur d'avant la modification en cours (Échap la rétablit).
+    pub setting_before: Option<Config>,
     /// Settings : l'explication supplémentaire du réglage sélectionné est ouverte (touche i).
     pub setting_more: bool,
     /// Informations de l'entrée About (version installée, système, documentation).
     pub about: About,
+    /// Date de modification du fichier de réglages quand cette fenêtre l'a lu ou écrit
+    /// (pour voir s'il a été changé ailleurs : autre fenêtre cds, `cds config …`).
+    pub file_stamp: Option<SystemTime>,
     /// Moment de la dernière modification de la configuration (enregistrement automatique).
     pub last_edit: Option<Instant>,
     /// Indices sur la police du terminal (pour l'apparence arrondie ou carrée).
@@ -330,6 +339,7 @@ fn push_capped(q: &mut VecDeque<String>, line: String) {
 
 impl App {
     pub fn new(config: Config, config_path: PathBuf, note: Option<String>) -> Self {
+        let file_stamp = std::fs::metadata(&config_path).and_then(|m| m.modified()).ok();
         Self {
             tab: Tab::Dashboard,
             saved: config.clone(),
@@ -352,6 +362,8 @@ impl App {
             confirm: None,
             help: false,
             setting_edit: false,
+            setting_before: None,
+            file_stamp,
             setting_more: false,
             about: About::default(),
             last_edit: None,
@@ -416,7 +428,10 @@ impl App {
             return vec![("any key", "close help")];
         }
         match self.confirm {
-            Some(Confirm::Quit) => return vec![("y", "yes"), ("n", "no"), ("Esc", "cancel")],
+            Some(Confirm::Quit) if self.dirty() && !self.autosave() => {
+                return vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "cancel")];
+            }
+            Some(Confirm::Quit) => return vec![("q", "quit"), ("Esc", "cancel")],
             Some(_) => return vec![("y", "yes"), ("n", "no")],
             None => {}
         }
@@ -480,7 +495,11 @@ impl App {
         if self.dirty() {
             keys.push(("s", "save"));
         }
-        keys.extend([("←/→", "tabs"), ("?", "help"), ("q", "quit")]);
+        keys.extend([("←/→", "tabs"), ("?", "help")]);
+        if self.tab != Tab::Dashboard {
+            keys.push(("Esc", "back"));
+        }
+        keys.push(("q", "quit"));
         keys
     }
 
@@ -802,6 +821,8 @@ impl App {
         match key {
             Key::Up => self.app_sel = self.app_sel.saturating_sub(1),
             Key::Down if count > 0 => self.app_sel = (self.app_sel + 1).min(count - 1),
+            Key::Home => self.app_sel = 0,
+            Key::End => self.app_sel = count.saturating_sub(1),
             Key::Char('a') => {
                 let choices = self.pickable_windows();
                 if choices.is_empty() {
@@ -894,7 +915,7 @@ impl App {
             Some(Confirm::ResetAll) => {
                 "Reset ALL settings, apps and shortcuts to the defaults? Nothing is written until you press s.".into()
             }
-            Some(Confirm::Quit) => "You have unsaved changes. Save them before quitting?".into(),
+            Some(Confirm::Quit) => "Quit Controller Desktop Switcher?".into(),
             None => String::new(),
         }
     }
@@ -903,15 +924,26 @@ impl App {
         let yes = matches!(key, Key::Char('y') | Key::Enter);
         let no = matches!(key, Key::Char('n') | Key::Esc);
         match confirm {
-            // Question oui / non : y (ou Entrée) enregistre et quitte, n quitte sans enregistrer,
-            // Échap reste dans cds.
+            // Quitter : q (ou Entrée, ou un second Ctrl+C) confirme, Échap revient à cds.
+            // Avec des changements non enregistrés : s enregistre et quitte, q quitte sans
+            // enregistrer (l'enregistrement automatique, lui, enregistre avant de quitter).
             Confirm::Quit => match key {
-                Key::Char('y') | Key::Enter | Key::Char('s') => {
+                Key::Char('s') if self.dirty() => {
                     self.confirm = None;
                     return Effect::SaveAndQuit;
                 }
-                Key::Char('n') | Key::Char('q') => self.quit = true,
-                Key::Esc => self.confirm = None,
+                Key::Char('q') | Key::Char('y') | Key::Enter | Key::Interrupt => {
+                    self.confirm = None;
+                    if self.dirty() && self.autosave() {
+                        return Effect::SaveAndQuit;
+                    }
+                    if self.dirty() && key == Key::Enter {
+                        // Entrée = choix sûr : ne perd rien.
+                        return Effect::SaveAndQuit;
+                    }
+                    self.quit = true;
+                }
+                Key::Esc | Key::Char('n') => self.confirm = None,
                 _ => {}
             },
             Confirm::DeleteShortcut(i) if yes => {
@@ -1005,6 +1037,29 @@ impl App {
         self.wizard.is_some() || self.app_form.is_some() || self.confirm.is_some() || self.setting_edit
     }
 
+    /// Ferme tout ce qui est en cours (assistant, formulaire, question, valeur en réglage
+    /// — rétablie —, aide, détails), comme si l'on avait appuyé sur Échap partout.
+    fn cancel_everything(&mut self) {
+        self.wizard = None;
+        self.wizard_preset = None;
+        self.app_form = None;
+        self.confirm = None;
+        self.help = false;
+        self.setting_more = false;
+        if self.setting_edit {
+            if let Some(before) = self.setting_before.take() {
+                self.config = before;
+            }
+            self.setting_edit = false;
+        }
+    }
+
+    /// Un bouton de manette est attendu (assistant) : le service doit ignorer les appuis,
+    /// sinon un bouton qui a déjà un raccourci le déclencherait pendant le choix.
+    pub fn capturing(&self) -> bool {
+        matches!(self.wizard, Some(Wizard::Button | Wizard::Hold { .. }))
+    }
+
     /// Appelé à chaque tour de la boucle : enregistre et applique si c'est le moment.
     /// En cas d'échec, nouvel essai au plus une fois par délai.
     pub fn autosave_tick(&mut self, now: Instant, service: &dyn Service) -> bool {
@@ -1017,9 +1072,19 @@ impl App {
     }
 
     fn handle_key(&mut self, key: Key) -> Effect {
-        // Une erreur ou un avertissement reste jusqu'à la prochaine touche, qui agit quand même.
+        // Ctrl+C : tout ce qui est ouvert est annulé, puis la question « quitter ? ».
+        if key == Key::Interrupt && self.confirm != Some(Confirm::Quit) {
+            self.cancel_everything();
+            self.confirm = Some(Confirm::Quit);
+            return Effect::None;
+        }
+        // Une erreur ou un avertissement reste jusqu'à la prochaine touche, qui agit quand même ;
+        // Échap, lui, ne fait que la fermer.
         if self.notice.as_ref().is_some_and(Notice::sticky) {
             self.notice = None;
+            if key == Key::Esc && !self.help && self.confirm.is_none() && self.wizard.is_none() && self.app_form.is_none() {
+                return Effect::None;
+            }
         }
         if self.help {
             self.help = false;
@@ -1039,21 +1104,35 @@ impl App {
         if self.setting_edit {
             match key {
                 Key::Left | Key::Char('-') => self.adjust_setting(-1),
-                Key::Right | Key::Char('+') => self.adjust_setting(1),
-                Key::Enter | Key::Esc => self.setting_edit = false,
+                Key::Right | Key::Char('+') | Key::Char(' ') => self.adjust_setting(1),
+                Key::Enter => {
+                    self.setting_edit = false;
+                    self.setting_before = None;
+                }
+                // Échap annule : la valeur d'avant revient.
+                Key::Esc => {
+                    if let Some(before) = self.setting_before.take() {
+                        self.config = before;
+                    }
+                    self.setting_edit = false;
+                }
                 _ => {}
             }
             return Effect::None;
         }
         match key {
             Key::Char('q') => {
-                if self.dirty() && self.autosave() {
-                    return Effect::SaveAndQuit;
-                }
-                if self.dirty() {
-                    self.confirm = Some(Confirm::Quit);
+                self.confirm = Some(Confirm::Quit);
+                return Effect::None;
+            }
+            // Échap remonte d'un cran : détails ouverts, puis onglet, puis question « quitter ? ».
+            Key::Esc => {
+                if self.setting_more {
+                    self.setting_more = false;
+                } else if self.tab != Tab::Dashboard {
+                    self.tab = Tab::Dashboard;
                 } else {
-                    self.quit = true;
+                    self.confirm = Some(Confirm::Quit);
                 }
                 return Effect::None;
             }
@@ -1081,6 +1160,8 @@ impl App {
                 _ => {}
             },
             Tab::Shortcuts => match key {
+                Key::Home => self.shortcut_sel = 0,
+                Key::End => self.shortcut_sel = self.config.shortcuts.len().saturating_sub(1),
                 Key::Up => self.shortcut_sel = self.shortcut_sel.saturating_sub(1),
                 Key::Down => {
                     if !self.config.shortcuts.is_empty() {
@@ -1109,7 +1190,20 @@ impl App {
                     self.setting_sel = (self.setting_sel + 1).min(self.settings().len() - 1);
                     self.setting_more = false;
                 }
-                Key::Enter if self.current_setting().kind() != settings::Kind::Info => self.setting_edit = true,
+                Key::Home => {
+                    self.setting_sel = 0;
+                    self.setting_more = false;
+                }
+                Key::End => {
+                    self.setting_sel = self.settings().len() - 1;
+                    self.setting_more = false;
+                }
+                Key::Enter if self.current_setting().kind() != settings::Kind::Info => {
+                    self.setting_before = Some(self.config.clone());
+                    self.setting_edit = true;
+                }
+                // Espace : choix suivant (réglages à choix seulement).
+                Key::Char(' ') if matches!(self.current_setting().kind(), settings::Kind::Choices(_)) => self.adjust_setting(1),
                 Key::Char('i') if self.current_setting().more().is_some() => self.setting_more = !self.setting_more,
                 Key::Char('-') => self.adjust_setting(-1),
                 Key::Char('+') => self.adjust_setting(1),
@@ -1125,12 +1219,45 @@ impl App {
         self.service_check = Some(ServiceCheck::new(expect, success, Instant::now()));
     }
 
+    fn file_modified(&self) -> Option<SystemTime> {
+        std::fs::metadata(&self.config_path).and_then(|m| m.modified()).ok()
+    }
+
+    /// Le fichier de réglages a-t-il été changé ailleurs (autre fenêtre cds, `cds config …`) ?
+    /// Sans changement en cours ici, il est relu ; sinon, un avertissement dit ce qui se passera.
+    pub fn check_settings_file(&mut self) {
+        let now = self.file_modified();
+        if now == self.file_stamp || now.is_none() {
+            return;
+        }
+        self.file_stamp = now;
+        if self.dirty() || self.editing() {
+            self.notify(
+                Level::Warning,
+                "The settings file was changed outside this window (another cds window, or cds config). Saving here replaces those changes.",
+            );
+            return;
+        }
+        match config::load(&self.config_path) {
+            Ok(l) if l.config != self.saved => {
+                self.saved = l.config.clone();
+                self.config = l.config;
+                self.shortcut_sel = self.shortcut_sel.min(self.config.shortcuts.len().saturating_sub(1));
+                self.app_sel = self.app_sel.min(self.config.apps.len().saturating_sub(1));
+                self.notify(Level::Info, "Settings were changed outside this window: reloaded.");
+            }
+            Ok(_) => {}
+            Err(e) => self.notify(Level::Warning, format!("The settings file was changed outside this window and has an error: {e}")),
+        }
+    }
+
     /// Enregistre puis applique ; vrai si l'enregistrement a réussi.
     fn save(&mut self, service: &dyn Service) -> bool {
         if let Err(e) = config::save(&self.config, &self.config_path) {
             self.notify(Level::Error, format!("Not saved: {e}"));
             return false;
         }
+        self.file_stamp = self.file_modified();
         let only_look = Config { look: self.saved.look, ..self.config.clone() } == self.saved;
         self.saved = self.config.clone();
         self.service_check = None;
@@ -1220,7 +1347,12 @@ impl App {
                 ("R", "reset everything to the defaults (asks first)"),
             ],
         };
-        lines.extend([("s", "save and apply"), ("←/→ Tab 1-4", "switch tab"), ("q", "quit (asks if something is not saved)")]);
+        lines.extend([
+            ("s", "save and apply"),
+            ("←/→ Tab 1-4", "switch tab"),
+            ("Esc", "close what is open, then back to the dashboard, then quit"),
+            ("q  Ctrl+C", "quit (asks first; the background service keeps running)"),
+        ]);
         lines
     }
 }
@@ -1868,7 +2000,9 @@ mod tests {
         assert!(!a.autosave_due(Instant::now() + ms(5000)), "value still being adjusted");
         a.on_key(Key::Enter);
         assert!(a.autosave_due(Instant::now() + ms(5000)));
-        assert_eq!(a.on_key(Key::Char('q')), Effect::SaveAndQuit, "q saves without asking");
+        a.on_key(Key::Char('q'));
+        assert_eq!(a.footer_keys(), vec![("q", "quit"), ("Esc", "cancel")], "autosave: no save question");
+        assert_eq!(a.on_key(Key::Char('q')), Effect::SaveAndQuit, "quitting saves first");
         // Désactiver l'enregistrement automatique : ce choix est enregistré lui aussi.
         let mut b = app("autosave3");
         b.config.autosave = true;
@@ -1924,16 +2058,137 @@ mod tests {
         a.on_key(Key::Char('d'));
         a.on_key(Key::Esc);
         assert_eq!(a.config.apps.len(), 1, "Esc also cancels");
-        a.config.cycle = config::Cycle::All;
+    }
+
+    #[test]
+    fn quitting_always_asks_and_q_confirms() {
+        let mut a = app("quitflow");
+        assert_eq!(a.on_key(Key::Char('q')), Effect::None);
+        assert!(!a.quit, "q never quits at once");
+        assert_eq!(a.confirm_question(), "Quit Controller Desktop Switcher?");
+        assert_eq!(a.footer_keys(), vec![("q", "quit"), ("Esc", "cancel")]);
+        a.on_key(Key::Esc);
+        assert!(a.confirm.is_none() && !a.quit, "Esc goes back to the application");
         a.on_key(Key::Char('q'));
-        assert!(a.confirm_question().ends_with("Save them before quitting?"));
-        assert_eq!(a.footer_keys(), vec![("y", "yes"), ("n", "no"), ("Esc", "cancel")]);
-        assert_eq!(a.on_key(Key::Char('y')), Effect::SaveAndQuit, "y saves and quits");
-        let mut b = app("quitno");
-        b.config.cycle = config::Cycle::All;
+        a.on_key(Key::Char('q'));
+        assert!(a.quit);
+        // Changements non enregistrés : enregistrer et quitter, ou quitter sans enregistrer.
+        let mut b = app("quitdirty");
+        b.config.cycle = Cycle::All;
         b.on_key(Key::Char('q'));
-        b.on_key(Key::Char('n'));
-        assert!(b.quit && b.dirty(), "n quits without saving");
+        assert_eq!(b.footer_keys(), vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "cancel")]);
+        assert_eq!(b.on_key(Key::Char('s')), Effect::SaveAndQuit);
+        let mut c = app("quitdirty2");
+        c.config.cycle = Cycle::All;
+        c.on_key(Key::Char('q'));
+        c.on_key(Key::Char('q'));
+        assert!(c.quit && c.dirty(), "q in the question quits without saving");
+        let mut d = app("quitdirty3");
+        d.config.cycle = Cycle::All;
+        d.on_key(Key::Char('q'));
+        assert_eq!(d.on_key(Key::Enter), Effect::SaveAndQuit, "Enter is the safe choice: nothing lost");
+    }
+
+    #[test]
+    fn escape_goes_back_one_step_at_a_time() {
+        let mut a = app("escape");
+        select(&mut a, Setting::Updates);
+        a.on_key(Key::Char('i'));
+        a.on_key(Key::Char('?'));
+        a.on_key(Key::Esc);
+        assert!(!a.help && a.setting_more, "1. the help closes");
+        a.on_key(Key::Esc);
+        assert!(!a.setting_more && a.tab == Tab::Settings, "2. the details close");
+        a.on_key(Key::Esc);
+        assert_eq!(a.tab, Tab::Dashboard, "3. back to the dashboard");
+        a.on_key(Key::Esc);
+        assert_eq!(a.confirm, Some(Confirm::Quit), "4. on the dashboard: quit?");
+        a.on_key(Key::Esc);
+        assert!(a.confirm.is_none() && !a.quit);
+        // Une erreur affichée : Échap la ferme seulement.
+        a.notify(Level::Error, "boom");
+        a.on_key(Key::Esc);
+        assert!(a.notice.is_none() && a.confirm.is_none(), "Esc only dismisses the error");
+    }
+
+    #[test]
+    fn typing_q_or_escape_in_a_field_never_quits() {
+        let mut a = with_discord("typingquit");
+        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('n'));
+        a.on_key(Key::Char('q'));
+        assert!(a.confirm.is_none() && !a.quit, "q is typed into the name");
+        a.on_key(Key::Esc);
+        assert!(a.app_form.is_none() && a.confirm.is_none() && a.tab == Tab::Apps, "Esc only closes the field");
+    }
+
+    #[test]
+    fn ctrl_c_cancels_what_is_open_then_asks() {
+        let mut a = app("ctrlc");
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('a'));
+        assert!(a.capturing());
+        a.on_key(Key::Interrupt);
+        assert!(a.wizard.is_none() && !a.capturing() && a.confirm == Some(Confirm::Quit));
+        a.on_key(Key::Interrupt);
+        assert!(a.quit, "a second Ctrl+C quits");
+    }
+
+    #[test]
+    fn escape_restores_a_value_being_changed() {
+        let mut a = app("revert");
+        select(&mut a, Setting::DoubleClick);
+        a.on_key(Key::Enter);
+        a.on_key(Key::Right);
+        a.on_key(Key::Right);
+        assert_eq!(a.config.engine.double_click_window_ms, 350);
+        a.on_key(Key::Esc);
+        assert_eq!(a.config.engine.double_click_window_ms, 300, "Esc cancels the change");
+        assert!(!a.setting_edit && !a.dirty());
+        a.on_key(Key::Enter);
+        a.on_key(Key::Right);
+        a.on_key(Key::Enter);
+        assert_eq!(a.config.engine.double_click_window_ms, 325, "Enter keeps it");
+    }
+
+    #[test]
+    fn space_home_and_end() {
+        let mut a = app("spacehome");
+        select(&mut a, Setting::Autosave);
+        a.on_key(Key::Char(' '));
+        assert!(a.config.autosave, "Space changes a choice");
+        a.on_key(Key::End);
+        assert_eq!(a.current_setting(), Setting::About);
+        a.on_key(Key::Home);
+        assert_eq!(a.setting_sel, 0);
+        let before = a.config.clone();
+        select(&mut a, Setting::DoubleClick);
+        a.on_key(Key::Char(' '));
+        assert_eq!(a.config, before, "Space does not change a number by surprise");
+    }
+
+    #[test]
+    fn settings_changed_elsewhere_are_reloaded_or_announced() {
+        let mut a = app("external");
+        config::save(&a.config, &a.config_path).unwrap();
+        a.file_stamp = None;
+        // Autre fenêtre / cds config : le fichier change.
+        let mut other = a.config.clone();
+        other.autosave = true;
+        config::save(&other, &a.config_path).unwrap();
+        a.check_settings_file();
+        assert!(a.config.autosave && !a.dirty(), "nothing pending here: reloaded");
+        assert!(a.notice.as_ref().unwrap().text.contains("reloaded"));
+        // Changement en cours ici : on prévient au lieu d'écraser.
+        a.config.cycle = Cycle::All;
+        other.autosave = false;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        config::save(&other, &a.config_path).unwrap();
+        a.file_stamp = None;
+        a.check_settings_file();
+        assert_eq!(a.config.cycle, Cycle::All, "pending change kept");
+        assert!(a.notice.as_ref().unwrap().text.contains("replaces those changes"));
+        let _ = std::fs::remove_dir_all(a.config_path.parent().unwrap());
     }
 
     #[test]

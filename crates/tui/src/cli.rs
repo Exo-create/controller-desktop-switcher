@@ -528,6 +528,7 @@ pub fn auto_update_before_ui(cfg: &Config) {
     if !std::io::stdin().is_terminal() {
         return;
     }
+    println!("Looking for a new version before opening cds…");
     let Ok((Check::Available { current, latest }, dir)) = update::check(false) else { return };
     println!("{} {current} → {}", warn("New version available:"), bold(&latest));
     if !silent {

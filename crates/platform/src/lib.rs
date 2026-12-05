@@ -11,6 +11,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub mod capture;
 pub mod update;
 
 /// Nom du dossier de l'application (configuration, journal).

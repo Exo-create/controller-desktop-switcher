@@ -80,6 +80,9 @@ fn run() -> Result<(), String> {
     let mut changed = true;
 
     let mut terminal = ratatui::init();
+    // Titre de la fenêtre du terminal (barre des tâches, alt-tab).
+    let _ = ratatui::crossterm::execute!(std::io::stdout(), ratatui::crossterm::terminal::SetTitle("Controller Desktop Switcher"));
+    let mut capture_signal: Option<Instant> = None;
     let result = (|| -> Result<(), String> {
         while !app.quit {
             if app.service_check.is_some() && last_service.elapsed() >= CHECK_REFRESH {
@@ -95,8 +98,18 @@ fn run() -> Result<(), String> {
                 if app.tab == app::Tab::Apps {
                     app.windows = system::open_windows();
                 }
+                app.check_settings_file();
                 last_refresh = Some(Instant::now());
                 changed = true;
+            }
+            // Pendant le choix d'un bouton, le service ignore les raccourcis (signal récrit chaque seconde).
+            if app.capturing() {
+                if capture_signal.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
+                    platform::capture::set(true);
+                    capture_signal = Some(Instant::now());
+                }
+            } else if capture_signal.take().is_some() {
+                platform::capture::set(false);
             }
             for line in journal.drain() {
                 app.push_journal(line);
@@ -122,10 +135,8 @@ fn run() -> Result<(), String> {
                     if k.kind != KeyEventKind::Press {
                         continue;
                     }
-                    if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
-                        break;
-                    }
                     let key = match k.code {
+                        KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Key::Interrupt,
                         KeyCode::Char(c) => Key::Char(c),
                         KeyCode::Up => Key::Up,
                         KeyCode::Down => Key::Down,
@@ -137,6 +148,8 @@ fn run() -> Result<(), String> {
                         KeyCode::BackTab => Key::BackTab,
                         KeyCode::Delete => Key::Delete,
                         KeyCode::Backspace => Key::Backspace,
+                        KeyCode::Home => Key::Home,
+                        KeyCode::End => Key::End,
                         _ => continue,
                     };
                     let was_apps = app.tab == app::Tab::Apps;
@@ -154,6 +167,9 @@ fn run() -> Result<(), String> {
         Ok(())
     })();
     ratatui::restore();
+    if capture_signal.is_some() {
+        platform::capture::set(false);
+    }
     result
 }
 
