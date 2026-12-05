@@ -133,11 +133,17 @@ mod tests {
 
     #[test]
     fn signature_cannot_escape_the_runtime_dir() {
+        // Dossier de session vide et propre au test : sur une vraie machine, /run/user/1000/hypr
+        // contient l'instance Hyprland en cours, que la recherche de secours trouverait.
+        let rt = tmpdir("escape");
         for bad in ["../../etc", "a/b", ".."] {
-            let env =
-                SessionEnv { xdg_runtime_dir: Some("/run/user/1000".into()), hyprland_signature: Some(bad.into()), ..Default::default() };
+            let env = SessionEnv { xdg_runtime_dir: Some(rt.clone()), hyprland_signature: Some(bad.into()), ..Default::default() };
             assert!(candidate_sockets(&env).is_empty(), "{bad}");
         }
+        // Avec une vraie instance présente, elle est proposée, jamais un chemin tiré de la signature.
+        fs::create_dir_all(rt.join("hypr/real")).unwrap();
+        let env = SessionEnv { xdg_runtime_dir: Some(rt.clone()), hyprland_signature: Some("../../etc".into()), ..Default::default() };
+        assert_eq!(candidate_sockets(&env), vec![rt.join("hypr/real/.socket.sock")]);
     }
 
     #[test]
