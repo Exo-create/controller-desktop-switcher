@@ -11,6 +11,8 @@ Installation: see [INSTALL.md](../INSTALL.md).
 
 Open `cds` (Start menu on Windows; type `cds` in a terminal on Omarchy).
 
+`cds` speaks **English or French**: by default it follows your system language (English when it is not French). Settings → Interface → Language changes it at once. It adapts to your terminal: light or dark background, number of colours, and ASCII-only drawing when the terminal cannot show box characters. The mouse works too (see [Mouse](#mouse)).
+
 - The **top bar** shows the version, the service state (`SERVICE ON` / `OFF`) and `UNSAVED CHANGES` when you have changes that are not saved.
 - The **bottom bar** has two parts. On the left, the keys of the current screen (most important first; in a narrow window, descriptions get shorter and the least important keys are hidden behind `…`, but `?` still lists them all). On the right, always in the same place: `Tab tabs   ? help   q quit`. A global key that does nothing right now is dimmed (for example `Tab` while a question is open, or every key while you type a name).
 - `←` / `→` (or `Tab`, `1`–`4`) switch tabs. `↑` / `↓` move in a list, `Home` / `End` jump to its first / last line. `s` saves and applies.
@@ -80,8 +82,11 @@ Settings are grouped in sections. Only the settings that work on your system are
 
 | Section | Setting | Choices |
 | --- | --- | --- |
-| General | Look | Auto (rounded if your font allows it) · Rounded · Square |
-| | Autosave | Off (press `s` to save) · On (saved and applied 1 s after your last change; quitting saves first) |
+| Interface | Language | Auto (system language, English if it is not available) · English · Français |
+| | Colors | Auto (follows a light or dark terminal background) · Dark · Light · Terminal (its 16 colours) · None |
+| | Look | Auto (rounded if your font allows it, ASCII if the terminal is not UTF-8) · Rounded · Square · ASCII |
+| | Mouse | On (click and scroll) · Off (keyboard only; the terminal keeps its own text selection) |
+| General | Autosave | Off (press `s` to save) · On (saved and applied 1 s after your last change; quitting saves first) |
 | | Automatic updates | Off · Ask · Auto, see [Updates](#updates) |
 | Controller | Double-click speed | 150 to 600 ms |
 | | Emergency switch | how long to hold the emergency combo (View + Menu): 1 to 10 s |
@@ -92,6 +97,23 @@ Settings are grouped in sections. Only the settings that work on your system are
 | Windows | Controller reading | XInput (Xbox and compatible, recommended) · Raw Input (PlayStation and other controllers, or if XInput fails in the background) |
 | | Focus assist | Off (recommended) · On (when the app's taskbar button only blinks) |
 | About | Version and help | version, system, installed build, update mode, settings file, user guide, diagnostics |
+
+### Mouse
+
+Where the terminal reports the mouse, you can:
+
+- click a **tab** to open it, and a **row** to select it; a **double click** does what `Enter` does on that row;
+- click a **choice** in the Settings panel to take it, a **checkbox** to tick it, a **button** of a question (`Yes`, `No`, `Quit`…) to press it;
+- click a **command** of the bottom bar (`a add`, `Esc cancel`, `? help`…) instead of pressing its key;
+- scroll lists with the **wheel**.
+
+A click next to an open window does nothing (it never confirms or cancels by surprise); the bottom bar stays clickable. While the mouse is on, most terminals still let you select text with **Shift** held down; Settings → Mouse → Off gives the terminal its own selection back. Hover effects are not used: terminals do not report them reliably. Terminals without mouse reporting (the Linux console, some multiplexers without `set -g mouse on`) simply ignore clicks; the keyboard does everything.
+
+### Language
+
+Settings → Interface → **Language**: Auto, English or Français. Auto uses, in order: on Linux `LANGUAGE` (unless the locale is `C`), `LC_ALL`, `LC_MESSAGES`, `LANG`, then `/etc/locale.conf`; on Windows your preferred display languages. The first one that is English or French wins; anything else gives English. The choice is saved in the settings file (`[interface] language`) and applies at the next screen refresh, without restarting. The command line (`cds status`, `cds --help`, completion) uses the same choice.
+
+Not translated, on purpose: the names of controller buttons (R3, View, D-pad…, printed on the controller), the service log lines (`[OK]`, `[IGNORED]`… shown in Activity and shared in bug reports), the technical detail of a settings-file error (it quotes the file's keys; the sentence around it is translated), a few generic texts of the command-line library (`Usage:`, `Options:`, its own error messages) and the install scripts' output.
 
 ## How "show an app" and "back to the game" behave
 
@@ -190,5 +212,8 @@ With `auto` on Windows, git must reach the repository without asking anything (a
 | `cds update` says git cannot reach the repository | your git access is the one used: try `git fetch` in your clone (SSH key loaded? token still valid?). |
 | `cds update` does not know where your clone is | run `install.sh` / `install.ps1` from your clone once (it records the location). |
 | Something else | `cds report -o report.txt` and send the file. |
-| Boxes or question marks in `cds` | Settings → Look → square (or `NERD_FONTS=0`). |
-| Colours look wrong | `cds` uses true colour when the terminal announces it (`COLORTERM`), otherwise 16 colours. `NO_COLOR=1` turns colours off. |
+| Boxes or question marks in `cds` | Settings → Look → Square, or ASCII (or `NERD_FONTS=0`). |
+| Colours look wrong, or unreadable on a light background | Settings → Colors → Light (or Dark). Auto asks the terminal for its background; some terminals (and tmux without passthrough) do not answer, and dark is then assumed. Terminal uses your theme's 16 colours; `NO_COLOR=1` turns colours off. |
+| I cannot select text with the mouse in `cds` | Hold Shift while selecting, or Settings → Mouse → Off. |
+| Clicks do nothing | Your terminal does not report the mouse (or Mouse is Off in Settings). Use the keyboard; everything works without the mouse. |
+| `cds` is in the wrong language | Settings → Interface → Language. With Auto, check `echo $LANG` (Linux) or Windows display language. |

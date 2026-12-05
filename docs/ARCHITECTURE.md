@@ -32,6 +32,14 @@ controller ──read-only──▶ input ──events──▶ gestures ──a
 
 **Choosing a button.** While the "press a button" step is open, `cds` refreshes a small `capture` file (see `platform::capture`); the service skips recognised gestures while it is fresh (under 3 s), so choosing R3 does not also switch workspace. `cds` reads the button itself, passively, like the service.
 
+## Interface (`cds`)
+
+- `app.rs`: state and every interaction. Keys and mouse clicks go through the same actions (`on_key`, `on_click` → `tracked`); no page handles input on its own.
+- `ui.rs`: pages and windows, assembled from `widgets.rs` (frames, lists with the `›` cursor, checkboxes, dialog buttons, text input, labels, hints, status dots, shortcut rows, the two-part bottom bar). Pages never pick a colour or a symbol.
+- `theme.rs`: semantic styles. Plain text keeps the terminal colour; accents come from a fixed palette in a dark and a light variant (the terminal is asked for its background with `terminal-colorsaurus`, `COLORFGBG` as fallback), a 256-colour fallback, the terminal's 16 colours, or none (`NO_COLOR`). Glyphs are Unicode or ASCII; in ASCII mode a final pass maps any remaining box character, symbol or accented letter to ASCII. Recomputed every frame from the settings.
+- Mouse: while drawing, clickable elements register their area (`widgets::hit`); an open window blocks clicks elsewhere except the bottom bar. The main loop maps a click to `App::on_click`, wheel to ↑/↓, two clicks within 400 ms to a double click. Mouse capture follows the Mouse setting; terminal modes are restored on exit and on panic.
+- `i18n.rs`: Fluent catalogues, language detection and the `t!` macro (see [LOCALIZATION.md](LOCALIZATION.md)).
+
 ## Design decisions
 
 - **Passive input only.** Nothing intercepts input: no exclusive grab, no hook, no virtual device. The game gets every press. The trade-off: users must pick gestures their game does not use, and an emergency combo turns everything off.

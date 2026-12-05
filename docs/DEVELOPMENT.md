@@ -59,3 +59,8 @@ Third-party actions are pinned to commit hashes. Update them deliberately.
 2. Run every check above. Run the relevant hardware checks in [TESTING.md](TESTING.md) and record the results in [RESULTS.md](RESULTS.md).
 3. Commit, then `git tag v<version> && git push origin v<version>`.
 4. CI publishes the release with the Windows installer and the portable zip, for people without git. Everyone else follows `main`: `cds update` rebuilds from its latest commit, on Linux and Windows, whatever the tag.
+
+## Texts and translations
+
+Every text shown by `cds` lives in `crates/tui/locales/en.ftl` and `fr.ftl`, used through `t!("key")`. Add a key to both files (the tests fail otherwise) and read [LOCALIZATION.md](LOCALIZATION.md) for the conventions. Colours and symbols come from `theme.rs` through the components of `widgets.rs`: pages never choose a colour or a glyph themselves. A clickable element registers itself with `widgets::hit` while it is drawn and acts through an existing key or action.
+

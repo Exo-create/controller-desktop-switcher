@@ -14,6 +14,8 @@ The controller is only **listened to**: the game keeps receiving every press exa
 | Gestures: single click, double click, combo (hold + press), triggers | yes | yes |
 | Controllers | anything the kernel exposes as a gamepad (evdev) | XInput (Xbox and XInput-mode pads), or Raw Input (PlayStation and other HID controllers) |
 | Settings window and command line (`cds`, with tab completion) | yes | yes |
+| Languages: English, French (follows the system by default) | yes | yes |
+| Keyboard and mouse in the settings window; light / dark terminals, ASCII fallback | yes | yes |
 | `cds update` with git; updates off, offered, or automatic | yes (automatic still asks for your password) | yes (automatic = silent at sign-in, per user, no admin) |
 | Runs in the background, starts with the session | systemd user service | per-user startup entry |
 | Administrator / root needed | no (only to install the package) | no |
@@ -26,7 +28,7 @@ A safety switch is always available: hold **View + Menu for 3 seconds** to turn 
 - **Windows:** apps only, no workspaces. Windows does not report Share, the Xbox button or back paddles through XInput. Windows may refuse to bring a window to the front from a background program (its taskbar button blinks instead); an opt-in setting allows a workaround. Fullscreen-exclusive games are minimised when another window comes to the front: use borderless windowed mode.
 - **Linux:** workspaces and app focus need **Hyprland**. Other desktops are detected and reported as unsupported; nothing is pretended.
 - **Updates** only need git (your usual access to the repository, wherever it is hosted): the program is rebuilt from your clone, on Linux and on Windows.
-- Hardware verification so far: see [docs/RESULTS.md](docs/RESULTS.md). The Windows version (XInput and Raw Input) is built and unit-tested on Windows by CI, but **has not yet been run with a real controller**.
+- Hardware verification so far: see [docs/RESULTS.md](docs/RESULTS.md). Translating `cds`: [docs/LOCALIZATION.md](docs/LOCALIZATION.md). The Windows version (XInput and Raw Input) is built and unit-tested on Windows by CI, but **has not yet been run with a real controller**.
 
 ## Install
 

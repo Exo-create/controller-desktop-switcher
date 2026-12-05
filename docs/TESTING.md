@@ -42,6 +42,20 @@ cds
 - [ ] 2.12 `Ctrl+C` while choosing a button or typing a name: cds quits at once (asks only about unsaved changes).
 - [ ] 2.13 Two `cds` windows: change a setting and save in one; the other reloads within 2 s ("reloaded"). With an unsaved change in the second one, it warns instead.
 
+## 2b. Language, colours, terminal, mouse
+
+- [ ] L.1 System in French (`LANG=fr_CH.UTF-8 cds`, or French Windows display language): the window is in French (tabs, bottom bar, Settings, questions with `o  Oui`). `LANG=de_DE.UTF-8 cds`: English.
+- [ ] L.2 Settings → Interface → Language → English, then Français: the window changes at once, and after `s` and reopening `cds`, the choice is kept. `cds status` and `cds --help` follow it.
+- [ ] L.3 In French, the bottom bar of the Apps tab at 80 columns: no overlap, `…` when commands are hidden, `Échap` / `Entrée` key names.
+- [ ] T.1 Light terminal theme (for example Omarchy light theme, or a light profile): Colors Auto shows "Auto (Light)"; selection and texts are readable. Dark theme: "Auto (Dark)".
+- [ ] T.2 Colors → Terminal: colours follow your theme; selected row is bold with the `›` cursor. Colors → None: no colours, still usable.
+- [ ] T.3 Look → ASCII: only `+ - |` and letters, accents shown without accents. `LANG=C` in the Linux console (TTY): ASCII by itself.
+- [ ] M.1 Mouse: click each tab; click a row in Shortcuts and Apps; double-click a row in Apps (adds a shortcut); click a choice in Settings; click `a add` in the bottom bar.
+- [ ] M.2 Open a question (`d`): clicking next to it does nothing; clicking `No` closes it; `Esc cancel` in the bottom bar closes it.
+- [ ] M.3 Wheel scrolls Settings and the shortcut list. Settings → Mouse → Off: text can be selected normally; On again: clicks work.
+- [ ] M.4 Quit (`q`) after using the mouse: the shell prompt behaves normally (no stray characters when moving the mouse).
+- [ ] M.5 Paste a command into Apps → `l` (Ctrl+Shift+V): pasted as one line, cursor movable with ←/→.
+
 ## 3. Shortcuts (watch the dashboard log or `journalctl --user -u cds-daemon -f`)
 
 Open two workspaces on the same screen, each with a window.
