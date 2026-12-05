@@ -28,13 +28,15 @@ cds
 - [ ] 2.4 Apps tab (Discord open): `a` lists the open windows, Enter on Discord adds it with a launch command; `l` shows that command.
 - [ ] 2.5 Apps tab: `Enter` on Discord, press a button, pick a gesture: the app shows its shortcut; Shortcuts lists "show Discord".
 - [ ] 2.5b Shortcuts tab: `a`, press the D-pad (up, then try left): it is captured as "D-pad up (BTN_DPAD_UP)"; a double click D-pad up shortcut works. "Last buttons" shows D-pad presses.
-- [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks "Quit Controller Desktop Switcher?" with `s` save and quit, `q` quit without saving, `Esc` cancel.
-- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `Esc` returns to the Dashboard; `Esc` asks to quit; `Esc` cancels. `q` alone never quits.
+- [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks only about the unsaved change: `s` save and quit, `q` quit without saving, `Esc` cancel.
+- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `Esc` returns to the Dashboard; `Esc` asks "Quit Controller Desktop Switcher?"; `Esc` cancels; `Esc` then `q` quits.
+- [ ] 2.7b With nothing unsaved, `q` quits at once from the Dashboard, from Settings, from the help, from a delete question and while choosing a button.
+- [ ] 2.7c Bottom bar: the right part `Tab tabs ? help q quit` stays in the same place on every tab; in a question, `Tab` and `?` are dimmed; while typing a name, all three are dimmed. Make the terminal narrow (about 60 columns): no overlap, no line wrap, `Esc` and the global keys stay visible.
 - [ ] 2.8 Quit dialog with the service running says it keeps running; after quitting, a shortcut still switches workspace. With the service stopped (`t`), the dialog warns.
 - [ ] 2.9 Apps tab, `n` (rename): type a name containing `q`, then `Esc`: the field closes, cds stays open and the name is unchanged.
 - [ ] 2.10 Settings: `Enter` on the double-click delay, `→` twice, `Esc`: the value is back to what it was.
 - [ ] 2.11 Shortcuts: `a`, then press R3 (a workspace shortcut): no workspace switch, R3 is captured. `Esc`: shortcuts work again within 3 s. Same with the controller unplugged: the window says no controller is connected.
-- [ ] 2.12 `Ctrl+C` while choosing a button: the window closes and the quit question appears; `Ctrl+C` again quits.
+- [ ] 2.12 `Ctrl+C` while choosing a button or typing a name: cds quits at once (asks only about unsaved changes).
 - [ ] 2.13 Two `cds` windows: change a setting and save in one; the other reloads within 2 s ("reloaded"). With an unsaved change in the second one, it warns instead.
 
 ## 3. Shortcuts (watch the dashboard log or `journalctl --user -u cds-daemon -f`)
@@ -101,7 +103,7 @@ Linux:
 - [ ] C.4 `cds status`, `cds logs -n 5`, `cds check`, `cds action back_to_game` work.
 - [ ] C.5 `cds update --check` says "Up to date" right after `./install.sh`; after a new commit on `main`, it says "New version available" and `cds update` installs it (password once). No `gh` needed.
 - [ ] C.6 `cds config updates ask`, then open `cds`: when a new commit exists, it asks before installing; answering no opens `cds` normally. With `cds config updates auto`, it installs without the question (password once).
-- [ ] C.6b Settings → Autosave → on: change the double-click delay with `+` several times; about 1 s after the last press, a single "Saved and applied" (one restart). `q` asks to quit (no save question), and quitting saves first. Autosave → off is saved too.
+- [ ] C.6b Settings → Autosave → on: change the double-click delay with `+` several times; about 1 s after the last press, a single "Saved and applied" (one restart). `q` quits at once and saves first (no question). Autosave → off is saved too.
 - [ ] C.7 Settings → `R` → `y`: everything is back to the defaults; `q` without saving keeps the old file.
 
 Windows:

@@ -425,13 +425,14 @@ impl App {
     /// Raccourcis du contexte actuel, pour le pied de page.
     pub fn footer_keys(&self) -> Vec<(&'static str, &'static str)> {
         if self.help {
-            return vec![("any key", "close help")];
+            return vec![("Esc", "close help")];
         }
         match self.confirm {
             Some(Confirm::Quit) if self.dirty() && !self.autosave() => {
                 return vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "cancel")];
             }
-            Some(Confirm::Quit) => return vec![("q", "quit"), ("Esc", "cancel")],
+            // « q quit » est déjà dans les raccourcis globaux.
+            Some(Confirm::Quit) => return vec![("Esc", "cancel")],
             Some(_) => return vec![("y", "yes"), ("n", "no")],
             None => {}
         }
@@ -495,12 +496,43 @@ impl App {
         if self.dirty() {
             keys.push(("s", "save"));
         }
-        keys.extend([("←/→", "tabs"), ("?", "help")]);
         if self.tab != Tab::Dashboard {
             keys.push(("Esc", "back"));
         }
-        keys.push(("q", "quit"));
         keys
+    }
+
+    /// Raccourcis globaux (toujours à la même place, à droite de la barre), avec leur
+    /// disponibilité maintenant : dans un champ de saisie, les lettres s'écrivent ;
+    /// dans une fenêtre ouverte, changer d'onglet ou ouvrir l'aide n'a pas de sens.
+    pub fn global_keys(&self) -> [(&'static str, &'static str, bool); 3] {
+        let typing = self.typing();
+        let modal = typing || self.confirm.is_some() || self.wizard.is_some() || self.app_form.is_some() || self.setting_edit;
+        [("Tab", "tabs", !modal && !self.help), ("?", "help", !modal), ("q", "quit", !typing)]
+    }
+
+    /// Un champ de saisie a le clavier : les lettres (dont q et ?) y sont écrites.
+    pub fn typing(&self) -> bool {
+        matches!(self.app_form, Some(AppForm::Edit { .. })) || matches!(self.wizard, Some(Wizard::Number { .. }))
+    }
+
+    /// Quitter, demandé avec q (ou Ctrl+C) : on ferme tout de suite, sans « êtes-vous sûr ? ».
+    /// Ce qui était ouvert est annulé. Seule exception : des changements non enregistrés sans
+    /// enregistrement automatique ; la question porte alors sur eux (s / q / Échap), et un
+    /// second q quitte sans enregistrer.
+    fn request_quit(&mut self) -> Effect {
+        let already_asked = self.confirm == Some(Confirm::Quit);
+        self.cancel_everything();
+        if !self.dirty() {
+            self.quit = true;
+        } else if self.autosave() {
+            return Effect::SaveAndQuit;
+        } else if already_asked {
+            self.quit = true;
+        } else {
+            self.confirm = Some(Confirm::Quit);
+        }
+        Effect::None
     }
 
     pub fn dirty(&self) -> bool {
@@ -932,13 +964,11 @@ impl App {
                     self.confirm = None;
                     return Effect::SaveAndQuit;
                 }
-                Key::Char('q') | Key::Char('y') | Key::Enter | Key::Interrupt => {
+                // q est traité avant (request_quit) ; Entrée et y confirment aussi.
+                Key::Char('y') | Key::Enter => {
                     self.confirm = None;
-                    if self.dirty() && self.autosave() {
-                        return Effect::SaveAndQuit;
-                    }
-                    if self.dirty() && key == Key::Enter {
-                        // Entrée = choix sûr : ne perd rien.
+                    if self.dirty() {
+                        // Entrée = choix sûr : ne perd rien (et l'enregistrement automatique enregistre).
                         return Effect::SaveAndQuit;
                     }
                     self.quit = true;
@@ -1072,11 +1102,10 @@ impl App {
     }
 
     fn handle_key(&mut self, key: Key) -> Effect {
-        // Ctrl+C : tout ce qui est ouvert est annulé, puis la question « quitter ? ».
-        if key == Key::Interrupt && self.confirm != Some(Confirm::Quit) {
-            self.cancel_everything();
-            self.confirm = Some(Confirm::Quit);
-            return Effect::None;
+        // q (raccourci global) et Ctrl+C quittent partout, sauf dans un champ de saisie pour q.
+        if key == Key::Interrupt || (matches!(key, Key::Char('q' | 'Q')) && !self.typing()) {
+            self.notice = None;
+            return self.request_quit();
         }
         // Une erreur ou un avertissement reste jusqu'à la prochaine touche, qui agit quand même ;
         // Échap, lui, ne fait que la fermer.
@@ -1086,6 +1115,7 @@ impl App {
                 return Effect::None;
             }
         }
+        // Aide ouverte : Échap (ou n'importe quelle autre touche) la ferme.
         if self.help {
             self.help = false;
             return Effect::None;
@@ -1121,10 +1151,6 @@ impl App {
             return Effect::None;
         }
         match key {
-            Key::Char('q') => {
-                self.confirm = Some(Confirm::Quit);
-                return Effect::None;
-            }
             // Échap remonte d'un cran : détails ouverts, puis onglet, puis question « quitter ? ».
             Key::Esc => {
                 if self.setting_more {
@@ -1350,8 +1376,8 @@ impl App {
         lines.extend([
             ("s", "save and apply"),
             ("←/→ Tab 1-4", "switch tab"),
-            ("Esc", "close what is open, then back to the dashboard, then quit"),
-            ("q  Ctrl+C", "quit (asks first; the background service keeps running)"),
+            ("Esc", "close what is open, then back to the dashboard, then asks to quit"),
+            ("q  Ctrl+C", "quit now (asks only about unsaved changes); the background service keeps running"),
         ]);
         lines
     }
@@ -1634,7 +1660,7 @@ mod tests {
         let mut a = app("help");
         a.on_key(Key::Char('?'));
         assert!(a.help);
-        assert_eq!(a.footer_keys(), vec![("any key", "close help")]);
+        assert_eq!(a.footer_keys(), vec![("Esc", "close help")]);
         a.on_key(Key::Char('2'));
         assert!(!a.help);
         assert_eq!(a.tab, Tab::Dashboard, "the closing key does nothing else");
@@ -2000,9 +2026,8 @@ mod tests {
         assert!(!a.autosave_due(Instant::now() + ms(5000)), "value still being adjusted");
         a.on_key(Key::Enter);
         assert!(a.autosave_due(Instant::now() + ms(5000)));
-        a.on_key(Key::Char('q'));
-        assert_eq!(a.footer_keys(), vec![("q", "quit"), ("Esc", "cancel")], "autosave: no save question");
-        assert_eq!(a.on_key(Key::Char('q')), Effect::SaveAndQuit, "quitting saves first");
+        assert_eq!(a.on_key(Key::Char('q')), Effect::SaveAndQuit, "q quits at once, saving first");
+        assert!(a.confirm.is_none(), "autosave: no save question");
         // Désactiver l'enregistrement automatique : ce choix est enregistré lui aussi.
         let mut b = app("autosave3");
         b.config.autosave = true;
@@ -2061,32 +2086,112 @@ mod tests {
     }
 
     #[test]
-    fn quitting_always_asks_and_q_confirms() {
-        let mut a = app("quitflow");
-        assert_eq!(a.on_key(Key::Char('q')), Effect::None);
-        assert!(!a.quit, "q never quits at once");
-        assert_eq!(a.confirm_question(), "Quit Controller Desktop Switcher?");
-        assert_eq!(a.footer_keys(), vec![("q", "quit"), ("Esc", "cancel")]);
+    fn q_quits_at_once_from_anywhere_but_a_field() {
+        // Écran principal, onglet secondaire, aide, fenêtre de confirmation, choix d'un bouton.
+        type Setup = (&'static str, fn(&mut App));
+        let setups: [Setup; 6] = [
+            ("dashboard", |_| {}),
+            ("settings tab", |a| a.tab = Tab::Settings),
+            ("help", |a| a.help = true),
+            ("delete question", |a| {
+                a.tab = Tab::Shortcuts;
+                a.on_key(Key::Char('d'));
+            }),
+            ("choosing a button", |a| {
+                a.tab = Tab::Shortcuts;
+                a.on_key(Key::Char('a'));
+            }),
+            ("value being changed", |a| {
+                select(a, Setting::DoubleClick);
+                a.on_key(Key::Enter);
+                a.on_key(Key::Right);
+            }),
+        ];
+        for (name, setup) in setups {
+            let mut a = app(&format!("qnow{}", name.len()));
+            setup(&mut a);
+            assert_eq!(a.on_key(Key::Char('q')), Effect::None, "{name}");
+            assert!(a.quit && a.confirm.is_none(), "{name}: q quits without a question");
+            assert_eq!(a.config.shortcuts.len(), Config::defaults().shortcuts.len(), "{name}: nothing deleted");
+        }
+        let mut a = app("qupper");
+        a.on_key(Key::Char('Q'));
+        assert!(a.quit, "Shift+Q too");
+    }
+
+    #[test]
+    fn escape_on_the_dashboard_asks_and_q_confirms() {
+        let mut a = app("escquit");
         a.on_key(Key::Esc);
-        assert!(a.confirm.is_none() && !a.quit, "Esc goes back to the application");
+        assert!(!a.quit, "Esc never quits by itself");
+        assert_eq!(a.confirm_question(), "Quit Controller Desktop Switcher?");
+        assert_eq!(a.footer_keys(), vec![("Esc", "cancel")]);
+        assert_eq!(a.global_keys()[2], ("q", "quit", true));
+        a.on_key(Key::Esc);
+        assert!(a.confirm.is_none() && !a.quit, "Esc: back to the application");
+        a.on_key(Key::Esc);
         a.on_key(Key::Char('q'));
-        a.on_key(Key::Char('q'));
-        assert!(a.quit);
-        // Changements non enregistrés : enregistrer et quitter, ou quitter sans enregistrer.
+        assert!(a.quit, "q in the question quits");
+        let mut b = app("escenter");
+        b.on_key(Key::Esc);
+        b.on_key(Key::Enter);
+        assert!(b.quit, "Enter also confirms");
+    }
+
+    #[test]
+    fn unsaved_changes_are_the_only_question_q_asks() {
         let mut b = app("quitdirty");
         b.config.cycle = Cycle::All;
         b.on_key(Key::Char('q'));
+        assert!(!b.quit && b.confirm == Some(Confirm::Quit));
         assert_eq!(b.footer_keys(), vec![("s", "save and quit"), ("q", "quit without saving"), ("Esc", "cancel")]);
         assert_eq!(b.on_key(Key::Char('s')), Effect::SaveAndQuit);
         let mut c = app("quitdirty2");
         c.config.cycle = Cycle::All;
         c.on_key(Key::Char('q'));
         c.on_key(Key::Char('q'));
-        assert!(c.quit && c.dirty(), "q in the question quits without saving");
+        assert!(c.quit && c.dirty(), "q q: quit without saving");
         let mut d = app("quitdirty3");
         d.config.cycle = Cycle::All;
         d.on_key(Key::Char('q'));
         assert_eq!(d.on_key(Key::Enter), Effect::SaveAndQuit, "Enter is the safe choice: nothing lost");
+        let mut e = app("quitdirty4");
+        e.config.cycle = Cycle::All;
+        e.on_key(Key::Char('q'));
+        e.on_key(Key::Esc);
+        assert!(!e.quit && e.confirm.is_none() && e.dirty(), "Esc: stay, changes kept");
+        // Un changement pas encore validé (Entrée) est annulé, il ne compte pas.
+        let mut f = app("quitedit");
+        select(&mut f, Setting::DoubleClick);
+        f.on_key(Key::Enter);
+        f.on_key(Key::Right);
+        f.on_key(Key::Char('q'));
+        assert!(f.quit && !f.dirty());
+    }
+
+    #[test]
+    fn global_keys_follow_what_has_the_keyboard() {
+        let mut a = with_discord("globals");
+        assert_eq!(a.global_keys(), [("Tab", "tabs", true), ("?", "help", true), ("q", "quit", true)]);
+        assert!(!a.footer_keys().iter().any(|(k, _)| ["Tab", "?", "q", "←/→"].contains(k)), "no global key repeated on the left");
+        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char('d'));
+        assert_eq!(a.global_keys(), [("Tab", "tabs", false), ("?", "help", false), ("q", "quit", true)], "dialog");
+        a.on_key(Key::Char('?'));
+        assert!(!a.help, "? does nothing in a dialog");
+        a.on_key(Key::Tab);
+        assert_eq!(a.tab, Tab::Apps, "Tab does not switch behind a dialog");
+        a.on_key(Key::Esc);
+        a.on_key(Key::Char('n'));
+        assert!(a.typing());
+        assert_eq!(a.global_keys(), [("Tab", "tabs", false), ("?", "help", false), ("q", "quit", false)], "typing");
+        a.on_key(Key::Char('?'));
+        a.on_key(Key::Char('Q'));
+        assert!(!a.quit && !a.help);
+        match &a.app_form {
+            Some(AppForm::Edit { text, .. }) => assert!(text.ends_with("?Q"), "typed: {text}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -2123,15 +2228,20 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_cancels_what_is_open_then_asks() {
-        let mut a = app("ctrlc");
+    fn ctrl_c_quits_like_q_even_in_a_field() {
+        let mut a = with_discord("ctrlc");
+        a.saved = a.config.clone();
         a.on_key(Key::Char('2'));
         a.on_key(Key::Char('a'));
         assert!(a.capturing());
         a.on_key(Key::Interrupt);
-        assert!(a.wizard.is_none() && !a.capturing() && a.confirm == Some(Confirm::Quit));
-        a.on_key(Key::Interrupt);
-        assert!(a.quit, "a second Ctrl+C quits");
+        assert!(a.quit && a.wizard.is_none() && !a.capturing());
+        let mut b = with_discord("ctrlcfield");
+        b.saved = b.config.clone();
+        b.on_key(Key::Char('3'));
+        b.on_key(Key::Char('n'));
+        b.on_key(Key::Interrupt);
+        assert!(b.quit, "Ctrl+C is never text");
     }
 
     #[test]

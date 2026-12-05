@@ -12,11 +12,12 @@ Installation: see [INSTALL.md](../INSTALL.md).
 Open `cds` (Start menu on Windows; type `cds` in a terminal on Omarchy).
 
 - The **top bar** shows the version, the service state (`SERVICE ON` / `OFF`) and `UNSAVED CHANGES` when you have changes that are not saved.
-- The **bottom bar** lists only the keys that do something right now. `?` explains the current tab.
+- The **bottom bar** has two parts. On the left, the keys of the current screen (most important first; in a narrow window, descriptions get shorter and the least important keys are hidden behind `…`, but `?` still lists them all). On the right, always in the same place: `Tab tabs   ? help   q quit`. A global key that does nothing right now is dimmed (for example `Tab` while a question is open, or every key while you type a name).
 - `←` / `→` (or `Tab`, `1`–`4`) switch tabs. `↑` / `↓` move in a list, `Home` / `End` jump to its first / last line. `s` saves and applies.
 - `Esc` goes back one step: it closes what is open (help, a question, a field, a value being changed — the change is cancelled), then returns to the Dashboard, then asks to quit.
-- `q` (or `Esc` on the Dashboard, or `Ctrl+C`) asks **Quit Controller Desktop Switcher?** — `q` quits, `Esc` cancels. Nothing quits without this question. While you type a name or a command, `q` and `Esc` belong to the field.
-- Quitting `cds` only closes this window: the **background service keeps running** and your shortcuts keep working. The question says so, or warns you if the service is stopped. To stop the service, use `t` on the Dashboard.
+- `q` quits **at once**, from any screen (whatever was open is cancelled). `Ctrl+C` does the same. The only question it asks is about unsaved changes when autosave is off: `s` save and quit, `q` quit without saving, `Esc` stay. While you type a name or a command, `q` is typed into the field.
+- `Esc` never quits by itself: on the Dashboard it asks **Quit Controller Desktop Switcher?** — `q` quits, `Esc` goes back to the application.
+- Quitting `cds` only closes this window: the **background service keeps running** and your shortcuts keep working. The quit question (from `Esc`) says so, or warns you if the service is stopped. To stop the service, use `t` on the Dashboard.
 - Closing the terminal window itself cannot be intercepted: unsaved changes are then lost. Autosave (Settings) avoids that.
 - If the settings file changes elsewhere (another `cds` window, `cds config …`), `cds` reloads it, or warns you if you have unsaved changes here (saving would replace those other changes).
 

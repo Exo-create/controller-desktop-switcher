@@ -249,7 +249,7 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
     let now = Instant::now();
     let [_, middle, _] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     let Some(n) = app.notice.as_ref().filter(|n| n.visible(now)) else {
-        f.render_widget(Paragraph::new(Line::from(muted(" Press ? for help on this tab."))), middle);
+        // Rien à signaler : ligne vide (l'aide est déjà dans la barre de commandes).
         return;
     };
     let (style, symbol) = match n.level {
@@ -282,33 +282,124 @@ fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
-    let t = th();
-    // Touches utilisables, sur une ligne ou deux : une touche n'est jamais séparée de son action.
-    let width = area.width as usize;
-    let mut lines: Vec<Vec<Span>> = vec![Vec::new()];
-    let mut used = 0;
-    for (k, label) in app.footer_keys() {
-        let len = k.chars().count() + 1 + label.chars().count();
-        if used > 0 && used + 3 + len > width {
-            lines.push(Vec::new());
-            used = 0;
-        }
-        let line = lines.last_mut().expect("at least one line");
-        if used > 0 {
-            line.push(Span::raw("   "));
-            used += 3;
-        }
-        line.push(Span::styled(k, t.accent));
-        line.push(muted(format!(" {label}")));
-        used += len;
-    }
-    lines.truncate(2);
-    let gap = if lines.len() > 1 { 0 } else { 1 };
     let [_, toast, _, keys_area] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(3), Constraint::Length(gap), Constraint::Length(lines.len() as u16)])
-            .areas(area);
+        Layout::vertical([Constraint::Length(1), Constraint::Length(3), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     draw_toast(f, app, toast);
-    f.render_widget(Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>()), keys_area);
+    let bar = command_bar(&app.footer_keys(), &app.global_keys(), area.width as usize);
+    f.render_widget(Paragraph::new(bar), keys_area);
+}
+
+/// Espace entre deux commandes, et écart minimal entre les deux zones de la barre.
+const KEY_GAP: usize = 3;
+const ZONE_GAP: usize = 4;
+
+/// Description raccourcie quand la place manque.
+fn short_label(label: &str) -> &str {
+    match label {
+        "stop service" => "stop",
+        "restart service" => "restart",
+        "start service" => "start",
+        "add shortcut" => "shortcut",
+        "add app" => "add",
+        "remove shortcut" => "remove",
+        "launch command" => "launch",
+        "when pressed again" => "again",
+        "delete app" => "delete",
+        "hide details" => "hide",
+        "reset all" => "reset",
+        "save and quit" => "save",
+        "quit without saving" => "don't save",
+        "press a button" => "press",
+        "close help" => "close",
+        other => other,
+    }
+}
+
+/// Barre de commandes sur une ligne : à gauche les commandes de l'écran (par ordre
+/// d'importance), à droite les raccourcis globaux, toujours au même endroit et plus discrets.
+/// Quand la place manque : descriptions raccourcies, puis commandes les moins importantes
+/// cachées (« … » ; l'aide les liste toutes), puis raccourcis globaux réduits à leurs touches.
+/// `Esc` n'est jamais caché : c'est la sortie. Les deux zones ne se chevauchent jamais.
+pub(crate) fn command_bar(
+    context: &[(&'static str, &'static str)],
+    globals: &[(&'static str, &'static str, bool)],
+    width: usize,
+) -> Line<'static> {
+    let t = th();
+    let room = width.saturating_sub(2); // une colonne de marge de chaque côté
+    let item_w = |k: &str, l: &str| k.chars().count() + if l.is_empty() { 0 } else { 1 + l.chars().count() };
+    let row_w = |items: &[(&str, &str)]| items.iter().map(|(k, l)| item_w(k, l)).sum::<usize>() + KEY_GAP * items.len().saturating_sub(1);
+    let global_items = |full: bool| globals.iter().map(|&(k, l, _)| (k, if full { l } else { "" })).collect::<Vec<_>>();
+
+    // Ensembles de commandes de plus en plus petits : on retire la dernière qui n'est pas Esc.
+    let mut subsets = vec![(0..context.len()).collect::<Vec<_>>()];
+    while let Some(last) = subsets.last() {
+        let Some(pos) = last.iter().rposition(|&i| context[i].0 != "Esc") else { break };
+        let mut next = last.clone();
+        next.remove(pos);
+        subsets.push(next);
+    }
+    let mut choice = None;
+    'search: for (full_globals, short, min_kept) in [(true, false, usize::MAX), (true, true, usize::MAX), (true, true, 2), (false, true, 0)]
+    {
+        let gw = row_w(&global_items(full_globals));
+        for kept in &subsets {
+            if min_kept != usize::MAX && kept.len() < min_kept.min(context.len()) {
+                break;
+            }
+            if min_kept == usize::MAX && kept.len() < context.len() {
+                break;
+            }
+            let items: Vec<(&str, &str)> =
+                kept.iter().map(|&i| (context[i].0, if short { short_label(context[i].1) } else { context[i].1 })).collect();
+            let hidden = kept.len() < context.len();
+            let cw = row_w(&items)
+                + match (hidden, items.is_empty()) {
+                    (false, _) => 0,
+                    (true, true) => 1,
+                    (true, false) => KEY_GAP + 1,
+                };
+            let gap = if items.is_empty() && !hidden { 0 } else { ZONE_GAP };
+            if cw + gap + gw <= room {
+                choice = Some((items, hidden, full_globals, cw, gw));
+                break 'search;
+            }
+        }
+    }
+    let mut spans = vec![Span::raw(" ")];
+    let Some((items, hidden, full_globals, cw, gw)) = choice else {
+        // Trop étroit même pour les touches globales seules : on coupe, sans déborder.
+        let keys: String = globals.iter().map(|g| g.0).collect::<Vec<_>>().join(" ");
+        spans.push(Span::styled(keys.chars().take(room).collect::<String>(), t.muted.add_modifier(ratatui::style::Modifier::BOLD)));
+        return Line::from(spans);
+    };
+    for (n, (k, l)) in items.iter().enumerate() {
+        if n > 0 {
+            spans.push(Span::raw(" ".repeat(KEY_GAP)));
+        }
+        spans.push(Span::styled(k.to_string(), t.accent));
+        spans.push(Span::raw(format!(" {l}")));
+    }
+    if hidden {
+        if !items.is_empty() {
+            spans.push(Span::raw(" ".repeat(KEY_GAP)));
+        }
+        spans.push(muted("…"));
+    }
+    spans.push(Span::raw(" ".repeat(room - cw - gw)));
+    let off = t.muted.add_modifier(ratatui::style::Modifier::DIM);
+    for (n, &(k, l, on)) in globals.iter().enumerate() {
+        if n > 0 {
+            spans.push(Span::raw(" ".repeat(KEY_GAP)));
+        }
+        let (key_style, label_style) = if on { (t.muted.add_modifier(ratatui::style::Modifier::BOLD), t.muted) } else { (off, off) };
+        spans.push(Span::styled(k.to_string(), key_style));
+        if full_globals {
+            spans.push(Span::styled(format!(" {l}"), label_style));
+        }
+    }
+    spans.push(Span::raw(" "));
+    Line::from(spans)
 }
 
 /// Ligne du journal : horodatage en gris, étiquette colorée, reste en couleur normale.
@@ -1299,7 +1390,83 @@ mod tests {
         let text: String = (0..buf.area.height)
             .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n")
             .collect();
-        assert!(text.contains("x remove shortcut") && text.contains("? help") && text.contains("q quit"), "{text}");
+        let bar = text.lines().last().unwrap();
+        assert!(bar.contains("x remove") && bar.trim_end().ends_with("Tab tabs   ? help   q quit"), "{text}");
+    }
+
+    fn bar_text(line: &Line) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    const GLOBALS: [(&str, &str, bool); 3] = [("Tab", "tabs", true), ("?", "help", true), ("q", "quit", true)];
+    const APPS: [(&str, &str); 9] = [
+        ("Enter", "add shortcut"),
+        ("a", "add app"),
+        ("e", "disable"),
+        ("x", "remove shortcut"),
+        ("n", "rename"),
+        ("l", "launch command"),
+        ("f", "when pressed again"),
+        ("d", "delete app"),
+        ("Esc", "back"),
+    ];
+
+    #[test]
+    fn global_keys_stay_on_the_right_at_every_width() {
+        for width in [140usize, 110, 90, 70, 50, 40, 30] {
+            let text = bar_text(&command_bar(&APPS, &GLOBALS, width));
+            assert!(text.chars().count() <= width, "no overflow at {width}: {text:?}");
+            assert!(text.contains('q') && text.contains('?') && text.contains("Tab"), "globals kept at {width}: {text:?}");
+            assert!(text.contains("Esc"), "the way out is never hidden at {width}: {text:?}");
+            if width >= 70 {
+                assert!(text.ends_with("Tab tabs   ? help   q quit "), "right-aligned at {width}: {text:?}");
+                assert_eq!(text.chars().count(), width, "{text:?}");
+            }
+        }
+        let wide = bar_text(&command_bar(&APPS, &GLOBALS, 180));
+        assert!(wide.contains("Enter add shortcut") && wide.contains("f when pressed again") && !wide.contains('…'), "{wide:?}");
+        let medium = bar_text(&command_bar(&APPS, &GLOBALS, 140));
+        assert!(
+            medium.contains("x remove ") && medium.contains("f again") && !medium.contains('…'),
+            "shortened descriptions first: {medium:?}"
+        );
+        let usual = bar_text(&command_bar(&APPS, &GLOBALS, 110));
+        assert!(
+            usual.contains("x remove ") && usual.contains("Esc back") && usual.contains('…') && !usual.contains("d delete"),
+            "{usual:?}"
+        );
+        let narrow = bar_text(&command_bar(&APPS, &GLOBALS, 60));
+        assert!(
+            narrow.starts_with(" Enter shortcut") && narrow.contains('…') && !narrow.contains("delete"),
+            "most important first: {narrow:?}"
+        );
+        let tiny = bar_text(&command_bar(&APPS, &GLOBALS, 30));
+        assert!(tiny.trim_end().ends_with("Tab   ?   q"), "keys only when very narrow: {tiny:?}");
+        let mini = bar_text(&command_bar(&APPS, &GLOBALS, 8));
+        assert!(mini.chars().count() <= 8, "{mini:?}");
+    }
+
+    #[test]
+    fn contextual_and_global_zones_never_overlap() {
+        for width in 0..200usize {
+            let text = bar_text(&command_bar(&APPS, &GLOBALS, width));
+            assert!(text.chars().count() <= width.max(1), "{width}: {text:?}");
+            if let Some(start) = text.find("Tab") {
+                let left = &text[..start];
+                assert!(left.trim_end().is_empty() || left.ends_with("    "), "gap before globals at {width}: {text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_global_keys_are_dimmed_in_place() {
+        let off = [("Tab", "tabs", false), ("?", "help", false), ("q", "quit", true)];
+        let line = command_bar(&[("Esc", "cancel")], &off, 100);
+        let tab = line.spans.iter().find(|s| s.content == "Tab").unwrap();
+        let q = line.spans.iter().find(|s| s.content == "q").unwrap();
+        assert!(tab.style.add_modifier.contains(ratatui::style::Modifier::DIM));
+        assert!(!q.style.add_modifier.contains(ratatui::style::Modifier::DIM));
+        assert!(bar_text(&line).ends_with("Tab tabs   ? help   q quit "), "same place");
     }
 
     #[test]
@@ -1308,11 +1475,16 @@ mod tests {
         a.service = ServiceState::Running;
         a.on_key(Key::Char('q'));
         let s = screen(&a);
+        assert!(s.is_empty() || a.quit, "q quits at once");
+        let mut a = app();
+        a.service = ServiceState::Running;
+        a.on_key(Key::Esc);
+        let s = screen(&a);
         assert!(s.contains("Quit Controller Desktop Switcher?") && s.contains("keeps running") && s.contains("q quit"), "{s}");
         a.on_key(Key::Esc);
         a.service = ServiceState::Stopped;
         a.config.cycle = config::Cycle::All;
-        a.on_key(Key::Char('q'));
+        a.on_key(Key::Esc);
         let s = screen(&a);
         assert!(s.contains("is stopped") && s.contains("unsaved changes") && s.contains("s save and quit"), "{s}");
     }
@@ -1331,7 +1503,7 @@ mod tests {
     fn a_popup_grows_when_a_sentence_wraps() {
         let mut a = app();
         a.service = ServiceState::Running;
-        a.on_key(Key::Char('q'));
+        a.on_key(Key::Esc);
         let s = screen(&a);
         // La ligne des touches est dans la fenêtre (et pas seulement en bas de l'écran).
         assert!(s.matches("q quit").count() >= 2, "{s}");
@@ -1484,7 +1656,7 @@ mod preview {
         show(&a);
         a.windows_mode = false;
         a.on_key(Key::Char('1'));
-        a.on_key(Key::Char('q'));
+        a.on_key(Key::Esc);
         show(&a);
         a.on_key(Key::Esc);
         a.on_key(Key::Char('2'));
