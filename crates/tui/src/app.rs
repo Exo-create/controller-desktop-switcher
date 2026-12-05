@@ -985,6 +985,14 @@ impl App {
     // ---- confirmations -------------------------------------------------
 
     /// Raccourcis qui affichent l'application `index`.
+    /// Le service n'a pas pu être mis en pause pendant le choix d'un bouton : le dire.
+    pub fn capture_failed(&mut self, detail: &str) {
+        self.notify(
+            Level::Warning,
+            format!("Your existing shortcuts could not be paused ({detail}): pressing one of their buttons now also triggers it."),
+        );
+    }
+
     /// Indices (dans `config.shortcuts`) des raccourcis qui montrent cette app.
     pub fn app_shortcuts(&self, index: usize) -> Vec<usize> {
         (0..self.config.shortcuts.len()).filter(|&k| self.config.shortcuts[k].action == Action::FocusApp(index)).collect()
@@ -2394,6 +2402,18 @@ mod tests {
         assert_eq!(single.len(), 1);
         assert!(single[0].contains("\"B ×2 → show Discord\"") && !single[0].contains('#'), "{single:?}");
         assert!(a.conflicts_of(index("B ×2"))[0].contains("\"B → show Discord\" waits"));
+    }
+
+    #[test]
+    fn a_failed_pause_is_announced() {
+        let mut a = app("capturefail");
+        a.on_key(Key::Char('2'));
+        a.on_key(Key::Char('a'));
+        a.capture_failed("cannot write /run/x");
+        let n = a.notice.as_ref().unwrap();
+        assert_eq!(n.level, Level::Warning);
+        assert!(n.text.contains("could not be paused") && n.text.contains("/run/x"));
+        assert!(a.capturing(), "the choice goes on: the user decides");
     }
 
     #[test]

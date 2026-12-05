@@ -28,13 +28,19 @@ mod auto {
     }
 
     fn log(line: &str) {
-        if let Some(path) = platform::log_path(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref()) {
-            platform::FileLog::open(&path).line(&format!("[updates] {line}"));
-        }
+        super::log(&format!("[updates] {line}"));
     }
 
+    /// Mise à jour automatique voulue ? Réglages illisibles : non (sans risque), mais on le note.
     pub fn wanted() -> bool {
-        config::platform_path().and_then(|p| config::load(&p).ok()).is_some_and(|l| l.config.updates == config::UpdateMode::Auto)
+        let Some(path) = config::platform_path() else { return false };
+        match config::load(&path) {
+            Ok(l) => l.config.updates == config::UpdateMode::Auto,
+            Err(e) => {
+                log(&format!("automatic update skipped: the settings file has an error ({e})"));
+                false
+            }
+        }
     }
 
     pub fn run() {
@@ -68,11 +74,29 @@ mod auto {
     }
 }
 
+/// Journal du service (`%LOCALAPPDATA%\controller-desktop-switcher\cds-daemon.log`) : ce lanceur
+/// n'a pas de fenêtre, c'est le seul endroit où dire qu'il a échoué (`cds` et `cds report` le lisent).
+#[cfg(windows)]
+fn log(line: &str) {
+    if let Some(path) = platform::log_path(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref()) {
+        platform::FileLog::open(&path).line(line);
+    }
+}
+
 #[cfg(windows)]
 fn main() {
-    let Ok(me) = std::env::current_exe() else { return };
+    let me = match std::env::current_exe() {
+        Ok(me) => me,
+        Err(e) => {
+            log(&format!("[FAILED] cds-service: cannot find its own location, the service was not started: {e}"));
+            return;
+        }
+    };
     if !platform::is_running() {
-        let _ = platform::spawn_background(&platform::sibling_exe(&me, "cds-daemon"));
+        let daemon = platform::sibling_exe(&me, "cds-daemon");
+        if let Err(e) = platform::spawn_background(&daemon) {
+            log(&format!("[FAILED] cds-service: cannot start {}: {e}", daemon.display()));
+        }
     }
     // Le service tourne déjà : la vérification (et un éventuel nouvel essai) ne le retarde pas.
     if auto::wanted() {

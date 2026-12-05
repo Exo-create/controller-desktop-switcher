@@ -36,17 +36,24 @@ pub fn active() -> bool {
     path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()).is_some_and(|m| fresh(m, SystemTime::now()))
 }
 
-/// Interface : allume (et rafraîchit) ou éteint le signal. Les erreurs sont sans gravité :
-/// au pire, les raccourcis existants restent actifs pendant le choix.
-pub fn set(on: bool) {
-    let Some(file) = path() else { return };
+/// Interface : allume (et rafraîchit) ou éteint le signal. Une erreur veut dire que les
+/// raccourcis existants restent actifs pendant le choix : l'interface doit le dire.
+pub fn set(on: bool) -> Result<(), String> {
+    let file = path().ok_or("no folder for the signal (XDG_RUNTIME_DIR, HOME or LOCALAPPDATA is not set)")?;
+    set_at(&file, on)
+}
+
+fn set_at(file: &Path, on: bool) -> Result<(), String> {
     if on {
         if let Some(dir) = file.parent() {
-            let _ = create_private_dir(dir);
+            create_private_dir(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        let _ = std::fs::write(&file, b"cds is waiting for a controller button\n");
+        std::fs::write(file, b"cds is waiting for a controller button\n").map_err(|e| format!("cannot write {}: {e}", file.display()))
     } else {
-        let _ = std::fs::remove_file(&file);
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot remove {}: {e}", file.display())),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -64,6 +71,25 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signal_that_cannot_be_written_is_reported() {
+        let base = std::env::temp_dir().join(format!("cds-capture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // Un fichier à la place du dossier : impossible d'écrire dedans.
+        let blocker = base.join("blocker");
+        std::fs::write(&blocker, b"").unwrap();
+        let err = set_at(&blocker.join("controller-desktop-switcher").join(FILE), true).unwrap_err();
+        assert!(err.contains("cannot create"), "{err}");
+        // Normal case, then removing twice is not an error.
+        let good = base.join("ok").join(FILE);
+        set_at(&good, true).unwrap();
+        assert!(good.exists());
+        set_at(&good, false).unwrap();
+        set_at(&good, false).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_stale_signal_never_blocks_the_service() {

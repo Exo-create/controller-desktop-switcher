@@ -105,11 +105,18 @@ fn run() -> Result<(), String> {
             // Pendant le choix d'un bouton, le service ignore les raccourcis (signal récrit chaque seconde).
             if app.capturing() {
                 if capture_signal.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
-                    platform::capture::set(true);
+                    let first = capture_signal.is_none();
+                    if let Err(e) = platform::capture::set(true) {
+                        // Une fois par choix : sans le signal, un appui peut aussi déclencher un raccourci.
+                        if first {
+                            app.capture_failed(&e);
+                        }
+                    }
                     capture_signal = Some(Instant::now());
                 }
             } else if capture_signal.take().is_some() {
-                platform::capture::set(false);
+                // Échec sans conséquence : le signal expire seul en 3 s.
+                let _ = platform::capture::set(false);
             }
             for line in journal.drain() {
                 app.push_journal(line);
@@ -168,7 +175,7 @@ fn run() -> Result<(), String> {
     })();
     ratatui::restore();
     if capture_signal.is_some() {
-        platform::capture::set(false);
+        let _ = platform::capture::set(false);
     }
     result
 }
