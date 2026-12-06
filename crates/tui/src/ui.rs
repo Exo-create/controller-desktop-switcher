@@ -789,7 +789,9 @@ fn tone_style(tone: crate::output::Tone) -> Style {
         Tone::Warn => t.warn,
         Tone::Bad => t.bad,
         Tone::Dim => t.muted,
-        Tone::Heading => t.title,
+        // Titre : gras, couleur du texte. Jamais la couleur des commandes (avec le thème du
+        // terminal, titres et accent sont la même couleur), comme en ligne de commande.
+        Tone::Heading => Style::new().add_modifier(Modifier::BOLD),
         Tone::Command => t.accent.add_modifier(Modifier::BOLD),
         Tone::Required => t.warn.add_modifier(Modifier::BOLD),
         Tone::Optional => t.ok,
@@ -863,11 +865,9 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
     // Liste : rangées utiles (titres de groupes quand rien n'est tapé) ; elle a la priorité,
     // la sortie garde au moins 4 lignes.
     let headings = c.input.text.is_empty();
-    let row_count = if show_list {
-        c.entries.len() + if headings { c.entries.iter().map(|e| e.group).collect::<std::collections::BTreeSet<_>>().len() } else { 0 }
-    } else {
-        0
-    };
+    // Chaque groupe : son titre, et une ligne vide avant (sauf le premier).
+    let groups = if headings { c.entries.iter().map(|e| e.group).collect::<std::collections::BTreeSet<_>>().len() } else { 0 };
+    let row_count = if show_list { c.entries.len() + (2 * groups).saturating_sub(1) } else { 0 };
     // Un résultat à lire : la liste n'en prend que la moitié.
     let room = area.height.saturating_sub(3 + 4);
     let cap = if c.output.is_empty() { room } else { room / 2 };
@@ -888,11 +888,28 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
         let mut group = None;
         for (i, e) in c.entries.iter().enumerate() {
             if headings && group != Some(e.group) {
+                if group.is_some() {
+                    rows.push((None, Line::default()));
+                }
                 group = Some(e.group);
-                rows.push((None, Line::from(Span::styled(format!(" {}", e.group.title()), t.title))));
+                // Titre de groupe : gras, couleur du texte, suivi d'un trait discret jusqu'au bord.
+                let title = format!(" {} ", e.group.title());
+                let rule = g().rule.repeat(list_inner_w.saturating_sub(title.chars().count()));
+                rows.push((None, Line::from(vec![Span::styled(title, tone_style(crate::output::Tone::Heading)), muted(rule)])));
             }
-            let selected = i == c.sel && c.focused;
-            let style = if selected { t.selected } else { Style::new() };
+            // Sélection toujours visible (avec ou sans le focus, la molette la déplace aussi).
+            let selected = i == c.sel;
+            // Thème sans fond de sélection (couleurs du terminal) : barre inversée d'une seule
+            // couleur, sinon la ligne choisie ne se distingue que par « ▶ ».
+            let bar = selected && t.selected.bg.is_none();
+            let style = if bar {
+                Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+            } else if selected {
+                t.selected
+            } else {
+                Style::new()
+            };
+            let tone_or_bar = |s: Style| if bar { style } else { s.patch(style) };
             let marker = if selected { format!("{} ", g().cursor) } else { "  ".to_string() };
             // Forme trop longue : coupée avec « … » (le détail la montre en entier).
             let form: String = if e.form.chars().count() > width.saturating_sub(1) {
@@ -901,13 +918,16 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
                 e.form.clone()
             };
             // Forme colorée : commande, <obligatoire>, [facultatif] ; complétée jusqu'à la colonne.
-            let mut spans = vec![Span::styled(format!(" {marker}"), t.accent.patch(style))];
+            let mut spans = vec![Span::raw(" "), Span::styled(marker, tone_or_bar(t.accent))];
             let used = form.chars().count();
             for (tone, text) in crate::console::form_spans(&form) {
-                spans.push(Span::styled(text, tone_style(tone).patch(style)));
+                spans.push(Span::styled(text, tone_or_bar(tone_style(tone))));
             }
             spans.push(Span::styled(" ".repeat(width.saturating_sub(used)), style));
-            spans.push(Span::styled(e.help.clone(), t.muted.patch(style)));
+            // La barre va jusqu'au bord : description complétée par des espaces.
+            let help_room = list_inner_w.saturating_sub(1 + 2 + width);
+            let help = if bar { format!("{:<help_room$}", e.help) } else { e.help.clone() };
+            spans.push(Span::styled(help, tone_or_bar(t.muted)));
             rows.push((Some(i), Line::from(spans)));
         }
     }
@@ -1785,6 +1805,40 @@ mod tests {
         assert_eq!(a.tab, Tab::Console);
         assert_eq!(a.console.history.entries.last().map(String::as_str), Some("config show"));
         a.console.shutdown();
+    }
+
+    #[test]
+    fn console_list_shows_the_choice_and_its_groups() {
+        let mut a = app();
+        a.on_key(Key::Char('5'));
+        a.on_key(Key::Down);
+        a.on_key(Key::Down);
+        assert!(!a.console.focused, "arrows choose without giving the focus");
+        let s = screen(&a);
+        let rows: Vec<&str> = s.lines().collect();
+        let chosen = rows.iter().find(|l| l.contains("▶ stop")).unwrap_or_else(|| panic!("the chosen command is marked\n{s}"));
+        assert!(chosen.contains("Stop the background service"), "{chosen}");
+        // Un groupe : ligne vide, puis son titre suivi d'un trait.
+        let at = rows.iter().position(|l| l.contains(" Diagnostics ─")).unwrap_or_else(|| panic!("heading with a rule\n{s}"));
+        assert!(
+            rows[at - 1].split('│').nth(1).is_some_and(|cell| !cell.chars().any(char::is_alphanumeric)),
+            "blank line before the group\n{s}"
+        );
+        // Titres et commandes : jamais le même style (avec le thème du terminal, titre = accent).
+        let buf = render(&a);
+        let find = |text: &str| {
+            (0..buf.area.height)
+                .find_map(|y| {
+                    let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect();
+                    line.find(text).map(|byte| (line[..byte].chars().count() as u16, y))
+                })
+                .unwrap()
+        };
+        let (hx, hy) = find(" Diagnostics ─");
+        let (cx, cy) = find("check ");
+        assert_ne!(buf[(hx + 1, hy)].fg, buf[(cx, cy)].fg, "a group title does not look like a command");
+        a.on_key(Key::Enter);
+        assert!(a.console.focused && a.console.selected().is_some_and(|e| e.form == "stop"), "Enter keeps the chosen command");
     }
 
     #[test]

@@ -756,6 +756,7 @@ impl App {
                 Some(job) if job.cancellable => keys.push(("Esc", t!("hint-stop"))),
                 Some(_) => {}
                 None if !self.console.focused => {
+                    keys.push(("↑/↓", t!("hint-choose")));
                     keys.push(("Enter", t!("hint-type-command")));
                     keys.push(("PgUp/PgDn", t!("hint-scroll")));
                 }
@@ -1920,11 +1921,16 @@ impl App {
             Tab::Console => match key {
                 Key::Enter | Key::Char('i') => {
                     self.console.focused = true;
-                    self.console.refresh();
+                    // Commande déjà choisie avec ↑/↓ (ou la molette) : elle reste choisie.
+                    if !self.console.moved {
+                        self.console.refresh();
+                    }
                 }
-                Key::Up => self.console.scroll_by(1),
+                // ↑/↓ choisissent dans la liste, comme dans les autres onglets ; PgUp/PgDn et la
+                // molette sur les résultats les font défiler.
+                Key::Up => self.console.select(false),
                 Key::PageUp => self.console.scroll_by(10),
-                Key::Down => self.console.scroll_by(-1),
+                Key::Down => self.console.select(true),
                 Key::PageDown => self.console.scroll_by(-10),
                 _ => {}
             },

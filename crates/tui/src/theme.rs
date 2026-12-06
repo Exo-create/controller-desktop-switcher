@@ -385,6 +385,8 @@ pub struct Glyphs {
     pub spinner: &'static [&'static str],
     /// Barre verticale de la notification.
     pub bar: &'static str,
+    /// Trait horizontal (après un titre de groupe).
+    pub rule: &'static str,
 }
 
 const UNICODE: Glyphs = Glyphs {
@@ -405,6 +407,7 @@ const UNICODE: Glyphs = Glyphs {
     left_right: "←/→",
     spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
     bar: "▌",
+    rule: "─",
 };
 
 const ASCII: Glyphs = Glyphs {
@@ -425,6 +428,7 @@ const ASCII: Glyphs = Glyphs {
     left_right: "Left/Right",
     spinner: &["|", "/", "-", "\\"],
     bar: "|",
+    rule: "-",
 };
 
 impl Glyphs {

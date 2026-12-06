@@ -124,7 +124,7 @@ Install from your clone (INSTALL.md): `git clone …`, `cd controller-desktop-sw
 
 ## K. Console
 
-- [ ] K.1 `5`, `Tab` or the arrows reach the Console without focus: digits, `Tab`, `←`/`→` still change tab. `Enter` (or a click on the command line) gives it the focus; `:` from any tab arrives with the focus. `Esc` empties the line, then gives the focus back.
+- [ ] K.1 `5`, `Tab` or the arrows reach the Console without focus: digits, `Tab`, `←`/`→` still change tab. `↑`/`↓` move the highlight bar in the list (visible without focus too), the wheel over the list as well; `Enter` (or a click on the command line) gives it the focus and keeps that command; `:` from any tab arrives with the focus. Group titles (bold, text colour, followed by a line) never have the commands' colour, with Terminal theme on or off. `Esc` empties the line, then gives the focus back.
 - [ ] K.2 With nothing typed: every command, grouped, recent ones first, each with its form (`logs [-f] [-n N]`, `config ›`); the Details panel shows parameters, values, what it changes and an example.
 - [ ] K.3 Type `lo`: the list narrows to `logs`, "gs" in grey; `Tab` gives `logs `, then its options are offered. `Enter` on `con` shows `config`'s subcommands; `↓` `Enter` on `show` runs it.
 - [ ] K.3b Run `config show`: a bar appears on the right of the results; the wheel over them, or `PgUp`/`PgDn`, scrolls them; the wheel over the list moves in it; over Details, scrolls it.
