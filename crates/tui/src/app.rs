@@ -718,6 +718,9 @@ impl App {
                         keys.push(("Tab", t!("hint-complete")));
                     }
                     keys.push(("Enter", t!("hint-run")));
+                    if !self.console.output.is_empty() {
+                        keys.push(("PgUp/PgDn", t!("hint-scroll")));
+                    }
                     keys.push(("?", t!("hint-help")));
                     keys.push(("Esc", if self.console.input.text.is_empty() { t!("hint-leave-line") } else { t!("hint-clear") }));
                 }
@@ -1929,11 +1932,19 @@ impl App {
     }
 
     /// Aide de l'onglet en cours : (touche, explication).
-    /// Molette : fait défiler la sortie de la console, ailleurs comme ↑ / ↓.
-    pub fn on_wheel(&mut self, up: bool) -> Effect {
-        if self.tab == Tab::Console && self.confirm.is_none() {
+    /// Molette : dans la console, fait défiler la zone sous le pointeur (résultats, liste
+    /// des commandes, détail) ; ailleurs comme ↑ / ↓.
+    pub fn on_wheel(&mut self, up: bool, zone: Option<crate::widgets::Wheel>) -> Effect {
+        use crate::widgets::Wheel;
+        if self.tab == Tab::Console && self.confirm.is_none() && self.wizard.is_none() {
             let c = &mut self.console;
-            c.scroll = if up { (c.scroll + 3).min(c.output.len().saturating_sub(1)) } else { c.scroll.saturating_sub(3) };
+            match zone {
+                Some(Wheel::ConsoleList) => c.select(!up),
+                Some(Wheel::ConsoleDetails) => {
+                    c.detail_scroll = if up { c.detail_scroll.saturating_sub(2) } else { c.detail_scroll + 2 };
+                }
+                _ => c.scroll = if up { (c.scroll + 3).min(c.output.len().saturating_sub(1)) } else { c.scroll.saturating_sub(3) },
+            }
             return Effect::None;
         }
         self.on_key(if up { Key::Up } else { Key::Down })

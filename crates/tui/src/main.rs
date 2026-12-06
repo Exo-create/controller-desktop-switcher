@@ -189,8 +189,8 @@ fn run() -> Result<(), String> {
                                 last_click = if double { None } else { Some((now, m.column, m.row)) };
                                 hits.find(m.column, m.row).map(|click| app.on_click(click, double))
                             }
-                            MouseEventKind::ScrollUp => Some(app.on_wheel(true)),
-                            MouseEventKind::ScrollDown => Some(app.on_wheel(false)),
+                            MouseEventKind::ScrollUp => Some(app.on_wheel(true, hits.wheel_at(m.column, m.row))),
+                            MouseEventKind::ScrollDown => Some(app.on_wheel(false, hits.wheel_at(m.column, m.row))),
                             _ => None,
                         }
                     }

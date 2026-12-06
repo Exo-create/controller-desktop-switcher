@@ -120,6 +120,7 @@ Install from your clone (INSTALL.md): `git clone …`, `cd controller-desktop-sw
 - [ ] K.1 `5`, `Tab` or the arrows reach the Console without focus: digits, `Tab`, `←`/`→` still change tab. `Enter` (or a click on the command line) gives it the focus; `:` from any tab arrives with the focus. `Esc` empties the line, then gives the focus back.
 - [ ] K.2 With nothing typed: every command, grouped, recent ones first, each with its form (`logs [-f] [-n N]`, `config ›`); the Details panel shows parameters, values, what it changes and an example.
 - [ ] K.3 Type `lo`: the list narrows to `logs`, "gs" in grey; `Tab` gives `logs `, then its options are offered. `Enter` on `con` shows `config`'s subcommands; `↓` `Enter` on `show` runs it.
+- [ ] K.3b Run `config show`: a bar appears on the right of the results; the wheel over them, or `PgUp`/`PgDn`, scrolls them; the wheel over the list moves in it; over Details, scrolls it.
 - [ ] K.4 `status`, `check`, `config show` print the same lines as `cds status`, `cds check`, `cds config show` in a terminal.
 - [ ] K.5 `logs -f`: new service lines appear while you use a shortcut; `Esc` stops it ("Stopped."), no `journalctl` process is left (`pgrep journalctl`).
 - [ ] K.6 `config reset` asks first; `n` runs nothing. `update` with a new version: cds steps aside, the password is asked in the terminal, then the new cds opens.

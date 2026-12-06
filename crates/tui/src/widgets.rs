@@ -36,6 +36,14 @@ pub enum Click {
     ConsoleInput,
 }
 
+/// Zone que fait défiler la molette (sinon elle fait ↑ / ↓).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wheel {
+    ConsoleOutput,
+    ConsoleList,
+    ConsoleDetails,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
     Shortcuts,
@@ -53,6 +61,8 @@ pub struct Hits {
     always: Vec<(Rect, Click)>,
     /// Fenêtre ouverte : un clic à côté ne fait rien.
     modal: Option<Rect>,
+    /// Zones qui défilent à la molette.
+    wheel: Vec<(Rect, Wheel)>,
 }
 
 impl Hits {
@@ -67,6 +77,22 @@ impl Hits {
             return None;
         }
         self.regions.iter().rev().find(|(r, _)| inside(r)).map(|(_, c)| *c)
+    }
+
+    /// Zone à faire défiler sous le pointeur (aucune avec une fenêtre ouverte).
+    pub fn wheel_at(&self, x: u16, y: u16) -> Option<Wheel> {
+        let inside = |r: &Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        if self.modal.is_some() {
+            return None;
+        }
+        self.wheel.iter().find(|(r, _)| inside(r)).map(|(_, w)| *w)
+    }
+}
+
+/// Déclare une zone qui défile à la molette.
+pub fn wheel_zone(area: Rect, wheel: Wheel) {
+    if area.width > 0 && area.height > 0 {
+        HITS.with(|h| h.borrow_mut().wheel.push((area, wheel)));
     }
 }
 

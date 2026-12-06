@@ -774,6 +774,8 @@ pub struct Console {
     pub sel: usize,
     /// La surbrillance a été déplacée avec ↑ / ↓ (Entrée prend alors la proposition).
     pub moved: bool,
+    /// Lignes du détail remontées (molette sur le panneau Détail).
+    pub detail_scroll: u16,
     pub job: Option<Job>,
     pub dynamic: Dynamic,
     history_file: Option<PathBuf>,
@@ -793,6 +795,7 @@ impl Console {
             start: 0,
             sel: 0,
             moved: false,
+            detail_scroll: 0,
             job: None,
             dynamic,
             history_file,
@@ -817,6 +820,7 @@ impl Console {
         self.entries = list;
         self.sel = 0;
         self.moved = false;
+        self.detail_scroll = 0;
     }
 
     /// ↑ / ↓ dans la liste.
@@ -826,6 +830,7 @@ impl Console {
         }
         self.sel = if down { (self.sel + 1).min(self.entries.len() - 1) } else { self.sel.saturating_sub(1) };
         self.moved = true;
+        self.detail_scroll = 0;
     }
 
     /// Proposition en surbrillance.
@@ -1105,7 +1110,7 @@ mod tests {
         let runs = |before: &str, name: &str| list(before).iter().find(|e| e.insert == name).unwrap().runs;
         assert!(runs("", "status") && runs("", "logs") && runs("", "help"));
         assert!(!runs("", "config") && !runs("", "action"), "they need more");
-        assert!(runs("config ", "show") && runs("action ", "next_workspace") && !runs("action ", "focus_app"));
+        assert!(runs("config ", "show") && runs("action ", "back_to_game") && !runs("action ", "focus_app"));
     }
 
     #[test]

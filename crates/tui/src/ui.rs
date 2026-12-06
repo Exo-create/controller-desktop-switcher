@@ -10,7 +10,10 @@ use config::{GestureSpec, Target};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{
+    Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState, Table, TableState,
+    Wrap,
+};
 use ratatui::Frame;
 
 use crate::app::{action_text, gesture_meaning, gesture_notation, App, AppForm, Confirm, Field, Key, ServiceState, Tab, Wizard};
@@ -785,6 +788,16 @@ pub fn visible_output(output: &[crate::output::Line], width: usize, height: usiz
     &output[start..end]
 }
 
+/// Barre de défilement sur le bord droit d'un cadre (`positions` : nombre de positions,
+/// `at` : position actuelle depuis le haut).
+fn scrollbar(f: &mut Frame, area: Rect, positions: usize, at: usize) {
+    let t = th();
+    let mut state = ScrollbarState::new(positions).position(at);
+    let bar =
+        Scrollbar::new(ScrollbarOrientation::VerticalRight).begin_symbol(None).end_symbol(None).track_style(t.border).thumb_style(t.accent);
+    f.render_stateful_widget(bar, area.inner(ratatui::layout::Margin { vertical: 1, horizontal: 0 }), &mut state);
+}
+
 /// Ligne de commande : le texte, le curseur, puis en gris ce que Tab ajouterait (jamais
 /// un exemple trompeur : le gris est exactement la proposition en surbrillance).
 fn console_input_line(c: &crate::console::Console) -> Line<'static> {
@@ -887,6 +900,13 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
     let out_block =
         if c.scroll > 0 { out_block.title_bottom(muted(format!(" {} ", t!("console-scrolled", n = c.scroll)))) } else { out_block };
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(out_block), out_area);
+    wheel_zone(out_area, Wheel::ConsoleOutput);
+    // Plus de lignes que de place : une barre montre où l'on est (PgUp/PgDn, molette).
+    let shown = visible_output(&c.output, inner.width as usize, inner.height as usize, c.scroll).len();
+    if c.output.len() > shown {
+        let top = c.output.len().saturating_sub(c.scroll + shown);
+        scrollbar(f, out_area, c.output.len().saturating_sub(shown) + 1, top);
+    }
 
     // Liste et détail côte à côte (le détail disparaît si la place manque).
     if show_list {
@@ -905,6 +925,10 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
             }
             f.render_widget(Paragraph::new(line.clone()), r);
         }
+        wheel_zone(list_rect, Wheel::ConsoleList);
+        if rows.len() > h {
+            scrollbar(f, list_rect, rows.len().saturating_sub(h) + 1, offset);
+        }
         if with_detail {
             if let Some(e) = c.selected() {
                 let detail: Vec<Line> = crate::console::details(&e.path, &c.dynamic)
@@ -913,7 +937,18 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
                         Line::from(l.spans.iter().map(|(tone, text)| Span::styled(text.clone(), tone_style(*tone))).collect::<Vec<_>>())
                     })
                     .collect();
-                f.render_widget(Paragraph::new(detail).wrap(Wrap { trim: false }).block(block(t!("console-details"))), detail_rect);
+                let width = detail_rect.width.saturating_sub(2).max(1) as usize;
+                let rows_needed: usize = detail.iter().map(|l| l.width().div_ceil(width).max(1)).sum();
+                let max_scroll = rows_needed.saturating_sub(detail_rect.height.saturating_sub(2) as usize) as u16;
+                let scroll = c.detail_scroll.min(max_scroll);
+                f.render_widget(
+                    Paragraph::new(detail).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(block(t!("console-details"))),
+                    detail_rect,
+                );
+                wheel_zone(detail_rect, Wheel::ConsoleDetails);
+                if max_scroll > 0 {
+                    scrollbar(f, detail_rect, max_scroll as usize + 1, scroll as usize);
+                }
             }
         }
     }
@@ -1691,7 +1726,7 @@ mod tests {
         a.console.print((0..80).map(|i| crate::output::Line::plain(format!("line {i}"))));
         let s = screen(&a);
         assert!(s.contains("line 79") && !s.contains("line 0 "), "the end of the output is shown\n{s}");
-        a.on_wheel(true);
+        a.on_wheel(true, None);
         assert!(screen(&a).contains("lines below"), "scrolled up: says there is more below");
         click(&mut a, "1 Dashboard", false);
         assert_eq!(a.tab, Tab::Dashboard, "a click on a tab leaves the console");
@@ -1708,6 +1743,30 @@ mod tests {
         assert_eq!(a.tab, Tab::Console);
         assert_eq!(a.console.history.entries.last().map(String::as_str), Some("config show"));
         a.console.shutdown();
+    }
+
+    #[test]
+    fn console_scrolls_where_the_mouse_is() {
+        use crate::widgets::Wheel;
+        let mut a = app();
+        a.on_key(Key::Char(':'));
+        a.console.print((0..80).map(|i| crate::output::Line::plain(format!("line {i}"))));
+        let s = screen(&a);
+        assert!(s.contains('█'), "a scrollbar shows there is more\n{s}");
+        a.on_wheel(true, Some(Wheel::ConsoleOutput));
+        assert_eq!(a.console.scroll, 3, "wheel over the results scrolls them");
+        a.on_key(Key::PageUp);
+        assert_eq!(a.console.scroll, 13, "PgUp too");
+        a.on_key(Key::PageDown);
+        a.on_key(Key::PageDown);
+        assert_eq!(a.console.scroll, 0, "back to the end");
+        let sel = a.console.sel;
+        a.on_wheel(false, Some(Wheel::ConsoleList));
+        assert_eq!(a.console.sel, sel + 1, "wheel over the list moves in it");
+        a.on_wheel(false, Some(Wheel::ConsoleDetails));
+        assert_eq!(a.console.detail_scroll, 2, "wheel over the details scrolls them");
+        a.on_wheel(false, Some(Wheel::ConsoleList));
+        assert_eq!(a.console.detail_scroll, 0, "another command: its details from the top");
     }
 
     #[test]
