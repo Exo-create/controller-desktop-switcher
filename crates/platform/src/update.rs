@@ -119,6 +119,39 @@ pub fn parse_release_tags(text: &str) -> Option<String> {
         .map(|(_, tag)| tag)
 }
 
+/// Release publiée exactement sur ce commit (la plus haute s'il y en a plusieurs), d'après
+/// `git ls-remote --tags` : un tag annoté apparaît deux fois, la ligne `^{}` donnant son commit.
+pub fn release_at(text: &str, commit: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|l| {
+            let (sha, name) = l.split_once('\t')?;
+            let tag = name.trim().strip_prefix("refs/tags/")?;
+            let tag = tag.strip_suffix("^{}").unwrap_or(tag);
+            (same_commit(sha.trim(), commit) && tag.starts_with('v')).then(|| tag.to_string())
+        })
+        .filter_map(|tag| parse_version(&tag).map(|v| (v, tag)))
+        .max_by_key(|(v, _)| *v)
+        .map(|(_, tag)| tag)
+}
+
+/// Version du paquet en clair : `0.12.0.r64.g5fb5ed0-1` → « 0.12.0 + 64 commits (5fb5ed0) »,
+/// `0.13.0.r0.ge41c029-1` → « 0.13.0 (e41c029) ». Autre forme : inchangée.
+pub fn pkgver_text(pkgver: &str) -> String {
+    let parse = || {
+        let (version, rest) = pkgver.split_once(".r")?;
+        let (count, rest) = rest.split_once(".g")?;
+        let count: u64 = count.parse().ok()?;
+        let hash: String = rest.chars().take_while(char::is_ascii_hexdigit).take(7).collect();
+        (hash.len() == 7).then_some(())?;
+        Some(match count {
+            0 => format!("{version} ({hash})"),
+            1 => format!("{version} + 1 commit ({hash})"),
+            n => format!("{version} + {n} commits ({hash})"),
+        })
+    };
+    parse().unwrap_or_else(|| pkgver.to_string())
+}
+
 /// Une release est-elle plus récente que la version qui tourne ?
 pub fn release_is_newer(release: &str, running: &str) -> bool {
     match (parse_version(release), parse_version(running)) {
@@ -282,7 +315,7 @@ pub fn installed() -> Result<(String, String), UpdateError> {
     let pkgver = String::from_utf8_lossy(&out.stdout).split_whitespace().nth(1).unwrap_or_default().to_string();
     let commit = commit_of_pkgver(&pkgver)
         .ok_or_else(|| UpdateError::NotFromGit(format!("cannot tell which commit package {pkgver} was built from.")))?;
-    Ok((pkgver, commit))
+    Ok((pkgver_text(&pkgver), commit))
 }
 
 /// Version installée : (texte à afficher, commit), d'après le fichier écrit par `install.ps1`.
@@ -351,7 +384,16 @@ pub fn check(background: bool, channel: Channel) -> Result<(Check, PathBuf), Upd
             if same_commit(&installed, &latest) {
                 Check::UpToDate { current }
             } else {
-                Check::Available { current, latest: format!("{BRANCH} @ {short}") }
+                // Si ce commit est une release, le dire (« 0.13.0 (main @ e41c029) ») ; les tags
+                // sont une précision : sans réponse, on garde « main @ e41c029 ».
+                let dir_text = dir.to_string_lossy();
+                let tags =
+                    git(&["-C", &dir_text, "ls-remote", "--tags", "origin", "v*"], CHECK_TIMEOUT, background).ok().and_then(Result::ok);
+                let latest = match tags.as_deref().and_then(|t| release_at(t, &latest)) {
+                    Some(tag) => format!("{} ({BRANCH} @ {short})", tag.trim_start_matches('v')),
+                    None => format!("{BRANCH} @ {short}"),
+                };
+                Check::Available { current, latest }
             }
         }
     };
@@ -446,6 +488,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn readable_versions() {
+        assert_eq!(pkgver_text("0.12.0.r64.g5fb5ed0-1"), "0.12.0 + 64 commits (5fb5ed0)");
+        assert_eq!(pkgver_text("0.13.0.r0.ge41c029-1"), "0.13.0 (e41c029)");
+        assert_eq!(pkgver_text("0.13.0.r1.gabcdef0-1"), "0.13.0 + 1 commit (abcdef0)");
+        assert_eq!(pkgver_text("0.10.0-1"), "0.10.0-1", "other forms unchanged");
+        let tags = "aaaa1111\trefs/tags/v0.12.1\nbbbb2222\trefs/tags/v0.13.0\ncccc3333\trefs/tags/v0.12.0\n\
+                    dddd4444\trefs/tags/v0.12.0^{}\n";
+        assert_eq!(release_at(tags, "bbbb2222ffff").as_deref(), Some("v0.13.0"));
+        assert_eq!(release_at(tags, "dddd4444").as_deref(), Some("v0.12.0"), "annotated tag: its commit is the ^{{}} line");
+        assert_eq!(release_at(tags, "eeee5555"), None, "main is not a release");
+    }
 
     #[test]
     fn installed_commits() {
