@@ -719,3 +719,4 @@ wizard-emergency-second = Now press the SECOND button.
 wizard-emergency-note = Shortcuts are paused while you choose. Esc cancels.
 notice-emergency-buttons = Emergency switch: hold { $pair }.
 notice-equivalent = (Console: { $command })
+console-legend-more = subcommands

@@ -718,3 +718,4 @@ wizard-emergency-second = Appuyez maintenant sur le DEUXIÈME bouton.
 wizard-emergency-note = Les raccourcis sont en pause pendant le choix. Échap annule.
 notice-emergency-buttons = Arrêt d'urgence : maintenez { $pair }.
 notice-equivalent = (Console : { $command })
+console-legend-more = sous-commandes

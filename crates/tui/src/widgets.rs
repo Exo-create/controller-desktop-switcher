@@ -34,6 +34,8 @@ pub enum Click {
     Suggestion(usize),
     /// Console : donner le focus à la ligne de commande.
     ConsoleInput,
+    /// Réglage sélectionné : valeur précédente (-1) ou suivante (+1), flèches ◀ ▶.
+    Adjust(i64),
 }
 
 /// Zone de la console que fait défiler la molette (ailleurs elle fait ↑ / ↓).
@@ -45,6 +47,8 @@ pub enum Wheel {
     List,
     /// Panneau Détail.
     Details,
+    /// Réglages : panneau de droite (la molette change la valeur du réglage choisi).
+    SettingValue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

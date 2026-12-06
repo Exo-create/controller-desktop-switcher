@@ -358,6 +358,36 @@ fn option_form(a: &clap::Arg) -> String {
     f
 }
 
+/// Forme découpée pour la colorer : nom et sous-commandes, `<obligatoire>`, `[facultatif]`
+/// et options (`-f`, `--follow`), « › » (il y a des sous-commandes).
+pub fn form_spans(form: &str) -> Vec<(Tone, String)> {
+    let mut spans = Vec::new();
+    let mut depth = 0i32; // dans des crochets : « [-n N] » reste facultatif en entier
+    for (i, word) in form.split(' ').enumerate() {
+        if i > 0 {
+            spans.push((Tone::Plain, " ".to_string()));
+        }
+        let tone = if depth > 0 || word.starts_with('[') || word.starts_with('-') {
+            Tone::Optional
+        } else if word.starts_with('<') {
+            Tone::Required
+        } else {
+            Tone::Command
+        };
+        depth += word.matches('[').count() as i32 - word.matches(']').count() as i32;
+        spans.push((tone, word.to_string()));
+    }
+    spans
+}
+
+fn form_line(indent: &str, form: &str) -> Line {
+    let mut line = Line::new().push(Tone::Plain, indent);
+    for (tone, text) in form_spans(form) {
+        line = line.push(tone, text);
+    }
+    line
+}
+
 /// Forme d'une commande : son nom puis ses paramètres ; « › » si elle a des sous-commandes.
 pub fn form_of(cmd: &clap::Command) -> String {
     let mut parts = vec![cmd.get_name().to_string()];
@@ -530,7 +560,7 @@ pub fn details(path: &[String], dynamic: &Dynamic) -> Vec<Line> {
         }
     }
     let mut lines = vec![
-        Line::new().push(Tone::Command, format!("{} {}", path[..path.len().saturating_sub(1)].join(" "), form_of(node)).trim().to_string()),
+        form_line("", format!("{} {}", path[..path.len().saturating_sub(1)].join(" "), form_of(node)).trim()),
         Line::plain(crate::complete::text(node.get_long_about().or(node.get_about()))),
     ];
     if node.has_subcommands() {
@@ -553,8 +583,7 @@ pub fn details(path: &[String], dynamic: &Dynamic) -> Vec<Line> {
         for (i, a) in positionals.iter().enumerate() {
             let need = if a.is_required_set() { t!("console-detail-required") } else { t!("console-detail-optional") };
             lines.push(
-                Line::new()
-                    .push(Tone::Command, format!("  {}", arg_form(a)))
+                form_line("  ", &arg_form(a))
                     .push(Tone::Dim, format!("  {need} · "))
                     .push(Tone::Plain, crate::complete::text(a.get_help())),
             );
@@ -582,7 +611,8 @@ pub fn details(path: &[String], dynamic: &Dynamic) -> Vec<Line> {
                 Vec::new()
             };
             let mut l = Line::new()
-                .push(Tone::Command, format!("  {}", option_form(a)))
+                .push(Tone::Plain, "  ")
+                .push(Tone::Optional, option_form(a))
                 .push(Tone::Plain, format!("  {}", crate::complete::text(a.get_help())));
             if !default.is_empty() {
                 l = l.push(Tone::Dim, format!(" ({} {})", t!("console-detail-default"), default.join(", ")));
@@ -623,6 +653,26 @@ fn path_class(path: &[String]) -> Option<commands::Class> {
         Parsed::Run(cmd) => Some(commands::class(&cmd)),
         _ => None,
     })
+}
+
+/// Rangées d'écran d'une ligne de `width` colonnes (une ligne longue en prend plusieurs).
+pub fn rows_of(line: &Line, width: usize) -> usize {
+    line.text().chars().count().div_ceil(width.max(1)).max(1)
+}
+
+/// Défilement maximal : quand les premières lignes remplissent la place, on ne remonte plus.
+pub fn max_scroll(output: &[Line], width: usize, height: usize) -> usize {
+    let mut rows = 0;
+    let mut fit = 0;
+    for l in output {
+        let need = rows_of(l, width);
+        if rows + need > height {
+            break;
+        }
+        rows += need;
+        fit += 1;
+    }
+    output.len() - fit
 }
 
 // ---- historique --------------------------------------------------------------------
@@ -776,6 +826,11 @@ pub struct Console {
     pub moved: bool,
     /// Lignes du détail remontées (molette sur le panneau Détail).
     pub detail_scroll: u16,
+    /// Place des résultats à l'écran (largeur, hauteur), notée au dernier dessin : le
+    /// défilement s'arrête quand le haut est affiché.
+    pub view: std::cell::Cell<(u16, u16)>,
+    /// Défilement maximal du détail, noté au dernier dessin.
+    pub detail_max: std::cell::Cell<u16>,
     pub job: Option<Job>,
     pub dynamic: Dynamic,
     history_file: Option<PathBuf>,
@@ -796,6 +851,8 @@ impl Console {
             sel: 0,
             moved: false,
             detail_scroll: 0,
+            view: std::cell::Cell::new((80, 10)),
+            detail_max: std::cell::Cell::new(0),
             job: None,
             dynamic,
             history_file,
@@ -831,6 +888,18 @@ impl Console {
         self.sel = if down { (self.sel + 1).min(self.entries.len() - 1) } else { self.sel.saturating_sub(1) };
         self.moved = true;
         self.detail_scroll = 0;
+    }
+
+    /// Fait défiler les résultats (positif : vers le haut), sans dépasser le début.
+    pub fn scroll_by(&mut self, delta: i64) {
+        let (w, h) = self.view.get();
+        let max = max_scroll(&self.output, w as usize, h as usize) as i64;
+        self.scroll = (self.scroll as i64 + delta).clamp(0, max) as usize;
+    }
+
+    /// Fait défiler le détail (positif : vers le bas), sans dépasser la fin.
+    pub fn scroll_details(&mut self, delta: i64) {
+        self.detail_scroll = (self.detail_scroll as i64 + delta).clamp(0, self.detail_max.get() as i64) as u16;
     }
 
     /// Proposition en surbrillance.
@@ -1086,6 +1155,27 @@ mod tests {
         assert_eq!(names(&list("sta")), ["status", "start", "restart"], "starts with, then contains");
         assert_eq!(names(&list("gestures"))[0], "logs", "found in the explanation");
         assert!(list("zzz").is_empty());
+    }
+
+    #[test]
+    fn forms_are_coloured_by_meaning() {
+        let tones = |f: &str| form_spans(f).into_iter().filter(|(t, _)| *t != Tone::Plain).collect::<Vec<_>>();
+        assert_eq!(
+            tones("action <action> [app|number]"),
+            [(Tone::Command, "action".into()), (Tone::Required, "<action>".into()), (Tone::Optional, "[app|number]".into())]
+        );
+        assert_eq!(
+            tones("logs [-f] [-n N]"),
+            [
+                (Tone::Command, "logs".into()),
+                (Tone::Optional, "[-f]".into()),
+                (Tone::Optional, "[-n".into()),
+                (Tone::Optional, "N]".into())
+            ],
+            "a value inside brackets stays optional"
+        );
+        assert_eq!(tones("config ›")[1].0, Tone::Command);
+        assert_eq!(tones("-f, --follow")[0].0, Tone::Optional);
     }
 
     #[test]

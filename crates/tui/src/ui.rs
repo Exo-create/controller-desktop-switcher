@@ -612,6 +612,8 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
     // Pour les clics : quel réglage est sur chaque ligne (les titres et les blancs : aucun).
     let mut item_setting: Vec<Option<usize>> = Vec::new();
     let mut selected_item = 0;
+    // Mode modification : rangée, début et largeur de « ◀ valeur ▶ » (clics sur les flèches).
+    let mut edit_arrows: Option<(usize, u16, u16)> = None;
     let mut last_section = None;
     for &s in &list {
         if last_section != Some(s.section()) {
@@ -638,6 +640,10 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         } else {
             Span::styled(value, t.accent)
         };
+        let arrows_x = 1 + spans_width(std::slice::from_ref(&marker)) + label_width;
+        if selected && app.setting_edit {
+            edit_arrows = Some((items.len(), arrows_x as u16, spans_width(std::slice::from_ref(&value)) as u16));
+        }
         items.push(ListItem::new(Line::from(vec![Span::raw(" "), marker, label, value])));
         item_setting.push(list.iter().position(|x| *x == s));
     }
@@ -652,6 +658,11 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         if let Some(i) = which {
             hit(row(inner, y), Click::Row(crate::widgets::List::Settings, *i));
         }
+        // « ◀ » et « ▶ » : par-dessus la rangée (déclarés après, donc prioritaires).
+        if let Some((_, x, w)) = edit_arrows.filter(|(item, _, _)| *item == n) {
+            hit(Rect { x: inner.x + x, y, width: 3, height: 1 }, Click::Adjust(-1));
+            hit(Rect { x: inner.x + x + w.saturating_sub(3), y, width: 3, height: 1 }, Click::Adjust(1));
+        }
     }
 
     // Détail : titre, une phrase, puis chaque possibilité sur sa ligne.
@@ -664,6 +675,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
     }
     lines.push(Line::from(""));
     let mut choice_lines: Vec<(usize, usize)> = Vec::new();
+    let mut number_line: Option<(usize, u16)> = None;
     match current.kind() {
         Kind::Choices(choices) => {
             let now = current.choice_index(&app.config);
@@ -693,11 +705,13 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         }
         Kind::Number { min, max, unit, .. } => {
             let value = unit.format(current.number(&app.config));
+            // Flèches toujours là : un clic ou la molette changent la valeur.
             let value = if app.setting_edit {
                 Span::styled(format!(" ◀ {value} ▶ "), t.keycap)
             } else {
-                Span::styled(format!(" {value}"), t.accent.add_modifier(Modifier::BOLD))
+                Span::styled(format!(" ◀ {value} ▶ "), t.accent.add_modifier(Modifier::BOLD))
             };
+            number_line = Some((lines.len(), spans_width(std::slice::from_ref(&value)) as u16));
             lines.push(Line::from(vec![
                 value,
                 muted(format!("     {}", t!("setting-range", min = unit.format(min), max = unit.format(max)))),
@@ -744,6 +758,16 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
             hit(row(inner, y), Click::Choice(i));
         }
     }
+    if let Some((n, w)) = number_line {
+        let y = inner.y + n as u16;
+        if y < inner.bottom() {
+            hit(Rect { x: inner.x, y, width: 3, height: 1 }, Click::Adjust(-1));
+            hit(Rect { x: inner.x + w.saturating_sub(3), y, width: 3, height: 1 }, Click::Adjust(1));
+        }
+    }
+    if current.kind() != Kind::Info {
+        wheel_zone(detail_area, Wheel::SettingValue);
+    }
     for (n, key) in tool_lines {
         let y = inner.y + n as u16;
         if y < inner.bottom() {
@@ -766,7 +790,9 @@ fn tone_style(tone: crate::output::Tone) -> Style {
         Tone::Bad => t.bad,
         Tone::Dim => t.muted,
         Tone::Heading => t.title,
-        Tone::Command => t.accent,
+        Tone::Command => t.accent.add_modifier(Modifier::BOLD),
+        Tone::Required => t.warn.add_modifier(Modifier::BOLD),
+        Tone::Optional => t.ok,
     }
 }
 
@@ -777,8 +803,7 @@ pub fn visible_output(output: &[crate::output::Line], width: usize, height: usiz
     let mut start = end;
     let mut rows = 0;
     while start > 0 {
-        let w = output[start - 1].text().chars().count();
-        let need = w.div_ceil(width.max(1)).max(1);
+        let need = crate::console::rows_of(&output[start - 1], width);
         if rows + need > height {
             break;
         }
@@ -875,43 +900,56 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 e.form.clone()
             };
-            rows.push((
-                Some(i),
-                Line::from(vec![
-                    Span::styled(format!(" {marker}"), t.accent.patch(style)),
-                    Span::styled(format!("{form:<width$}"), t.accent.patch(style)),
-                    Span::styled(e.help.clone(), t.muted.patch(style)),
-                ]),
-            ));
+            // Forme colorée : commande, <obligatoire>, [facultatif] ; complétée jusqu'à la colonne.
+            let mut spans = vec![Span::styled(format!(" {marker}"), t.accent.patch(style))];
+            let used = form.chars().count();
+            for (tone, text) in crate::console::form_spans(&form) {
+                spans.push(Span::styled(text, tone_style(tone).patch(style)));
+            }
+            spans.push(Span::styled(" ".repeat(width.saturating_sub(used)), style));
+            spans.push(Span::styled(e.help.clone(), t.muted.patch(style)));
+            rows.push((Some(i), Line::from(spans)));
         }
     }
 
     // Sortie.
     let out_block = block(t!("tab-console"));
     let inner = out_block.inner(out_area);
+    // Place notée pour borner le défilement ; jamais plus haut que le début.
+    c.view.set((inner.width, inner.height));
+    let scroll = c.scroll.min(crate::console::max_scroll(&c.output, inner.width as usize, inner.height as usize));
     let lines: Vec<Line> = if c.output.is_empty() {
         vec![Line::from(muted(t!("console-welcome")))]
     } else {
-        visible_output(&c.output, inner.width as usize, inner.height as usize, c.scroll)
+        visible_output(&c.output, inner.width as usize, inner.height as usize, scroll)
             .iter()
             .map(|l| Line::from(l.spans.iter().map(|(tone, text)| Span::styled(text.clone(), tone_style(*tone))).collect::<Vec<_>>()))
             .collect()
     };
-    let out_block =
-        if c.scroll > 0 { out_block.title_bottom(muted(format!(" {} ", t!("console-scrolled", n = c.scroll)))) } else { out_block };
+    let out_block = if scroll > 0 { out_block.title_bottom(muted(format!(" {} ", t!("console-scrolled", n = scroll)))) } else { out_block };
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(out_block), out_area);
     wheel_zone(out_area, Wheel::Output);
     // Plus de lignes que de place : une barre montre où l'on est (PgUp/PgDn, molette).
-    let shown = visible_output(&c.output, inner.width as usize, inner.height as usize, c.scroll).len();
+    let shown = visible_output(&c.output, inner.width as usize, inner.height as usize, scroll).len();
     if c.output.len() > shown {
-        let top = c.output.len().saturating_sub(c.scroll + shown);
+        let top = c.output.len().saturating_sub(scroll + shown);
         scrollbar(f, out_area, c.output.len().saturating_sub(shown) + 1, top);
     }
 
     // Liste et détail côte à côte (le détail disparaît si la place manque).
     if show_list {
         let title = if headings { t!("console-commands") } else { t!("console-suggestions") };
-        let list_block = block(title);
+        // Légende des couleurs, sur le bord bas de la liste.
+        let legend = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("<{}>", t!("console-detail-required")), tone_style(crate::output::Tone::Required)),
+            Span::raw("  "),
+            Span::styled(format!("[{}]", t!("console-detail-optional")), tone_style(crate::output::Tone::Optional)),
+            Span::raw("  "),
+            Span::styled("›", tone_style(crate::output::Tone::Command)),
+            muted(format!(" {} ", t!("console-legend-more"))),
+        ]);
+        let list_block = block(title).title_bottom(legend);
         let inner = list_block.inner(list_rect);
         f.render_widget(list_block, list_rect);
         // Défilement : la rangée en surbrillance reste visible.
@@ -940,6 +978,7 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
                 let width = detail_rect.width.saturating_sub(2).max(1) as usize;
                 let rows_needed: usize = detail.iter().map(|l| l.width().div_ceil(width).max(1)).sum();
                 let max_scroll = rows_needed.saturating_sub(detail_rect.height.saturating_sub(2) as usize) as u16;
+                c.detail_max.set(max_scroll);
                 let scroll = c.detail_scroll.min(max_scroll);
                 f.render_widget(
                     Paragraph::new(detail).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(block(t!("console-details"))),
@@ -1762,11 +1801,36 @@ mod tests {
         a.on_key(Key::PageDown);
         a.on_key(Key::PageDown);
         assert_eq!(a.console.scroll, 0, "back to the end");
+        // Remonter bien plus que nécessaire : on s'arrête au début, rien ne disparaît.
+        for _ in 0..100 {
+            a.on_wheel(true, Some(Wheel::Output));
+        }
+        let top = screen(&a);
+        assert!(top.contains("line 0 ") || top.contains("line 0│") || top.contains("line 0\n"), "the first line is shown\n{top}");
+        let stopped = a.console.scroll;
+        a.on_wheel(true, Some(Wheel::Output));
+        assert_eq!(a.console.scroll, stopped, "no more scrolling once the top is shown");
+        assert_eq!(screen(&a), top, "and nothing disappears");
+        a.on_key(Key::PageDown);
+        assert!(a.console.scroll < stopped, "one PgDn goes back down at once");
+        // Peu de lignes (tout tient) : rien à faire défiler.
+        a.console.output.truncate(3);
+        a.console.scroll = 0;
+        screen(&a);
+        a.on_wheel(true, Some(Wheel::Output));
+        assert_eq!(a.console.scroll, 0);
+        a.console.print((0..80).map(|i| crate::output::Line::plain(format!("line {i}"))));
+        screen(&a);
         let sel = a.console.sel;
         a.on_wheel(false, Some(Wheel::List));
         assert_eq!(a.console.sel, sel + 1, "wheel over the list moves in it");
         a.on_wheel(false, Some(Wheel::Details));
+        assert_eq!(a.console.detail_scroll, 0, "details that fit do not scroll");
+        a.console.detail_max.set(3); // détail plus long que sa place
+        a.on_wheel(false, Some(Wheel::Details));
         assert_eq!(a.console.detail_scroll, 2, "wheel over the details scrolls them");
+        a.on_wheel(false, Some(Wheel::Details));
+        assert_eq!(a.console.detail_scroll, 3, "up to their end, not further");
         a.on_wheel(false, Some(Wheel::List));
         assert_eq!(a.console.detail_scroll, 0, "another command: its details from the top");
     }
@@ -1811,6 +1875,54 @@ mod tests {
             Some(c) => a.on_click(c, double),
             None => crate::app::Effect::None,
         }
+    }
+
+    /// Clic sur chaque « ◀ » / « ▶ » visible : les zones de clic qui s'y trouvent.
+    fn arrow_clicks(a: &App) -> Vec<crate::widgets::Click> {
+        let buf = render(a);
+        let hits = take_hits();
+        let mut out = Vec::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                if matches!(buf[(x, y)].symbol(), "◀" | "▶") {
+                    out.extend(hits.find(x, y));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn settings_values_change_with_the_mouse() {
+        use crate::settings::Setting;
+        use crate::widgets::{Click, Wheel};
+        let mut a = app();
+        a.on_key(Key::Char('4'));
+        a.setting_sel = a.settings().iter().position(|s| *s == Setting::RateLimit).unwrap();
+        let before = Setting::RateLimit.number(&a.config);
+        // Panneau de droite : flèches toujours cliquables.
+        let clicks = arrow_clicks(&a);
+        assert!(clicks.contains(&Click::Adjust(-1)) && clicks.contains(&Click::Adjust(1)), "{clicks:?}");
+        a.on_click(Click::Adjust(1), false);
+        assert!(Setting::RateLimit.number(&a.config) > before, "▶ raises the value");
+        // Molette au-dessus du panneau de droite : change la valeur ; au-dessus de la liste : choisit.
+        let now = Setting::RateLimit.number(&a.config);
+        a.on_wheel(false, Some(Wheel::SettingValue));
+        assert!(Setting::RateLimit.number(&a.config) < now, "wheel down lowers it");
+        let sel = a.setting_sel;
+        a.on_wheel(false, None);
+        assert_ne!(a.setting_sel, sel, "over the list the wheel moves between settings");
+        // Mode modification : les flèches de la liste aussi.
+        a.setting_sel = sel;
+        a.on_key(Key::Enter);
+        assert!(a.setting_edit);
+        let in_edit = arrow_clicks(&a);
+        assert!(in_edit.iter().filter(|c| **c == Click::Adjust(1)).count() >= 2, "list and panel arrows: {in_edit:?}");
+        // Un réglage à choix : la molette passe au choix suivant.
+        a.on_key(Key::Enter);
+        a.setting_sel = a.settings().iter().position(|s| *s == Setting::Mouse).unwrap();
+        a.on_wheel(false, Some(Wheel::SettingValue));
+        assert!(Config::defaults().mouse && !a.config.mouse, "the choice changed (on → off)");
     }
 
     #[test]

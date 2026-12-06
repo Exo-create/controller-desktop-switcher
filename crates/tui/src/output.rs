@@ -22,6 +22,10 @@ pub enum Tone {
     Heading,
     /// Commande ou valeur à taper.
     Command,
+    /// Paramètre obligatoire (`<action>`).
+    Required,
+    /// Paramètre ou option facultatif (`[-f]`, `--follow`).
+    Optional,
 }
 
 /// Une ligne de sortie : morceaux de texte avec leur sens.
@@ -127,6 +131,8 @@ impl TermOut {
                     Tone::Dim => "2",
                     Tone::Heading => "1",
                     Tone::Command => "1;36",
+                    Tone::Required => "1;33",
+                    Tone::Optional => "32",
                 };
                 if self.color {
                     format!("\x1b[{code}m{text}\x1b[0m")

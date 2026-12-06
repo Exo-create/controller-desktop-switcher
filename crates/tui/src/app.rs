@@ -1522,6 +1522,10 @@ impl App {
                     app.console.focused = true;
                     Effect::None
                 }
+                Click::Adjust(delta) => {
+                    app.adjust_setting(delta);
+                    Effect::None
+                }
                 Click::Check(i) => {
                     if let Some(AppForm::Remove { sel, marked, .. }) = &mut app.app_form {
                         if let Some(m) = marked.get_mut(i) {
@@ -1793,14 +1797,10 @@ impl App {
                     self.console.focused = true;
                     self.console.refresh();
                 }
-                Key::Up | Key::PageUp => {
-                    let c = &mut self.console;
-                    c.scroll = (c.scroll + if key == Key::Up { 1 } else { 10 }).min(c.output.len().saturating_sub(1));
-                }
-                Key::Down | Key::PageDown => {
-                    let c = &mut self.console;
-                    c.scroll = c.scroll.saturating_sub(if key == Key::Down { 1 } else { 10 });
-                }
+                Key::Up => self.console.scroll_by(1),
+                Key::PageUp => self.console.scroll_by(10),
+                Key::Down => self.console.scroll_by(-1),
+                Key::PageDown => self.console.scroll_by(-10),
                 _ => {}
             },
             Tab::Settings => match key {
@@ -1936,14 +1936,17 @@ impl App {
     /// des commandes, détail) ; ailleurs comme ↑ / ↓.
     pub fn on_wheel(&mut self, up: bool, zone: Option<crate::widgets::Wheel>) -> Effect {
         use crate::widgets::Wheel;
+        // Réglages : molette au-dessus du panneau de droite = valeur suivante / précédente.
+        if self.tab == Tab::Settings && zone == Some(Wheel::SettingValue) && self.confirm.is_none() && self.wizard.is_none() {
+            self.adjust_setting(if up { 1 } else { -1 });
+            return Effect::None;
+        }
         if self.tab == Tab::Console && self.confirm.is_none() && self.wizard.is_none() {
             let c = &mut self.console;
             match zone {
                 Some(Wheel::List) => c.select(!up),
-                Some(Wheel::Details) => {
-                    c.detail_scroll = if up { c.detail_scroll.saturating_sub(2) } else { c.detail_scroll + 2 };
-                }
-                _ => c.scroll = if up { (c.scroll + 3).min(c.output.len().saturating_sub(1)) } else { c.scroll.saturating_sub(3) },
+                Some(Wheel::Details) => c.scroll_details(if up { -2 } else { 2 }),
+                _ => c.scroll_by(if up { 3 } else { -3 }),
             }
             return Effect::None;
         }
@@ -1973,8 +1976,8 @@ impl App {
             Key::Right if self.console.ghost().is_some() => self.console.accept(),
             Key::Up => self.console.select(false),
             Key::Down => self.console.select(true),
-            Key::PageUp => self.console.scroll = (self.console.scroll + 10).min(self.console.output.len().saturating_sub(1)),
-            Key::PageDown => self.console.scroll = self.console.scroll.saturating_sub(10),
+            Key::PageUp => self.console.scroll_by(10),
+            Key::PageDown => self.console.scroll_by(-10),
             Key::Char('?') => {
                 let input = self.console.input.text.clone();
                 self.console.print([crate::output::Line::new().push(crate::output::Tone::Command, format!("? {}", input.trim()))]);

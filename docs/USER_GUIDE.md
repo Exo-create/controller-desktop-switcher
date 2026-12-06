@@ -55,7 +55,7 @@ Actions available: next / previous / last / numbered workspace (Hyprland only), 
 
 The fifth tab runs **cds commands**, the same ones as the command line, typed without `cds`. It is not a system shell: nothing else can run from it. You do not need to know any command:
 
-- **The list shows every command**, grouped (Service, Diagnostics, Configuration, Updates, Actions), with the ones you used recently at the top. Each line shows the command's form: `logs [-f] [-n N]` (optional parameters in brackets), `action <action> [app|number]` (`<…>` is required), `config ›` (it has subcommands).
+- **The list shows every command**, grouped (Service, Diagnostics, Configuration, Updates, Actions), with the ones you used recently at the top. Each line shows the command's form: `logs [-f] [-n N]` (optional parameters in brackets), `action <action> [app|number]` (`<…>` is required), `config ›` (it has subcommands). Colours tell them apart: the command in blue, `<required>` in amber, `[optional]` and options in green; the legend is at the bottom of the list.
 - **The Details panel** explains the highlighted command: what it does, its parameters (required or optional) and the values they accept, its options with their defaults, whether it only reads, changes a setting, acts on the service or desktop, or is hard to undo, and an example.
 - **Focus.** Arriving with `5`, `Tab` or the arrows, the tab behaves like the others (digits, `Tab`, `←`/`→` change tab; `PgUp`/`PgDn` scroll the results). `Enter` (or `i`, or a click on the command line) gives the command line the focus; `:` from any tab opens the Console ready to type. `Esc` empties the line, then gives the focus back.
 - **While typing**, the list narrows: names starting with what you typed first, then names containing it, then commands whose explanation contains a word starting with it (`gestures` finds `logs`). The grey text after the cursor is exactly what `Tab` (or `→` at the end of the line) will add. `↑`/`↓` choose in the list; a click takes a suggestion, a double click runs it.
@@ -115,7 +115,7 @@ Every confirmation is a yes / no question: `y` yes, `n` no (`Enter` and `Esc` wo
 
 Settings are grouped in sections. Only the settings that work on your system are shown: Linux shows a **Linux (Hyprland)** section, Windows a **Windows** section. A configuration file copied from the other system keeps its values; they are simply not shown and not used.
 
-`↑` / `↓` choose a setting. The panel on the right explains it in one sentence, with more details in grey just below, and lists each possible choice on its own line; `●` marks the current one. `Enter` then `←` / `→` changes it (`+` / `-` also work directly), `Enter` when done. `R` resets after asking: **Settings only** (the first button, `Enter`; your apps and shortcuts stay) or **Everything** (settings, apps and shortcuts).
+`↑` / `↓` choose a setting (or click it; the wheel over the list moves between settings). The panel on the right explains it in one sentence, with more details in grey just below, and lists each possible choice on its own line; `●` marks the current one. `Enter` then `←` / `→` changes it (`+` / `-` also work directly), `Enter` when done. With the mouse: click a choice, click `◀` / `▶` next to a value, or use the wheel over the right-hand panel. `R` resets after asking: **Settings only** (the first button, `Enter`; your apps and shortcuts stay) or **Everything** (settings, apps and shortcuts).
 
 | Section | Setting | Choices |
 | --- | --- | --- |
