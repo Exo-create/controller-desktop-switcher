@@ -86,6 +86,18 @@ impl TextInput {
         self.text.chars().count()
     }
 
+    /// Texte avant le curseur (le mot en cours d'autocomplétion y finit).
+    pub fn before_cursor(&self) -> &str {
+        &self.text[..self.byte(self.cursor)]
+    }
+
+    /// Remplace les caractères `from..cursor` par `with` ; le curseur se place après.
+    pub fn replace_before_cursor(&mut self, from: usize, with: &str) {
+        let (a, b) = (self.byte(from.min(self.cursor)), self.byte(self.cursor));
+        self.text.replace_range(a..b, with);
+        self.cursor = from.min(self.cursor) + with.chars().count();
+    }
+
     /// Traite une touche d'édition ; faux si elle ne concerne pas le champ (Entrée, Échap…).
     pub fn key(&mut self, key: Key) -> bool {
         match key {

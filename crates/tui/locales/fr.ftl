@@ -631,3 +631,14 @@ choice-emergency-notify-off = Pas de notification ; le changement est dans le jo
 # Console intégrée
 console-stopped = Arrêté.
 console-terminal-only = Cette commande a besoin du vrai terminal.
+console-cmd-help = Afficher les commandes, ou l'aide de l'une d'elles (help config)
+console-cmd-clear = Effacer la console
+console-unclosed-quote = Une guillemet n'est pas refermée : ajoutez le " ou le ' manquant.
+console-hidden = « { $command } » n'a de sens que dans un terminal : lancez-y cds { $command }.
+console-error-hint = Tapez help, help <commande>, ou ? pendant la saisie.
+console-help-title = Commandes (à taper sans cds) :
+console-help-footer = Tab complète · ↑/↓ commandes précédentes · ? aide sur ce que vous tapez · Échap retour
+console-help-unknown = Commande inconnue « { $command } ».
+console-job-lost = La commande s'est arrêtée sans réponse.
+console-busy = Une commande tourne encore : attendez-la, ou appuyez sur Échap pour l'arrêter.
+console-exit-code = Terminé avec le code { $code }.

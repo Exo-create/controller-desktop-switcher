@@ -9,6 +9,8 @@ mod cli;
 mod commands;
 #[cfg(any(target_os = "linux", windows))]
 mod complete;
+#[cfg(any(target_os = "linux", windows))]
+mod console;
 mod fonts;
 mod notify;
 #[cfg(any(target_os = "linux", windows))]

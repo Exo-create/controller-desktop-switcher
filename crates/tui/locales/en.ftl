@@ -632,3 +632,14 @@ choice-emergency-notify-off = No notification; the change is in the activity log
 # Console intégrée
 console-stopped = Stopped.
 console-terminal-only = This command needs the real terminal.
+console-cmd-help = Show the commands, or the help of one (help config)
+console-cmd-clear = Clear the console
+console-unclosed-quote = A quote is not closed: add the missing " or '.
+console-hidden = "{ $command }" only makes sense in a terminal: run cds { $command } there.
+console-error-hint = Type help, help <command>, or ? while typing.
+console-help-title = Commands (type them without cds):
+console-help-footer = Tab completes · ↑/↓ previous commands · ? help for what you are typing · Esc back
+console-help-unknown = Unknown command "{ $command }".
+console-job-lost = The command stopped without an answer.
+console-busy = A command is still running: wait for it, or press Esc to stop it.
+console-exit-code = Finished with code { $code }.

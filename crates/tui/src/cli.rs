@@ -45,7 +45,7 @@ pub struct Cli {
     pub command: Option<Cmd>,
 }
 
-#[derive(Subcommand, Debug, PartialEq, Eq)]
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     /// Open the settings window (same as cds without a command)
     Ui,
@@ -107,7 +107,7 @@ pub enum Cmd {
     },
 }
 
-#[derive(Subcommand, Debug, PartialEq, Eq)]
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 pub enum ConfigCmd {
     /// Print the path of the configuration file
     Path,
