@@ -117,6 +117,13 @@ impl Drop for Journal {
     }
 }
 
+/// La fenêtre active est-elle celle de cds (d'après son titre) ? `None` si Hyprland ne répond pas.
+pub fn cds_in_front() -> Option<bool> {
+    let client = HyprlandClient::discover(&SessionEnv::from_process()).ok()?;
+    let active = client.active_window().ok()?;
+    Some(active.is_some_and(|c| wm::cds_window::is_cds(&c)))
+}
+
 /// Résumé Hyprland : version et bureau actif.
 pub fn hyprland_summary() -> String {
     let env = SessionEnv::from_process();

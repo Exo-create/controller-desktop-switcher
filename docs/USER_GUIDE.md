@@ -124,6 +124,7 @@ Settings are grouped in sections. Only the settings that work on your system are
 | | Terminal theme | Off (the classic cds colours, readable with any theme) · On (the 16 colours of your terminal theme, so cds matches it) |
 | | Look | Auto (rounded if your font allows it, ASCII if the terminal is not UTF-8) · Rounded · Square · ASCII |
 | | Mouse | On (click and scroll) · Off (keyboard only; the terminal keeps its own text selection) |
+| | Controller navigation | Off (the controller only does your shortcuts) · Its buttons · Everything, see [Controller navigation](#controller-navigation) |
 | General | Autosave | Off (press `s` to save) · On (saved and applied 1 s after your last change; quitting saves first) |
 | | Automatic updates | Off · Ask · Auto, see [Updates](#updates) |
 | Controller | Double-click speed | 150 to 600 ms |
@@ -149,6 +150,28 @@ Where the terminal reports the mouse, you can:
 - scroll lists with the **wheel**.
 
 A click next to an open window does nothing (it never confirms or cancels by surprise); the bottom bar stays clickable. While the mouse is on, most terminals still let you select text with **Shift** held down; Settings → Mouse → Off gives the terminal its own selection back. Hover effects are not used: terminals do not report them reliably. Terminals without mouse reporting (the Linux console, some multiplexers without `set -g mouse on`) simply ignore clicks; the keyboard does everything.
+
+### Controller navigation
+
+Settings → Interface → Controller navigation lets you use `cds` with the controller **while its window is in front**. It is off by default.
+
+| Button | In `cds` |
+| --- | --- |
+| D-pad | `↑` `↓` `←` `→` (hold to repeat) |
+| A | `Enter` |
+| B | `Esc` |
+| X | `Space` (in Settings: next choice); in the console, take the suggestion (`Tab`) |
+| Y | help (`?`) |
+| LB / RB | previous / next tab (also leaves the console's command line) |
+
+The two "on" choices decide what your shortcuts do meanwhile:
+
+- **Its buttons**: only the buttons above stop triggering shortcuts while `cds` is in front. Your other shortcuts (for example R3 twice) keep working.
+- **Everything**: every shortcut is paused while `cds` is in front.
+
+In both cases the emergency switch still works, and as soon as another window is in front (your game), the controller is entirely its own again: `cds` does nothing with it and nothing is paused. `cds` only reads the controller, like the service: it never takes it over and never sends keys anywhere.
+
+How `cds` knows its window is in front: the terminal tells it (Alacritty, Ghostty, kitty, foot, WezTerm, Windows Terminal… report focus changes), and once a second it also checks the active window's title with Hyprland or Windows, for terminals that do not report focus. After switching away, a press within that second may still reach `cds` in such a terminal. While you are choosing a button (adding a shortcut, the emergency buttons), the button you press is taken as the choice, not as navigation.
 
 ### Language
 
@@ -260,5 +283,7 @@ With `auto` on Windows, git must reach the repository without asking anything (a
 | No notification when the emergency switch is used | Linux: `notify-send` must be installed (package `libnotify`) and a notification daemon running (mako on Omarchy); `cds logs` shows `[EMERGENCY] no notification: …` otherwise. Settings → Emergency switch → Notification must be On. |
 | "Open Controller Desktop Switcher" does nothing | `cds logs` says why. Linux: install `xdg-terminal-exec` or set `$TERMINAL` for the service (`systemctl --user set-environment TERMINAL=alacritty`). |
 | I cannot select text with the mouse in `cds` | Hold Shift while selecting, or Settings → Mouse → Off. |
+| The controller does nothing in `cds` | Settings → Interface → Controller navigation must be on, and the `cds` window must be the active one. |
+| A shortcut stopped working while `cds` is open | Controller navigation pauses shortcuts while `cds` is in front: only its buttons ("Its buttons") or all of them ("Everything"). Switch to another window, or turn it off. |
 | Clicks do nothing | Your terminal does not report the mouse (or Mouse is Off in Settings). Use the keyboard; everything works without the mouse. |
 | `cds` is in the wrong language | Settings → Interface → Language. With Auto, check `echo $LANG` (Linux) or Windows display language. |

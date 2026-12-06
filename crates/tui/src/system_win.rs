@@ -106,6 +106,12 @@ impl Journal {
     }
 }
 
+/// La fenêtre au premier plan est-elle celle de cds (d'après son titre) ? `None` si inconnu.
+pub fn cds_in_front() -> Option<bool> {
+    let active = wm::WinDesktop::default().active_window().ok()?;
+    Some(active.is_some_and(|c| wm::cds_window::is_cds(&c)))
+}
+
 pub fn summary() -> String {
     t!("status-windows-summary").into()
 }

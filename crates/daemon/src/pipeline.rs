@@ -36,9 +36,30 @@ pub fn render(out: Output, cfg: &Config, device: &str, queue: &ActionQueue, log:
     match out {
         Output::Gesture { binding, .. } => {
             let s = cfg.shortcuts[binding.0 as usize];
-            if platform::capture::active() {
-                log(&format!("[IGNORED] {} ({device}): cds is waiting for you to choose a button", s.gesture.describe()));
-                return;
+            // cds fait choisir un bouton (tout en pause), ou on le pilote à la manette
+            // (ses boutons de navigation, ou tout, selon le réglage).
+            let buttons: Vec<u16> = s
+                .gesture
+                .targets()
+                .iter()
+                .filter_map(|t| match t {
+                    config::Target::Key(code) => Some(*code),
+                    config::Target::Axis(_) => None,
+                })
+                .collect();
+            match platform::capture::current() {
+                Some(platform::capture::Pause::All) => {
+                    log(&format!(
+                        "[IGNORED] {} ({device}): paused by cds (choosing a button, or controller navigation)",
+                        s.gesture.describe()
+                    ));
+                    return;
+                }
+                Some(p) if p.covers(&buttons) => {
+                    log(&format!("[IGNORED] {} ({device}): this button is navigating cds", s.gesture.describe()));
+                    return;
+                }
+                _ => {}
             }
             queue.submit(Request {
                 action: s.action,

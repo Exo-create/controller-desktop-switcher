@@ -27,21 +27,21 @@ pub struct Pads {
     last_scan: Option<Instant>,
 }
 
-/// Boutons pressés dans un lot d'événements (appuis seulement). La croix « hat »
-/// devient les boutons `BTN_DPAD_*`, comme pour le service.
-pub fn presses(events: &[RawEvent], triggers: &mut [(u16, (i32, i32), TriggerThreshold)], hat: &mut DpadHat) -> Vec<Target> {
+/// Appuis (`true`) et relâchements (`false`) dans un lot d'événements. La croix « hat »
+/// devient les boutons `BTN_DPAD_*`, comme pour le service. La répétition automatique du
+/// noyau (valeur 2) est ignorée : cds fait la sienne.
+pub fn edges(events: &[RawEvent], triggers: &mut [(u16, (i32, i32), TriggerThreshold)], hat: &mut DpadHat) -> Vec<(Target, bool)> {
     let mut out = Vec::new();
     for e in events {
         match e.type_ {
-            EV_KEY if e.value == 1 => out.push(Target::Key(e.code)),
+            EV_KEY if e.value == 1 || e.value == 0 => out.push((Target::Key(e.code), e.value == 1)),
             EV_ABS if e.code == ABS_HAT0X || e.code == ABS_HAT0Y => {
-                let edges = hat.update(e.code, e.value);
-                out.extend(edges.into_iter().filter(|(_, edge)| *edge == Edge::Press).map(|(code, _)| Target::Key(code)));
+                out.extend(hat.update(e.code, e.value).into_iter().map(|(code, edge)| (Target::Key(code), edge == Edge::Press)));
             }
             EV_ABS => {
                 if let Some((code, (min, max), th)) = triggers.iter_mut().find(|(c, _, _)| *c == e.code) {
-                    if th.update(normalize(e.value, *min, *max)) == Some(Edge::Press) {
-                        out.push(Target::Axis(*code));
+                    if let Some(edge) = th.update(normalize(e.value, *min, *max)) {
+                        out.push((Target::Axis(*code), edge == Edge::Press));
                     }
                 }
             }
@@ -49,6 +49,12 @@ pub fn presses(events: &[RawEvent], triggers: &mut [(u16, (i32, i32), TriggerThr
         }
     }
     out
+}
+
+/// Appuis seulement.
+#[cfg(test)]
+pub fn presses(events: &[RawEvent], triggers: &mut [(u16, (i32, i32), TriggerThreshold)], hat: &mut DpadHat) -> Vec<Target> {
+    edges(events, triggers, hat).into_iter().filter(|(_, down)| *down).map(|(t, _)| t).collect()
 }
 
 impl Pads {
@@ -84,13 +90,13 @@ impl Pads {
         }
     }
 
-    /// Lit sans bloquer ; renvoie (bouton, nom de la manette) pour chaque appui.
-    pub fn poll(&mut self) -> Vec<(Target, String)> {
+    /// Lit sans bloquer ; renvoie (bouton, appuyé ou relâché, nom de la manette).
+    pub fn poll(&mut self) -> Vec<(Target, bool, String)> {
         self.rescan();
         let mut out = Vec::new();
         self.pads.retain_mut(|p| match p.dev.read_events() {
             Ok(events) => {
-                out.extend(presses(&events, &mut p.triggers, &mut p.hat).into_iter().map(|t| (t, p.name.clone())));
+                out.extend(edges(&events, &mut p.triggers, &mut p.hat).into_iter().map(|(t, down)| (t, down, p.name.clone())));
                 true
             }
             Err(_) => false,
@@ -122,6 +128,17 @@ mod tests {
         assert_eq!(presses(&events, &mut triggers, &mut hat), vec![Target::Key(0x13e), Target::Axis(5)]);
         // Gâchette toujours enfoncée : pas de second appui.
         assert!(presses(&[ev(EV_ABS, 5, 255)], &mut triggers, &mut hat).is_empty());
+    }
+
+    #[test]
+    fn releases_are_reported_for_repeating() {
+        let mut hat = DpadHat::default();
+        let events = [ev(EV_KEY, 0x130, 1), ev(EV_KEY, 0x130, 2), ev(EV_KEY, 0x130, 0), ev(EV_ABS, ABS_HAT0Y, 1), ev(EV_ABS, ABS_HAT0Y, 0)];
+        assert_eq!(
+            edges(&events, &mut [], &mut hat),
+            vec![(Target::Key(0x130), true), (Target::Key(0x130), false), (Target::Key(0x221), true), (Target::Key(0x221), false)],
+            "press, release (kernel repeat ignored), D-pad down then up"
+        );
     }
 
     #[test]

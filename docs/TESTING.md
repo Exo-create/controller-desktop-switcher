@@ -57,6 +57,13 @@ cds
 - [ ] M.4 Quit (`q`) after using the mouse: the shell prompt behaves normally (no stray characters when moving the mouse).
 - [ ] M.5 Paste a command into Apps → `l` (Ctrl+Shift+V): pasted as one line, cursor movable with ←/→.
 
+- [ ] N.1 Controller navigation Off (default): with `cds` in front, the D-pad and A do nothing in `cds`; shortcuts work as usual.
+- [ ] N.2 Controller navigation → Its buttons: with `cds` in front, D-pad moves (holding it repeats), A confirms, B goes back, X changes the choice, Y opens help, LB / RB change tab. A D-pad shortcut does not fire (log: "this button is navigating cds"); a shortcut on another button (R3 twice) still works.
+- [ ] N.3 → Everything: with `cds` in front, no shortcut fires (log: "paused by cds"). Hold the emergency combo: it still toggles shortcuts.
+- [ ] N.4 Switch to another window (game, browser): the controller no longer moves `cds`, and within 3 s every shortcut works again. Back to `cds`: navigation resumes.
+- [ ] N.5 With navigation on, add a shortcut (`a`): the pressed button is taken as the choice, not as navigation.
+- [ ] N.6 The game still receives every press while `cds` is in front (passive reading, no grab).
+
 ## 3. Shortcuts (watch the dashboard log or `journalctl --user -u cds-daemon -f`)
 
 Open two workspaces on the same screen, each with a window.

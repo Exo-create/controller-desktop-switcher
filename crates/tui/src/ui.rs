@@ -1537,7 +1537,8 @@ mod tests {
             assert!(s.contains(needle), "About misses {needle:?}\n{s}");
         }
         a.windows_mode = true;
-        a.setting_sel = 0;
+        // Section Windows sélectionnée : la liste défile jusqu'à elle.
+        a.setting_sel = a.settings().iter().position(|x| *x == Setting::FocusAssist).unwrap();
         let s = screen(&a);
         assert!(s.contains("Windows") && s.contains("Controller reading") && s.contains("Focus assist"), "{s}");
         assert!(!s.contains("Workspace switching") && !s.contains("Steam virtual"), "no Linux setting on Windows\n{s}");

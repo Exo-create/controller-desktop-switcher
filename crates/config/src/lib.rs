@@ -45,6 +45,7 @@ colors = "auto"                # cds colors: "auto" (follows a light or dark bac
 terminal_theme = false         # cds: true = use the 16 colors of your terminal theme instead of the cds palette
 language = "auto"              # cds language: "auto" (system language), "en" or "fr"
 mouse = true                   # cds: clicks and wheel (false keeps the terminal's own text selection)
+controller_nav = "off"         # cds with the controller while its window is in front: "off", "buttons" (its buttons pause their shortcuts) or "all" (every shortcut paused)
 autosave = false               # cds: save and apply changes by itself, 1 s after the last one
 
 [windows]
@@ -397,6 +398,8 @@ pub struct Config {
     pub terminal_theme: bool,
     /// cds : clics et molette (désactivable pour garder la sélection de texte du terminal).
     pub mouse: bool,
+    /// cds : navigation à la manette quand sa fenêtre a le focus.
+    pub controller_nav: ControllerNav,
     /// Langue de l'interface `cds`.
     pub language: Language,
     /// Windows : autoriser le rattachement de fil (`AttachThreadInput`) quand Windows refuse
@@ -520,6 +523,17 @@ choice! {
 }
 
 choice! {
+    /// Navigation dans cds à la manette, quand sa fenêtre a le focus.
+    ControllerNav {
+        Off = "off",
+        /// Croix, A, B, X, Y, LB, RB pilotent cds ; seuls leurs raccourcis sont en pause.
+        Buttons = "buttons",
+        /// Tous les raccourcis en pause tant que cds a le focus (sauf l'arrêt d'urgence).
+        All = "all",
+    }
+}
+
+choice! {
     /// Langue de l'interface.
     Language {
         /// Langue du système (anglais si elle n'est pas disponible).
@@ -538,6 +552,7 @@ struct RawInterface {
     terminal_theme: Option<bool>,
     mouse: Option<bool>,
     language: Option<String>,
+    controller_nav: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -775,6 +790,13 @@ impl Config {
         };
         let terminal_theme = raw.interface.terminal_theme.unwrap_or(legacy_terminal);
         let language = choice_value("[interface]", "language", raw.interface.language.as_deref(), Language::parse, Language::names)?;
+        let controller_nav = choice_value(
+            "[interface]",
+            "controller_nav",
+            raw.interface.controller_nav.as_deref(),
+            ControllerNav::parse,
+            ControllerNav::names,
+        )?;
         let cycle = match raw.workspaces.cycle.as_deref() {
             None | Some("monitor") => Cycle::Monitor,
             Some("all") => Cycle::All,
@@ -878,6 +900,7 @@ impl Config {
             terminal_theme,
             mouse: raw.interface.mouse.unwrap_or(true),
             language,
+            controller_nav,
             windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
             windows_input,
             updates,
@@ -1072,12 +1095,13 @@ impl Config {
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
         s.push_str(&format!(
-            "\n[interface]\nlook = \"{}\"\ncolors = \"{}\"\nterminal_theme = {}\nlanguage = \"{}\"\nmouse = {}\nautosave = {}\n",
+            "\n[interface]\nlook = \"{}\"\ncolors = \"{}\"\nterminal_theme = {}\nlanguage = \"{}\"\nmouse = {}\ncontroller_nav = \"{}\"\nautosave = {}\n",
             self.look.name(),
             self.colors.name(),
             self.terminal_theme,
             self.language.name(),
             self.mouse,
+            self.controller_nav.name(),
             self.autosave
         ));
         s.push_str(&format!("\n[windows]\nfocus_assist = {}\ninput = \"{}\"\n", self.windows_focus_assist, self.windows_input.name()));
@@ -1216,6 +1240,10 @@ mod tests {
         assert!(!Config::from_toml("").unwrap().terminal_theme, "the cds palette by default");
         let t = Config::from_toml("[interface]\nterminal_theme = true\ncolors = \"none\"\n").unwrap();
         assert!(Config::from_toml(&t.to_toml()).unwrap().terminal_theme, "written and read back");
+        assert_eq!(Config::defaults().controller_nav, ControllerNav::Off, "off by default");
+        let nav = Config::from_toml("[interface]\ncontroller_nav = \"buttons\"\n").unwrap();
+        assert_eq!(Config::from_toml(&nav.to_toml()).unwrap().controller_nav, ControllerNav::Buttons, "written and read back");
+        assert!(Config::from_toml("[interface]\ncontroller_nav = \"yes\"\n").unwrap_err().to_string().contains("\"all\""));
         let e = Config::from_toml("[interface]\nlanguage = \"de\"\n").unwrap_err().to_string();
         assert!(e.contains("\"en\", \"fr\""), "{e}");
     }

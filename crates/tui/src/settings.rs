@@ -52,6 +52,7 @@ pub enum Setting {
     TerminalTheme,
     Look,
     Mouse,
+    ControllerNav,
     Autosave,
     Updates,
     UpdateChannel,
@@ -116,7 +117,7 @@ const fn choice(label: &'static str, text: &'static str) -> Choice {
 /// Réglages listés, dans l'ordre d'affichage, pour ce système.
 pub fn visible(windows: bool) -> Vec<Setting> {
     use Setting::*;
-    let mut list = vec![Language, Colors, TerminalTheme, Look, Mouse, Autosave, Updates, UpdateChannel, DoubleClick];
+    let mut list = vec![Language, Colors, TerminalTheme, Look, Mouse, ControllerNav, Autosave, Updates, UpdateChannel, DoubleClick];
     list.extend([EmergencyEnabled, EmergencyButtons, EmergencyHold, EmergencyNotify, Cooldown, RateLimit]);
     if windows {
         list.extend([ControllerInput, FocusAssist]);
@@ -131,7 +132,7 @@ impl Setting {
     pub fn section(self) -> Section {
         use Setting::*;
         match self {
-            Language | Colors | TerminalTheme | Look | Mouse => Section::Interface,
+            Language | Colors | TerminalTheme | Look | Mouse | ControllerNav => Section::Interface,
             Autosave | Updates | UpdateChannel => Section::General,
             DoubleClick => Section::Controller,
             EmergencyEnabled | EmergencyButtons | EmergencyHold | EmergencyNotify => Section::Emergency,
@@ -149,6 +150,7 @@ impl Setting {
             Colors => t!("setting-colors"),
             Look => t!("setting-look"),
             TerminalTheme => t!("setting-terminal-theme"),
+            ControllerNav => t!("setting-controller-nav"),
             Mouse => t!("setting-mouse"),
             Autosave => t!("setting-autosave"),
             Updates => t!("setting-updates"),
@@ -176,6 +178,7 @@ impl Setting {
             Colors => t!("setting-colors-summary"),
             Look => t!("setting-look-summary"),
             TerminalTheme => t!("setting-terminal-theme-summary"),
+            ControllerNav => t!("setting-controller-nav-summary"),
             Mouse => t!("setting-mouse-summary"),
             Autosave => t!("setting-autosave-summary"),
             Updates => t!("setting-updates-summary"),
@@ -203,6 +206,7 @@ impl Setting {
             Colors => t!("setting-colors-more"),
             Look => t!("setting-look-more"),
             TerminalTheme => t!("setting-terminal-theme-more"),
+            ControllerNav => t!("setting-controller-nav-more"),
             Mouse => t!("setting-mouse-more"),
             Autosave => t!("setting-autosave-more"),
             Updates => t!("setting-updates-more"),
@@ -241,6 +245,11 @@ impl Setting {
                 choice(t!("choice-look-rounded"), t!("choice-look-rounded-text")),
                 choice(t!("choice-look-square"), t!("choice-look-square-text")),
                 choice("ASCII", t!("choice-look-ascii-text")),
+            ]),
+            ControllerNav => Kind::Choices(vec![
+                choice(t!("choice-off"), t!("choice-controller-nav-off")),
+                choice(t!("choice-controller-nav-buttons"), t!("choice-controller-nav-buttons-text")),
+                choice(t!("choice-controller-nav-all"), t!("choice-controller-nav-all-text")),
             ]),
             TerminalTheme => Kind::Choices(vec![
                 choice(t!("choice-off"), t!("choice-terminal-theme-off")),
@@ -307,6 +316,11 @@ impl Setting {
             Colors => ColorChoice::ALL.iter().position(|c| *c == cfg.colors).unwrap_or(0),
             Look => LookStyle::ALL.iter().position(|l| *l == cfg.look).unwrap_or(0),
             TerminalTheme => usize::from(cfg.terminal_theme),
+            ControllerNav => match cfg.controller_nav {
+                config::ControllerNav::Off => 0,
+                config::ControllerNav::Buttons => 1,
+                config::ControllerNav::All => 2,
+            },
             Mouse => usize::from(!cfg.mouse),
             EmergencyEnabled => usize::from(!cfg.emergency_enabled),
             EmergencyButtons => {
@@ -351,6 +365,9 @@ impl Setting {
             Colors => cfg.colors = ColorChoice::ALL[index],
             Look => cfg.look = LookStyle::ALL[index],
             TerminalTheme => cfg.terminal_theme = index == 1,
+            ControllerNav => {
+                cfg.controller_nav = [config::ControllerNav::Off, config::ControllerNav::Buttons, config::ControllerNav::All][index.min(2)]
+            }
             Mouse => cfg.mouse = index == 0,
             EmergencyEnabled => cfg.emergency_enabled = index == 0,
             // « Autre » : la paire du fichier de réglages est gardée telle quelle.

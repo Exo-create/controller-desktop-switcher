@@ -29,8 +29,8 @@ impl Pads {
         }
     }
 
-    /// Lit sans bloquer ; renvoie (bouton, nom de la manette) pour chaque appui.
-    pub fn poll(&mut self) -> Vec<(Target, String)> {
+    /// Lit sans bloquer ; renvoie (bouton, appuyé ou relâché, nom de la manette).
+    pub fn poll(&mut self) -> Vec<(Target, bool, String)> {
         // Les emplacements vides sont lents à interroger : une fois par seconde.
         let check_empty = self.last_empty_check.is_none_or(|t| t.elapsed().as_millis() >= 1000);
         if check_empty {
@@ -47,11 +47,11 @@ impl Pads {
                 let name = self.source.name(i);
                 for e in xinput::diff(prev, state) {
                     match e.type_ {
-                        EV_KEY if e.value == 1 => out.push((Target::Key(e.code), name.clone())),
+                        EV_KEY => out.push((Target::Key(e.code), e.value == 1, name.clone())),
                         EV_ABS => {
                             let k = usize::from(e.code != 0x02);
-                            if self.triggers[slot][k].update(normalize(e.value, 0, 255)) == Some(Edge::Press) {
-                                out.push((Target::Axis(e.code), name.clone()));
+                            if let Some(edge) = self.triggers[slot][k].update(normalize(e.value, 0, 255)) {
+                                out.push((Target::Axis(e.code), edge == Edge::Press, name.clone()));
                             }
                         }
                         _ => {}

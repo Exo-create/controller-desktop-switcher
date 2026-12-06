@@ -220,6 +220,43 @@ pub fn with_command(text: &str, command: &str) -> String {
     format!("{text} {}", t!("notice-equivalent", command = command))
 }
 
+// ---- navigation à la manette ---------------------------------------------------------
+
+/// Boutons qui pilotent cds : croix, A, B, X, Y, LB, RB (codes evdev, les mêmes sous Windows).
+pub const NAV_BUTTONS: [u16; 10] = [0x220, 0x221, 0x222, 0x223, 0x130, 0x131, 0x133, 0x134, 0x136, 0x137];
+
+/// Ce que fait un bouton de navigation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nav {
+    Key(Key),
+    /// X : choix suivant (dans la console : prendre la proposition).
+    Toggle,
+    /// LB / RB : onglet précédent / suivant (même depuis la ligne de commande).
+    PrevTab,
+    NextTab,
+}
+
+/// Bouton → navigation : croix = flèches, A = Entrée, B = Échap, Y = aide.
+pub fn nav_of(target: Target) -> Option<Nav> {
+    Some(match target {
+        Target::Key(0x220) => Nav::Key(Key::Up),
+        Target::Key(0x221) => Nav::Key(Key::Down),
+        Target::Key(0x222) => Nav::Key(Key::Left),
+        Target::Key(0x223) => Nav::Key(Key::Right),
+        Target::Key(0x130) => Nav::Key(Key::Enter),
+        Target::Key(0x131) => Nav::Key(Key::Esc),
+        Target::Key(0x133) => Nav::Toggle,
+        Target::Key(0x134) => Nav::Key(Key::Char('?')),
+        Target::Key(0x136) => Nav::PrevTab,
+        Target::Key(0x137) => Nav::NextTab,
+        _ => return None,
+    })
+}
+
+/// Croix maintenue : première répétition, puis intervalle.
+pub const NAV_REPEAT_FIRST: Duration = Duration::from_millis(400);
+pub const NAV_REPEAT_EVERY: Duration = Duration::from_millis(90);
+
 /// Outil de Settings → About : une touche, un libellé, et la ligne de commande qu'il exécute
 /// dans la console (la même que l'on taperait : un seul chemin, et la commande s'apprend).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -469,6 +506,13 @@ pub struct App {
     /// La commande de la console en cours a été lancée par un bouton ailleurs (test d'un
     /// raccourci) : son résultat est aussi annoncé par une notification.
     pub notify_job: bool,
+    /// La fenêtre de cds a le focus (événements du terminal ; vrai au départ).
+    pub window_focused: bool,
+    /// Fenêtre active d'après le bureau (vérifiée chaque seconde) : garde-fou pour les
+    /// terminaux qui ne signalent pas le focus. `None` : inconnu.
+    pub window_front: Option<bool>,
+    /// Flèche de la croix maintenue, et le moment de sa prochaine répétition.
+    pub nav_held: Option<(Key, Instant)>,
     /// Contexte des commandes : le vrai (fichier, service) ; un faux dans les tests.
     pub ctx_factory: fn() -> Result<crate::commands::Ctx, String>,
     pub config: Config,
@@ -550,6 +594,9 @@ impl App {
             pending: None,
             pending_terminal: None,
             notify_job: false,
+            window_focused: true,
+            window_front: None,
+            nav_held: None,
             ctx_factory: crate::commands::Ctx::real,
             saved: config.clone(),
             config,
@@ -811,6 +858,84 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// La manette pilote cds en ce moment (réglage activé, fenêtre au premier plan).
+    pub fn nav_active(&self) -> bool {
+        self.config.controller_nav != config::ControllerNav::Off && self.window_focused && self.window_front != Some(false)
+    }
+
+    /// Le bureau dit si la fenêtre active est celle de cds.
+    pub fn on_window_front(&mut self, front: Option<bool>) {
+        self.window_front = front;
+        if front == Some(false) {
+            self.nav_held = None;
+        }
+    }
+
+    /// Ce que le service doit mettre en pause maintenant : tout pendant le choix d'un bouton ;
+    /// pendant la navigation, ses boutons ou tout, selon le réglage.
+    pub fn pause_wanted(&self) -> Option<platform::capture::Pause> {
+        use platform::capture::Pause;
+        if self.capturing() {
+            return Some(Pause::All);
+        }
+        match (self.nav_active(), self.config.controller_nav) {
+            (true, config::ControllerNav::Buttons) => Some(Pause::Buttons(NAV_BUTTONS.to_vec())),
+            (true, config::ControllerNav::All) => Some(Pause::All),
+            _ => None,
+        }
+    }
+
+    /// Bouton de manette appuyé (`pressed`) ou relâché. Un bouton attendu (assistant) est
+    /// pris comme choix ; sinon, navigation activée et fenêtre au premier plan, il pilote cds.
+    pub fn on_pad(&mut self, target: Target, pressed: bool, device: &str) -> Effect {
+        let capturing = self.capturing();
+        if pressed {
+            self.on_press(target, device);
+        }
+        let Some(nav) = nav_of(target).filter(|_| !capturing && self.nav_active()) else { return Effect::None };
+        if !pressed {
+            if matches!((nav, self.nav_held), (Nav::Key(k), Some((held, _))) if k == held) {
+                self.nav_held = None;
+            }
+            return Effect::None;
+        }
+        match nav {
+            Nav::Key(k) => {
+                if matches!(k, Key::Up | Key::Down | Key::Left | Key::Right) {
+                    self.nav_held = Some((k, Instant::now() + NAV_REPEAT_FIRST));
+                }
+                self.on_key(k)
+            }
+            Nav::Toggle => self.on_key(if self.tab == Tab::Console && self.console.focused { Key::Tab } else { Key::Char(' ') }),
+            Nav::PrevTab | Nav::NextTab => {
+                self.console.focused = false;
+                self.on_key(if nav == Nav::NextTab { Key::Tab } else { Key::BackTab })
+            }
+        }
+    }
+
+    /// Croix maintenue : répète la flèche (appelé à chaque tour de la boucle).
+    pub fn nav_tick(&mut self, now: Instant) -> Effect {
+        match self.nav_held {
+            Some((k, at)) if now >= at && self.nav_active() => {
+                self.nav_held = Some((k, now + NAV_REPEAT_EVERY));
+                self.on_key(k)
+            }
+            _ => Effect::None,
+        }
+    }
+
+    /// Le terminal dit que la fenêtre a gagné ou perdu le focus.
+    pub fn on_focus(&mut self, focused: bool) {
+        self.window_focused = focused;
+        if focused {
+            // Le terminal est plus rapide que la vérification du bureau : on le croit.
+            self.window_front = None;
+        } else {
+            self.nav_held = None;
         }
     }
 
@@ -2186,6 +2311,90 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cds-tui-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         App::new(Config::defaults(), dir.join("config.toml"), None)
+    }
+
+    fn pad(a: &mut App, code: u16) {
+        a.on_pad(Target::Key(code), true, "pad");
+        a.on_pad(Target::Key(code), false, "pad");
+    }
+
+    #[test]
+    fn controller_does_nothing_in_cds_unless_enabled() {
+        let mut a = app("nav-off");
+        pad(&mut a, 0x137);
+        assert_eq!(a.tab, Tab::Dashboard, "RB ignored when the setting is off");
+        assert_eq!(a.pause_wanted(), None, "nothing paused for the service");
+    }
+
+    #[test]
+    fn controller_drives_cds_and_pauses_what_the_setting_says() {
+        use platform::capture::Pause;
+        let mut a = app("nav-on");
+        a.config.controller_nav = config::ControllerNav::Buttons;
+        pad(&mut a, 0x137);
+        assert_eq!(a.tab, Tab::Shortcuts, "RB: next tab");
+        pad(&mut a, 0x136);
+        assert_eq!(a.tab, Tab::Dashboard, "LB: previous tab");
+        assert_eq!(a.pause_wanted(), Some(Pause::Buttons(NAV_BUTTONS.to_vec())), "only its buttons");
+        assert!(a.pause_wanted().unwrap().covers(&[0x220]) && !a.pause_wanted().unwrap().covers(&[0x13e]), "R3 shortcut keeps working");
+        a.config.controller_nav = config::ControllerNav::All;
+        assert_eq!(a.pause_wanted(), Some(Pause::All), "everything");
+
+        a.on_focus(false);
+        pad(&mut a, 0x137);
+        assert_eq!(a.tab, Tab::Dashboard, "window in the background: the controller is the game's");
+        assert_eq!(a.pause_wanted(), None, "and nothing is paused");
+        a.on_focus(true);
+        a.on_window_front(Some(false));
+        assert_eq!(a.pause_wanted(), None, "desktop says another window is active (terminal without focus events)");
+        a.on_focus(true);
+        pad(&mut a, 0x137);
+        assert_eq!(a.tab, Tab::Shortcuts, "back in front");
+    }
+
+    #[test]
+    fn held_dpad_repeats_until_released() {
+        let mut a = app("nav-repeat");
+        a.config.controller_nav = config::ControllerNav::Buttons;
+        select(&mut a, Setting::Language);
+        let start = a.setting_sel;
+        a.on_pad(Target::Key(0x221), true, "pad");
+        assert_eq!(a.setting_sel, start + 1, "D-pad down moves once");
+        let t0 = Instant::now();
+        a.nav_tick(t0);
+        assert_eq!(a.setting_sel, start + 1, "no repeat before the first delay");
+        a.nav_tick(t0 + NAV_REPEAT_FIRST);
+        assert_eq!(a.setting_sel, start + 2, "repeats after the delay");
+        a.nav_tick(t0 + NAV_REPEAT_FIRST + NAV_REPEAT_EVERY);
+        assert_eq!(a.setting_sel, start + 3, "then at the interval");
+        a.on_pad(Target::Key(0x221), false, "pad");
+        a.nav_tick(t0 + Duration::from_secs(5));
+        assert_eq!(a.setting_sel, start + 3, "stops on release");
+    }
+
+    #[test]
+    fn choosing_a_button_wins_over_navigation() {
+        use platform::capture::Pause;
+        let mut a = app("nav-capture");
+        a.config.controller_nav = config::ControllerNav::Buttons;
+        a.wizard = Some(Wizard::Button);
+        assert_eq!(a.pause_wanted(), Some(Pause::All), "every shortcut paused while choosing");
+        let tab = a.tab;
+        a.on_pad(Target::Key(0x137), true, "pad");
+        assert_eq!(a.tab, tab, "RB is the chosen button, not a tab change");
+    }
+
+    #[test]
+    fn controller_in_the_console() {
+        let mut a = console_app("nav-console");
+        a.config.controller_nav = config::ControllerNav::Buttons;
+        a.open_console();
+        type_line(&mut a, "stat");
+        pad(&mut a, 0x133);
+        assert_eq!(a.console.input.text.trim_end(), "status", "X takes the suggestion");
+        pad(&mut a, 0x137);
+        assert!(!a.console.focused, "RB leaves the command line");
+        assert_eq!(a.tab, Tab::Dashboard, "and goes to the next tab");
     }
 
     /// Contexte des commandes de la console dans les tests : dossier temporaire, faux service.

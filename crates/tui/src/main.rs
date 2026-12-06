@@ -97,7 +97,9 @@ fn run() -> Result<(), String> {
     }));
     let mut terminal = ratatui::init();
     enter_modes();
-    let mut capture_signal: Option<Instant> = None;
+    // Pause demandée au service (choix d'un bouton, navigation à la manette) : récrite chaque seconde.
+    let mut pause_signal: Option<(Instant, platform::capture::Pause)> = None;
+    let mut last_front: Option<Instant> = None;
     // Souris : capturée seulement si le réglage le veut (sinon le terminal garde sa sélection).
     let mut mouse_on = false;
     let mut hits = widgets::Hits::default();
@@ -123,21 +125,38 @@ fn run() -> Result<(), String> {
                 last_refresh = Some(Instant::now());
                 changed = true;
             }
-            // Pendant le choix d'un bouton, le service ignore les raccourcis (signal récrit chaque seconde).
-            if app.capturing() {
-                if capture_signal.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
-                    let first = capture_signal.is_none();
-                    if let Err(e) = platform::capture::set(true) {
-                        // Une fois par choix : sans le signal, un appui peut aussi déclencher un raccourci.
-                        if first {
-                            app.capture_failed(&e);
-                        }
-                    }
-                    capture_signal = Some(Instant::now());
+            // Navigation à la manette : la fenêtre active est-elle cds ? (garde-fou, voir App::window_front)
+            if app.config.controller_nav != config::ControllerNav::Off {
+                if last_front.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
+                    app.on_window_front(system::cds_in_front());
+                    last_front = Some(Instant::now());
                 }
-            } else if capture_signal.take().is_some() {
-                // Échec sans conséquence : le signal expire seul en 3 s.
-                let _ = platform::capture::set(false);
+            } else {
+                last_front = None;
+            }
+            // Choix d'un bouton : le service ignore tous les raccourcis. Navigation à la manette
+            // (fenêtre au premier plan) : ses boutons, ou tout, selon le réglage.
+            match app.pause_wanted() {
+                Some(want) => {
+                    let stale =
+                        pause_signal.as_ref().is_none_or(|(at, was)| *was != want || at.elapsed() >= std::time::Duration::from_secs(1));
+                    if stale {
+                        let first = pause_signal.as_ref().is_none_or(|(_, was)| *was != want);
+                        if let Err(e) = platform::capture::pause(Some(want.clone())) {
+                            // Une fois : sans le signal, un appui peut aussi déclencher un raccourci.
+                            if first && app.capturing() {
+                                app.capture_failed(&e);
+                            }
+                        }
+                        pause_signal = Some((Instant::now(), want));
+                    }
+                }
+                None => {
+                    if pause_signal.take().is_some() {
+                        // Échec sans conséquence : le signal expire seul en 3 s.
+                        let _ = platform::capture::pause(None);
+                    }
+                }
             }
             if app.poll_console() {
                 changed = true;
@@ -146,8 +165,15 @@ fn run() -> Result<(), String> {
                 app.push_journal(line);
                 changed = true;
             }
-            for (target, device) in pads.poll() {
-                app.on_press(target, &device);
+            // Manette : choix d'un bouton, ou navigation dans cds (effets traités avec les touches).
+            let mut pad_effects = Vec::new();
+            for (target, pressed, device) in pads.poll() {
+                pad_effects.push(app.on_pad(target, pressed, &device));
+                changed = true;
+            }
+            pad_effects.push(app.nav_tick(Instant::now()));
+            pad_effects.retain(|e| *e != app::Effect::None);
+            if !pad_effects.is_empty() {
                 changed = true;
             }
             if app.autosave_tick(Instant::now(), &service) {
@@ -169,13 +195,23 @@ fn run() -> Result<(), String> {
                 changed = false;
             }
 
-            if event::poll(KEY_POLL).map_err(|e| e.to_string())? {
+            // Une touche, ou rien après KEY_POLL (sans attendre si la manette a déjà agi).
+            let wait = if pad_effects.is_empty() { KEY_POLL } else { std::time::Duration::ZERO };
+            let ev = if event::poll(wait).map_err(|e| e.to_string())? {
                 changed = true;
-                let ev = event::read().map_err(|e| e.to_string())?;
+                Some(event::read().map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            if let Some(Event::FocusGained | Event::FocusLost) = &ev {
+                app.on_focus(matches!(ev, Some(Event::FocusGained)));
+            }
+            let was_apps = app.tab == app::Tab::Apps;
+            let mut effects = pad_effects;
+            if let Some(ev) = ev {
                 if let Event::Paste(text) = &ev {
                     app.on_paste(text);
                 }
-                let was_apps = app.tab == app::Tab::Apps;
                 // Clic, molette ou touche : un effet, traité ensuite au même endroit.
                 let effect = match ev {
                     Event::Mouse(m) => {
@@ -218,7 +254,9 @@ fn run() -> Result<(), String> {
                     }
                     _ => None,
                 };
-                let Some(effect) = effect else { continue };
+                effects.extend(effect);
+            }
+            for effect in effects {
                 if app.tab == app::Tab::Apps && !was_apps {
                     app.windows = system::open_windows();
                 }
@@ -248,8 +286,8 @@ fn run() -> Result<(), String> {
     app.console.shutdown();
     leave_modes();
     ratatui::restore();
-    if capture_signal.is_some() {
-        let _ = platform::capture::set(false);
+    if pause_signal.is_some() {
+        let _ = platform::capture::pause(None);
     }
     result
 }
@@ -322,7 +360,8 @@ fn enter_modes() {
     let _ = ratatui::crossterm::execute!(
         std::io::stdout(),
         ratatui::crossterm::terminal::SetTitle(wm::cds_window::TITLE),
-        ratatui::crossterm::event::EnableBracketedPaste
+        ratatui::crossterm::event::EnableBracketedPaste,
+        ratatui::crossterm::event::EnableFocusChange
     );
 }
 
@@ -331,6 +370,7 @@ fn leave_modes() {
     let _ = ratatui::crossterm::execute!(
         std::io::stdout(),
         ratatui::crossterm::event::DisableBracketedPaste,
+        ratatui::crossterm::event::DisableFocusChange,
         ratatui::crossterm::event::DisableMouseCapture
     );
     // Ancien titre rendu (Linux, voir plus haut) : la fenêtre ne passe plus pour celle de cds.
