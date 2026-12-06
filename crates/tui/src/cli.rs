@@ -334,16 +334,46 @@ fn ask(question: &str, default: bool) -> bool {
 }
 
 /// `cds update` : cherche (commande partagée), puis installe dans ce terminal.
-fn update(yes: bool, dev: bool, ctx: &Ctx, out: &mut TermOut) -> Result<i32, String> {
-    let Some(found) = commands::update_check(dev, ctx, out)? else { return Ok(0) };
+/// Vrai si une nouvelle version a été installée.
+fn update(yes: bool, dev: bool, ctx: &Ctx, out: &mut TermOut) -> Result<bool, String> {
+    let Some(found) = commands::update_check(dev, ctx, out)? else { return Ok(false) };
     if !yes && !ask(t!("cli-install-now"), true) {
         out.line(Line::plain(t!("cli-not-installed")));
-        return Ok(0);
+        return Ok(false);
     }
     out.line(Line::plain(t!("cli-updating-from", dir = found.dir.display().to_string())));
     platform::update::run_install_script(&found.dir, found.channel).map_err(|e| e.to_string())?;
     out.line(Line::ok(t!("cli-updated")));
-    Ok(0)
+    Ok(true)
+}
+
+/// Commande de la console qui a besoin du vrai terminal (cds est mis en pause pendant ce
+/// temps). Après l'installation d'une mise à jour, la nouvelle version de cds est ouverte.
+pub fn run_in_terminal(cmd: Cmd) {
+    let mut out = TermOut::stdout();
+    let installed = match cmd {
+        Cmd::Update { check: false, yes, dev } => match Ctx::real().and_then(|ctx| update(yes, dev, &ctx, &mut out)) {
+            Ok(installed) => installed,
+            Err(e) => {
+                out.line(Line::bad(e));
+                false
+            }
+        },
+        other => {
+            if let Err(e) = run(other) {
+                out.line(Line::bad(e));
+            }
+            false
+        }
+    };
+    if installed {
+        out.line(Line::ok(t!("cli-updated-reopening")));
+        reopen();
+    }
+    print!("{} ", t!("console-press-enter"));
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
 }
 
 /// Exécute une commande dans le terminal ; renvoie le code de sortie du programme.
@@ -355,7 +385,7 @@ pub fn run(cmd: Cmd) -> Result<i32, String> {
             print!("{}", crate::complete::script(shell));
             Ok(0)
         }
-        Cmd::Update { check: false, yes, dev } => update(yes, dev, &Ctx::real()?, &mut out),
+        Cmd::Update { check: false, yes, dev } => update(yes, dev, &Ctx::real()?, &mut out).map(|_| 0),
         cmd if commands::needs_confirmation(&cmd) && !ask(t!("cli-reset-question"), false) => {
             out.line(Line::plain(t!("notice-nothing-changed")));
             Ok(0)

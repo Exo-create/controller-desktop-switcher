@@ -135,9 +135,9 @@ fn state_spans(line: Line, state: &ServiceState) -> Line {
         ServiceState::Starting => line.push(Tone::Warn, format!("◐ {}", t!("service-starting"))),
         ServiceState::Stopped => line.push(Tone::Warn, format!("○ {}", t!("service-stopped"))).push(Tone::Dim, "  (cds start)"),
         ServiceState::Failed => line.push(Tone::Bad, format!("✗ {}", t!("cli-service-failed"))).push(Tone::Dim, "  (cds logs)"),
-        ServiceState::NotInstalled => line
-            .push(Tone::Bad, format!("✗ {}", t!("cli-service-not-installed")))
-            .push(Tone::Dim, format!("  ({})", t!("cli-see-install"))),
+        ServiceState::NotInstalled => {
+            line.push(Tone::Bad, format!("✗ {}", t!("cli-service-not-installed"))).push(Tone::Dim, format!("  ({})", t!("cli-see-install")))
+        }
         ServiceState::Unknown(s) => line.push(Tone::Warn, format!("? {s}")),
     }
 }
@@ -251,7 +251,9 @@ fn status(ctx: &Ctx, out: &mut dyn Out) -> Result<i32, String> {
         for (i, p) in pads.iter().enumerate() {
             let label = if i == 0 { t!("panel-controllers") } else { "" };
             let tone = if p.used { Tone::Ok } else { Tone::Warn };
-            out.line(Line::row(label).push(Tone::Plain, format!("{} ", p.name)).push(Tone::Dim, "(").push(tone, &p.note).push(Tone::Dim, ")"));
+            out.line(
+                Line::row(label).push(Tone::Plain, format!("{} ", p.name)).push(Tone::Dim, "(").push(tone, &p.note).push(Tone::Dim, ")"),
+            );
         }
         let active = cfg.shortcuts.iter().filter(|s| cfg.is_active(s)).count();
         let off = cfg.shortcuts.len() - active;

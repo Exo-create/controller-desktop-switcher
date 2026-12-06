@@ -220,6 +220,20 @@ pub fn help_lines(path: &[String]) -> Result<Vec<Line>, String> {
         .collect())
 }
 
+/// `?` pendant la saisie : l'aide de la commande la plus précise reconnue dans la ligne
+/// (« config reset --y » → aide de `config reset` ; ligne vide → liste des commandes).
+pub fn help_for_input(input: &str) -> Vec<Line> {
+    let (words, _, _) = scan(input);
+    let words = without_cds(words.into_iter().map(|w| w.text).filter(|w| !w.starts_with('-')).collect());
+    let words = if words.first().is_some_and(|w| w == "help") { words[1..].to_vec() } else { words };
+    for n in (0..=words.len()).rev() {
+        if let Ok(lines) = help_lines(&words[..n]) {
+            return lines;
+        }
+    }
+    help_lines(&[]).unwrap_or_default()
+}
+
 // ---- suggestions -------------------------------------------------------------------
 
 /// Propositions pour le mot qui finit au curseur : position du début du mot (en caractères)
@@ -579,7 +593,22 @@ impl Console {
             self.print([Line::warn(t!("console-busy"))]);
             return;
         }
-        self.job = Some(Job::spawn(cmd, String::new(), lang, factory));
+        let line = self.history.entries.last().cloned().unwrap_or_default();
+        self.job = Some(Job::spawn(cmd, line, lang, factory));
+    }
+
+    /// En quittant cds : arrête une commande qui ne fait que lire (un `logs -f` ne doit pas
+    /// survivre à cds) et attend un peu qu'elle se termine.
+    pub fn shutdown(&mut self) {
+        if let Some(job) = &self.job {
+            job.cancel();
+            for _ in 0..20 {
+                if self.poll().1.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
     }
 
     /// À appeler à chaque tour de la boucle : récupère la sortie de la tâche en cours.
@@ -613,7 +642,10 @@ mod tests {
     use super::*;
 
     fn dynamic() -> Dynamic {
-        Dynamic { actions: crate::cli::actions().iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), apps: vec!["Discord".into(), "My App".into()] }
+        Dynamic {
+            actions: crate::cli::actions().iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+            apps: vec!["Discord".into(), "My App".into()],
+        }
     }
 
     fn names(list: &[Candidate]) -> Vec<&str> {
@@ -669,7 +701,10 @@ mod tests {
         for name in ["status", "config", "update", "help", "clear"] {
             assert!(all.contains(name), "{name} missing\n{all}");
         }
-        assert!(!all.contains("completions") && !all.lines().any(|l| l.trim_start().starts_with("ui ")), "terminal-only commands hidden\n{all}");
+        assert!(
+            !all.contains("completions") && !all.lines().any(|l| l.trim_start().starts_with("ui ")),
+            "terminal-only commands hidden\n{all}"
+        );
         let config: String = help_lines(&["config".into()]).unwrap().iter().map(|l| l.text() + "\n").collect();
         assert!(config.contains("reset") && config.contains("channel"), "{config}");
         assert!(help_lines(&["nope".into()]).unwrap_err().contains("nope"));
@@ -677,6 +712,17 @@ mod tests {
         let aide: String = help_lines(&[]).unwrap().iter().map(|l| l.text() + "\n").collect();
         assert!(aide.contains("Effacer"), "French help\n{aide}");
         crate::i18n::set(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn question_mark_finds_the_closest_help() {
+        crate::i18n::set(crate::i18n::Lang::En);
+        let reset: String = help_for_input("config reset --y").iter().map(|l| l.text() + "\n").collect();
+        assert!(reset.contains("--yes"), "{reset}");
+        let action: String = help_for_input("cds action focus_app Disc").iter().map(|l| l.text() + "\n").collect();
+        assert!(action.contains("back_to_game"), "positional values: help of the command\n{action}");
+        let all: String = help_for_input("").iter().map(|l| l.text() + "\n").collect();
+        assert!(all.contains("clear"));
     }
 
     #[test]

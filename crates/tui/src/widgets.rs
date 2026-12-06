@@ -28,6 +28,10 @@ pub enum Click {
     Choice(usize),
     /// Case à cocher d'une liste (retrait de raccourcis).
     Check(usize),
+    /// Onglet (la console garde les chiffres pour la saisie : un clic n'est pas une touche).
+    Tab(crate::app::Tab),
+    /// Console : prendre cette suggestion.
+    Suggestion(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

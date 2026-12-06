@@ -96,19 +96,7 @@ fn run() -> Result<(), String> {
         previous_hook(info);
     }));
     let mut terminal = ratatui::init();
-    // Titre de la fenêtre (barre des tâches, alt-tab ; l'action « ouvrir cds » reconnaît la
-    // fenêtre ainsi) et collage « entre crochets » : un texte collé arrive d'un bloc dans le
-    // champ de saisie, au lieu d'être tapé touche par touche. Linux : l'ancien titre est mis
-    // de côté (pile de titres xterm, CSI 22 t) et rendu en sortant.
-    if cfg!(not(windows)) {
-        use std::io::Write;
-        let _ = write!(std::io::stdout(), "\x1b[22;0t");
-    }
-    let _ = ratatui::crossterm::execute!(
-        std::io::stdout(),
-        ratatui::crossterm::terminal::SetTitle(wm::cds_window::TITLE),
-        ratatui::crossterm::event::EnableBracketedPaste
-    );
+    enter_modes();
     let mut capture_signal: Option<Instant> = None;
     // Souris : capturée seulement si le réglage le veut (sinon le terminal garde sa sélection).
     let mut mouse_on = false;
@@ -151,6 +139,9 @@ fn run() -> Result<(), String> {
                 // Échec sans conséquence : le signal expire seul en 3 s.
                 let _ = platform::capture::set(false);
             }
+            if app.poll_console() {
+                changed = true;
+            }
             for line in journal.drain() {
                 app.push_journal(line);
                 changed = true;
@@ -184,68 +175,77 @@ fn run() -> Result<(), String> {
                 if let Event::Paste(text) = &ev {
                     app.on_paste(text);
                 }
-                if let Event::Mouse(m) = ev {
-                    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
-                    let was_apps = app.tab == app::Tab::Apps;
-                    let effect = match m.kind {
-                        MouseEventKind::Down(MouseButton::Left) => {
-                            let now = Instant::now();
-                            let double =
-                                last_click.is_some_and(|(at, x, y)| x == m.column && y == m.row && now.duration_since(at) <= DOUBLE_CLICK);
-                            // Un double clic ne compte qu'une fois (un triple clic n'en fait pas deux).
-                            last_click = if double { None } else { Some((now, m.column, m.row)) };
-                            hits.find(m.column, m.row).map(|click| app.on_click(click, double))
-                        }
-                        MouseEventKind::ScrollUp => Some(app.on_key(Key::Up)),
-                        MouseEventKind::ScrollDown => Some(app.on_key(Key::Down)),
-                        _ => None,
-                    };
-                    if let Some(effect) = effect {
-                        if app.tab == app::Tab::Apps && !was_apps {
-                            app.windows = system::open_windows();
-                        }
-                        app.perform(effect, &service);
-                        if effect != app::Effect::None {
-                            last_refresh = None;
+                let was_apps = app.tab == app::Tab::Apps;
+                // Clic, molette ou touche : un effet, traité ensuite au même endroit.
+                let effect = match ev {
+                    Event::Mouse(m) => {
+                        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+                        match m.kind {
+                            MouseEventKind::Down(MouseButton::Left) => {
+                                let now = Instant::now();
+                                let double = last_click
+                                    .is_some_and(|(at, x, y)| x == m.column && y == m.row && now.duration_since(at) <= DOUBLE_CLICK);
+                                // Un double clic ne compte qu'une fois (un triple clic n'en fait pas deux).
+                                last_click = if double { None } else { Some((now, m.column, m.row)) };
+                                hits.find(m.column, m.row).map(|click| app.on_click(click, double))
+                            }
+                            MouseEventKind::ScrollUp => Some(app.on_wheel(true)),
+                            MouseEventKind::ScrollDown => Some(app.on_wheel(false)),
+                            _ => None,
                         }
                     }
+                    Event::Key(k) if k.kind == KeyEventKind::Press => {
+                        let key = match k.code {
+                            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Some(Key::Interrupt),
+                            KeyCode::Char(c) => Some(Key::Char(c)),
+                            KeyCode::Up => Some(Key::Up),
+                            KeyCode::Down => Some(Key::Down),
+                            KeyCode::Left => Some(Key::Left),
+                            KeyCode::Right => Some(Key::Right),
+                            KeyCode::Enter => Some(Key::Enter),
+                            KeyCode::Esc => Some(Key::Esc),
+                            KeyCode::Tab => Some(Key::Tab),
+                            KeyCode::BackTab => Some(Key::BackTab),
+                            KeyCode::Delete => Some(Key::Delete),
+                            KeyCode::Backspace => Some(Key::Backspace),
+                            KeyCode::Home => Some(Key::Home),
+                            KeyCode::End => Some(Key::End),
+                            KeyCode::PageUp => Some(Key::PageUp),
+                            KeyCode::PageDown => Some(Key::PageDown),
+                            _ => None,
+                        };
+                        key.map(|k| app.on_key(k))
+                    }
+                    _ => None,
+                };
+                let Some(effect) = effect else { continue };
+                if app.tab == app::Tab::Apps && !was_apps {
+                    app.windows = system::open_windows();
+                }
+                // Commande qui a besoin du vrai terminal (installer une mise à jour) : cds se
+                // met en pause, la commande s'exécute dans le terminal, puis cds revient.
+                if effect == app::Effect::RunInTerminal {
+                    if let Some(cmd) = app.pending_terminal.take() {
+                        leave_modes();
+                        ratatui::restore();
+                        cli::run_in_terminal(cmd);
+                        terminal = ratatui::init();
+                        enter_modes();
+                        mouse_on = false;
+                        terminal.clear().map_err(|e| e.to_string())?;
+                    }
+                    last_refresh = None;
                     continue;
                 }
-                if let Event::Key(k) = ev {
-                    if k.kind != KeyEventKind::Press {
-                        continue;
-                    }
-                    let key = match k.code {
-                        KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Key::Interrupt,
-                        KeyCode::Char(c) => Key::Char(c),
-                        KeyCode::Up => Key::Up,
-                        KeyCode::Down => Key::Down,
-                        KeyCode::Left => Key::Left,
-                        KeyCode::Right => Key::Right,
-                        KeyCode::Enter => Key::Enter,
-                        KeyCode::Esc => Key::Esc,
-                        KeyCode::Tab => Key::Tab,
-                        KeyCode::BackTab => Key::BackTab,
-                        KeyCode::Delete => Key::Delete,
-                        KeyCode::Backspace => Key::Backspace,
-                        KeyCode::Home => Key::Home,
-                        KeyCode::End => Key::End,
-                        _ => continue,
-                    };
-                    let was_apps = app.tab == app::Tab::Apps;
-                    let effect = app.on_key(key);
-                    if app.tab == app::Tab::Apps && !was_apps {
-                        app.windows = system::open_windows();
-                    }
-                    app.perform(effect, &service);
-                    if effect != app::Effect::None {
-                        last_refresh = None;
-                    }
+                app.perform(effect, &service);
+                if effect != app::Effect::None {
+                    last_refresh = None;
                 }
             }
         }
         Ok(())
     })();
+    app.console.shutdown();
     leave_modes();
     ratatui::restore();
     if capture_signal.is_some() {
@@ -308,6 +308,22 @@ fn main() {
 fn main() {
     eprintln!("cds: this system is not supported (Linux with Hyprland, or Windows).");
     std::process::exit(1);
+}
+
+/// Titre de la fenêtre (barre des tâches, alt-tab ; l'action « ouvrir cds » reconnaît la
+/// fenêtre ainsi) et collage « entre crochets » : un texte collé arrive d'un bloc dans le
+/// champ de saisie, au lieu d'être tapé touche par touche. Linux : l'ancien titre est mis de
+/// côté (pile de titres xterm, CSI 22 t) et rendu en sortant.
+fn enter_modes() {
+    if cfg!(not(windows)) {
+        use std::io::Write;
+        let _ = write!(std::io::stdout(), "\x1b[22;0t");
+    }
+    let _ = ratatui::crossterm::execute!(
+        std::io::stdout(),
+        ratatui::crossterm::terminal::SetTitle(wm::cds_window::TITLE),
+        ratatui::crossterm::event::EnableBracketedPaste
+    );
 }
 
 /// Rend au terminal les modes activés par cds (collage, souris). Sans danger si déjà fait.

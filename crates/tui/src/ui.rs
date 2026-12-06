@@ -58,6 +58,7 @@ fn draw_frame(f: &mut Frame, app: &App) {
         Tab::Shortcuts => shortcuts(f, app, body),
         Tab::Apps => apps(f, app, body),
         Tab::Settings => settings(f, app, body),
+        Tab::Console => console(f, app, body),
     }
     draw_footer(f, app, footer);
 
@@ -134,9 +135,8 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         let label = format!("{} {}", i + 1, tab.title());
         let x = left.x + spans_width(&tabs) as u16;
         let part = if *tab == app.tab { pill(label, t.badge(Badge::Accent)) } else { vec![muted(format!(" {label} "))] };
-        // Un clic sur l'onglet fait comme sa touche 1 à 4.
-        let key = char::from_digit(i as u32 + 1, 10).unwrap_or('1');
-        hit(Rect { x, y: left.y, width: spans_width(&part) as u16, height: 1 }, Click::Key(Key::Char(key)));
+        // Un clic choisit l'onglet (comme sa touche 1 à 5, sans passer par la saisie de la console).
+        hit(Rect { x, y: left.y, width: spans_width(&part) as u16, height: 1 }, Click::Tab(*tab));
         tabs.extend(part);
         tabs.push(Span::raw("  "));
     }
@@ -721,6 +721,104 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(detail_block), detail_area);
 }
 
+// ---- console ----------------------------------------------------------------------
+
+/// Style d'un morceau de sortie de commande.
+fn tone_style(tone: crate::output::Tone) -> Style {
+    use crate::output::Tone;
+    let t = th();
+    match tone {
+        Tone::Plain => Style::new(),
+        Tone::Ok => t.ok,
+        Tone::Warn => t.warn,
+        Tone::Bad => t.bad,
+        Tone::Dim => t.muted,
+        Tone::Heading => t.title,
+        Tone::Command => t.accent,
+    }
+}
+
+/// Lignes à l'écran : les dernières qui tiennent dans `height` rangées de `width` colonnes
+/// (une ligne longue en prend plusieurs), en remontant de `scroll` lignes.
+pub fn visible_output(output: &[crate::output::Line], width: usize, height: usize, scroll: usize) -> &[crate::output::Line] {
+    let end = output.len().saturating_sub(scroll);
+    let mut start = end;
+    let mut rows = 0;
+    while start > 0 {
+        let w = output[start - 1].text().chars().count();
+        let need = w.div_ceil(width.max(1)).max(1);
+        if rows + need > height {
+            break;
+        }
+        rows += need;
+        start -= 1;
+    }
+    &output[start..end]
+}
+
+/// Onglet Console : sortie des commandes, suggestions, ligne de saisie.
+fn console(f: &mut Frame, app: &App, area: Rect) {
+    let t = th();
+    let c = &app.console;
+    let shown = if c.job.is_none() { c.suggestions.len().min(6) } else { 0 };
+    let [out_area, sugg_area, input_area] =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(shown as u16), Constraint::Length(3)]).areas(area);
+
+    // Sortie.
+    let out_block = block(t!("tab-console"));
+    let inner = out_block.inner(out_area);
+    let lines: Vec<Line> = if c.output.is_empty() {
+        vec![Line::from(muted(t!("console-welcome")))]
+    } else {
+        visible_output(&c.output, inner.width as usize, inner.height as usize, c.scroll)
+            .iter()
+            .map(|l| Line::from(l.spans.iter().map(|(tone, text)| Span::styled(text.clone(), tone_style(*tone))).collect::<Vec<_>>()))
+            .collect()
+    };
+    let out_block =
+        if c.scroll > 0 { out_block.title_bottom(muted(format!(" {} ", t!("console-scrolled", n = c.scroll)))) } else { out_block };
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(out_block), out_area);
+
+    // Suggestions : valeur et explication ; un clic la prend.
+    if shown > 0 {
+        let width = c.suggestions.iter().take(shown).map(|(v, _)| v.chars().count()).max().unwrap_or(0) + 3;
+        let more = c.suggestions.len() - shown;
+        for (i, (value, help)) in c.suggestions.iter().take(shown).enumerate() {
+            let y = sugg_area.y + i as u16;
+            let last = i + 1 == shown && more > 0;
+            let style = if c.suggest_sel == Some(i) { t.selected } else { Style::new() };
+            let mut spans = vec![
+                Span::raw("  "),
+                Span::styled(format!("{value:<width$}"), t.accent.patch(style)),
+                Span::styled(help.clone(), t.muted.patch(style)),
+            ];
+            if last {
+                spans.push(muted(format!("   {}", t!("console-more-suggestions", n = more))));
+            }
+            let r = Rect { y, height: 1, ..sugg_area };
+            hit(r, Click::Suggestion(i));
+            f.render_widget(Paragraph::new(Line::from(spans)), r);
+        }
+    }
+
+    // Saisie ; pendant une commande, ce qui tourne et comment l'arrêter.
+    let title = match &c.job {
+        Some(job) => {
+            let frames = g().spinner;
+            let i = (job.started.elapsed().as_millis() / 100) as usize % frames.len();
+            let how = if job.cancellable {
+                t!("console-running-stop", command = job.line.as_str())
+            } else {
+                t!("console-running", command = job.line.as_str())
+            };
+            format!("{} {how}", frames[i])
+        }
+        None => t!("console-input-title").to_string(),
+    };
+    let input_block = focus_block(&title);
+    f.render_widget(Paragraph::new(text_input(&c.input, t!("console-placeholder"))).block(input_block), input_area);
+}
+
 /// Liste d'une fenêtre : un clic choisit l'élément, un double clic le valide.
 fn popup_rows_clickable(inner: Rect, lines: &[Line], list: Option<(usize, usize)>) {
     if let Some((start, n)) = list {
@@ -989,6 +1087,7 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
             (t!("button-quit"), t.focus)
         }
         Confirm::Reset => (t!("dialog-reset-title"), t.warn),
+        Confirm::Command => (t!("dialog-run-title"), t.warn),
         Confirm::RemoveAppShortcuts(_) => (t!("dialog-remove-title"), t.warn),
         Confirm::DeleteShortcut(_) | Confirm::DeleteApp(_) => (t!("dialog-delete-title"), t.bad),
     };
@@ -1430,6 +1529,51 @@ mod tests {
 
     /// Clique (comme la souris) sur l'occurrence la plus basse de `text` à l'écran (une
     /// fenêtre ouverte est sous l'en-tête et les panneaux du haut).
+    #[test]
+    fn console_screen_suggestions_and_clicks() {
+        let mut a = app();
+        a.on_key(Key::Char('5'));
+        let s = screen(&a);
+        assert!(s.contains("5 Console") && s.contains("Command") && s.contains("Type a cds command"), "{s}");
+        assert!(s.contains("status") && s.contains("Show the service"), "suggestions with their explanation\n{s}");
+        for c in "conf".chars() {
+            a.on_key(Key::Char(c));
+        }
+        click(&mut a, "config", false);
+        assert_eq!(a.console.input.text, "config ", "a click takes the suggestion");
+        let s = screen(&a);
+        assert!(s.contains("reset") && s.contains("channel"), "{s}");
+        a.console.print((0..80).map(|i| crate::output::Line::plain(format!("line {i}"))));
+        let s = screen(&a);
+        assert!(s.contains("line 79") && !s.contains("line 0 "), "the end of the output is shown\n{s}");
+        a.on_wheel(true);
+        assert!(screen(&a).contains("lines below"), "scrolled up: says there is more below");
+        click(&mut a, "1 Dashboard", false);
+        assert_eq!(a.tab, Tab::Dashboard, "a click on a tab leaves the console");
+    }
+
+    #[test]
+    fn console_fits_a_narrow_terminal() {
+        let mut a = app();
+        a.on_key(Key::Char(':'));
+        let mut term = Terminal::new(TestBackend::new(40, 24)).unwrap();
+        term.draw(|f| draw(f, &a)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let text: String = (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n")
+            .collect();
+        assert!(text.contains("Command") && text.contains("help"), "input and placeholder visible\n{text}");
+    }
+
+    #[test]
+    fn long_output_lines_take_several_rows() {
+        use crate::output::Line as L;
+        let out = vec![L::plain("a"), L::plain("b".repeat(25)), L::plain("c")];
+        assert_eq!(visible_output(&out, 10, 4, 0).len(), 2, "the long line needs 3 rows: only it and the last fit");
+        assert_eq!(visible_output(&out, 10, 10, 0).len(), 3);
+        assert_eq!(visible_output(&out, 10, 10, 1).last().unwrap().text(), "b".repeat(25), "scrolled by one line");
+    }
+
     fn click(a: &mut App, text: &str, double: bool) -> crate::app::Effect {
         let buf = render(a);
         let hits = take_hits();

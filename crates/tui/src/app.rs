@@ -23,10 +23,12 @@ pub enum Tab {
     Shortcuts,
     Apps,
     Settings,
+    /// Console intégrée : les commandes de cds, tapées.
+    Console,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Dashboard, Tab::Shortcuts, Tab::Apps, Tab::Settings];
+    pub const ALL: [Tab; 5] = [Tab::Dashboard, Tab::Shortcuts, Tab::Apps, Tab::Settings, Tab::Console];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -34,6 +36,7 @@ impl Tab {
             Tab::Shortcuts => t!("tab-shortcuts"),
             Tab::Apps => t!("tab-apps"),
             Tab::Settings => t!("tab-settings"),
+            Tab::Console => t!("tab-console"),
         }
     }
 
@@ -203,6 +206,14 @@ pub trait Service {
     fn restart(&self) -> Result<(), String>;
 }
 
+/// Valeurs proposées par l'autocomplétion : actions de ce système, applications configurées.
+pub fn dynamic_for(cfg: &Config) -> crate::complete::Dynamic {
+    crate::complete::Dynamic {
+        actions: crate::cli::actions().iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        apps: cfg.apps.iter().map(|a| a.name.clone()).collect(),
+    }
+}
+
 /// Une manette telle qu'affichée sur le tableau de bord.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControllerRow {
@@ -303,6 +314,8 @@ pub enum Key {
     Backspace,
     Home,
     End,
+    PageUp,
+    PageDown,
     /// Ctrl+C : demande de quitter (une seconde fois dans la question : quitte).
     Interrupt,
 }
@@ -314,6 +327,8 @@ pub enum Effect {
     SaveAndQuit,
     StartStop,
     Restart,
+    /// Commande de la console qui a besoin du vrai terminal (voir `App::pending_terminal`).
+    RunInTerminal,
 }
 
 /// Question oui / non en fenêtre surgissante.
@@ -327,6 +342,8 @@ pub enum Confirm {
     /// Réinitialiser : les réglages seuls, ou tout (apps et raccourcis compris).
     Reset,
     Quit,
+    /// Commande de la console difficile à annuler (voir `App::pending`).
+    Command,
 }
 
 /// Nom habituel d'un bouton de manette type Xbox, pour l'affichage.
@@ -395,6 +412,15 @@ pub fn friendly_codes(line: &str) -> String {
 
 pub struct App {
     pub tab: Tab,
+    /// Onglet d'où l'on est venu dans la console (Échap y ramène).
+    pub prev_tab: Tab,
+    pub console: crate::console::Console,
+    /// Commande de la console en attente de confirmation.
+    pub pending: Option<crate::cli::Cmd>,
+    /// Commande de la console à exécuter dans le vrai terminal (`Effect::RunInTerminal`).
+    pub pending_terminal: Option<crate::cli::Cmd>,
+    /// Contexte des commandes : le vrai (fichier, service) ; un faux dans les tests.
+    pub ctx_factory: fn() -> Result<crate::commands::Ctx, String>,
     pub config: Config,
     pub saved: Config,
     pub config_path: PathBuf,
@@ -465,8 +491,15 @@ fn push_capped(q: &mut VecDeque<String>, line: String) {
 impl App {
     pub fn new(config: Config, config_path: PathBuf, note: Option<String>) -> Self {
         let file_stamp = std::fs::metadata(&config_path).and_then(|m| m.modified()).ok();
+        // Historique gardé entre les sessions, sauf dans les tests.
+        let history = if cfg!(test) { None } else { crate::console::history_path() };
         Self {
             tab: Tab::Dashboard,
+            prev_tab: Tab::Dashboard,
+            console: crate::console::Console::new(history, dynamic_for(&config)),
+            pending: None,
+            pending_terminal: None,
+            ctx_factory: crate::commands::Ctx::real,
             saved: config.clone(),
             config,
             config_path,
@@ -618,6 +651,18 @@ impl App {
                     keys.push(("a", t!("hint-add-app")));
                 }
             }
+            Tab::Console => match &self.console.job {
+                Some(job) if job.cancellable => keys.push(("Esc", t!("hint-stop"))),
+                Some(_) => {}
+                None => {
+                    keys.push(("Enter", t!("hint-run")));
+                    if !self.console.suggestions.is_empty() {
+                        keys.push(("Tab", t!("hint-complete")));
+                    }
+                    keys.extend([("↑/↓", t!("hint-history")), ("?", t!("hint-help"))]);
+                    keys.push(("Esc", if self.console.input.text.is_empty() { t!("hint-back") } else { t!("hint-clear") }));
+                }
+            },
             Tab::Settings => {
                 keys.push(("↑/↓", t!("hint-choose")));
                 let current = self.current_setting();
@@ -644,7 +689,9 @@ impl App {
 
     /// Un champ de saisie a le clavier : les lettres (dont q et ?) y sont écrites.
     pub fn typing(&self) -> bool {
-        matches!(self.app_form, Some(AppForm::Edit { .. })) || matches!(self.wizard, Some(Wizard::Number { .. }))
+        matches!(self.app_form, Some(AppForm::Edit { .. }))
+            || matches!(self.wizard, Some(Wizard::Number { .. }))
+            || (self.tab == Tab::Console && self.confirm.is_none() && self.wizard.is_none() && self.app_form.is_none())
     }
 
     /// Quitter, demandé avec q (ou Ctrl+C) : on ferme tout de suite, sans « êtes-vous sûr ? ».
@@ -1192,6 +1239,9 @@ impl App {
             Some(Confirm::Reset) if self.autosave() => t!("question-reset-autosave").into(),
             Some(Confirm::Reset) => t!("question-reset").into(),
             Some(Confirm::Quit) => t!("question-quit").into(),
+            Some(Confirm::Command) => {
+                t!("question-run-command", command = self.console.history.entries.last().map(String::as_str).unwrap_or(""))
+            }
             None => String::new(),
         }
     }
@@ -1291,6 +1341,17 @@ impl App {
                     self.notify(Level::Success, format!("{done} {}", t!("notice-reset-unsaved")));
                 }
             }
+            Confirm::Command if yes => {
+                self.confirm = None;
+                if let Some(cmd) = self.pending.take() {
+                    self.console_start(cmd);
+                }
+            }
+            Confirm::Command if no => {
+                self.confirm = None;
+                self.pending = None;
+                self.console.print([crate::output::Line::dim(t!("console-not-run"))]);
+            }
             Confirm::Reset if no => {
                 self.confirm = None;
                 self.notify(Level::Info, t!("notice-nothing-changed"));
@@ -1341,6 +1402,19 @@ impl App {
                     current.choose(&mut app.config, i);
                     Effect::None
                 }
+                Click::Tab(tab) => {
+                    if tab == Tab::Console {
+                        app.open_console();
+                    } else {
+                        app.tab = tab;
+                    }
+                    Effect::None
+                }
+                Click::Suggestion(i) => {
+                    app.console.apply(i, true);
+                    app.console.refresh();
+                    Effect::None
+                }
                 Click::Check(i) => {
                     if let Some(AppForm::Remove { sel, marked, .. }) = &mut app.app_form {
                         if let Some(m) = marked.get_mut(i) {
@@ -1381,7 +1455,12 @@ impl App {
     fn tracked(&mut self, act: impl FnOnce(&mut App) -> Effect) -> Effect {
         let before = self.config.clone();
         let asked = self.confirm;
+        let tab = self.tab;
         let effect = act(self);
+        // Arrivée dans la console, par n'importe quel chemin : Échap ramènera ici.
+        if self.tab == Tab::Console && tab != Tab::Console {
+            self.prev_tab = tab;
+        }
         if self.config != before {
             self.last_edit = Some(Instant::now());
         }
@@ -1396,6 +1475,9 @@ impl App {
     pub fn on_paste(&mut self, text: &str) {
         if let Some(AppForm::Edit { input, .. }) = &mut self.app_form {
             input.insert(text);
+        } else if self.typing() && self.tab == Tab::Console {
+            self.console.input.insert(text);
+            self.console.refresh();
         }
     }
 
@@ -1478,6 +1560,11 @@ impl App {
     }
 
     fn handle_key(&mut self, key: Key) -> Effect {
+        // Ctrl+C dans la console pendant une commande qui peut s'arrêter : l'arrête (habitude du terminal).
+        if key == Key::Interrupt && self.tab == Tab::Console && self.console.job.as_ref().is_some_and(|j| j.cancellable) {
+            self.console_escape();
+            return Effect::None;
+        }
         // q (raccourci global) et Ctrl+C quittent partout, sauf dans un champ de saisie pour q.
         if key == Key::Interrupt || (matches!(key, Key::Char('q' | 'Q')) && !self.typing()) {
             self.notice = None;
@@ -1526,6 +1613,9 @@ impl App {
             }
             return Effect::None;
         }
+        if self.tab == Tab::Console && self.wizard.is_none() && self.app_form.is_none() {
+            return self.console_key(key);
+        }
         match key {
             // Échap ferme ce qui est ouvert ; sinon (les onglets sont tous au même niveau),
             // il demande s'il faut quitter. Il ne quitte jamais seul.
@@ -1545,6 +1635,7 @@ impl App {
             Key::Char('2') => self.tab = Tab::Shortcuts,
             Key::Char('3') => self.tab = Tab::Apps,
             Key::Char('4') => self.tab = Tab::Settings,
+            Key::Char('5') | Key::Char(':') => self.open_console(),
             Key::Char('s') if self.dirty() => return Effect::Save,
             Key::Char('s') => self.notify(Level::Info, t!("notice-nothing-to-save")),
             Key::Char('?') => self.help = true,
@@ -1578,6 +1669,7 @@ impl App {
                 _ => {}
             },
             Tab::Apps => self.apps_key(key),
+            Tab::Console => {}
             Tab::Settings => match key {
                 Key::Up => {
                     self.setting_sel = self.setting_sel.saturating_sub(1);
@@ -1672,7 +1764,7 @@ impl App {
     /// Applique un effet. Le résultat n'est annoncé qu'une fois constaté (voir `on_service_state`).
     pub fn perform(&mut self, effect: Effect, service: &dyn Service) {
         match effect {
-            Effect::None => {}
+            Effect::None | Effect::RunInTerminal => {}
             Effect::Save => {
                 self.save(service);
             }
@@ -1702,6 +1794,108 @@ impl App {
     }
 
     /// Aide de l'onglet en cours : (touche, explication).
+    /// Molette : fait défiler la sortie de la console, ailleurs comme ↑ / ↓.
+    pub fn on_wheel(&mut self, up: bool) -> Effect {
+        if self.tab == Tab::Console && self.typing() {
+            let c = &mut self.console;
+            c.scroll = if up { (c.scroll + 3).min(c.output.len().saturating_sub(1)) } else { c.scroll.saturating_sub(3) };
+            return Effect::None;
+        }
+        self.on_key(if up { Key::Up } else { Key::Down })
+    }
+
+    /// Ouvre la console (Échap ramène à l'onglet d'avant).
+    pub fn open_console(&mut self) {
+        if self.tab != Tab::Console {
+            self.prev_tab = self.tab;
+            self.tab = Tab::Console;
+        }
+    }
+
+    /// Touche dans la console (aucune fenêtre ouverte).
+    fn console_key(&mut self, key: Key) -> Effect {
+        // Applications à jour pour l'autocomplétion (elles viennent des réglages en cours).
+        self.console.dynamic = dynamic_for(&self.config);
+        match key {
+            Key::Enter => return self.console_submit(),
+            Key::Tab => self.console.tab(),
+            Key::Up => self.console.history_up(),
+            Key::Down => self.console.history_down(),
+            Key::PageUp => self.console.scroll = (self.console.scroll + 10).min(self.console.output.len().saturating_sub(1)),
+            Key::PageDown => self.console.scroll = self.console.scroll.saturating_sub(10),
+            Key::Char('?') => {
+                let input = self.console.input.text.clone();
+                self.console.print([crate::output::Line::new().push(crate::output::Tone::Command, format!("? {}", input.trim()))]);
+                let lines = crate::console::help_for_input(&input);
+                self.console.print(lines);
+                self.console.scroll = 0;
+            }
+            Key::Esc => self.console_escape(),
+            k => {
+                if self.console.input.key(k) {
+                    self.console.refresh();
+                }
+            }
+        }
+        Effect::None
+    }
+
+    /// Échap dans la console : arrête la commande en cours (si c'est sans risque), sinon
+    /// efface la ligne, sinon revient à l'onglet d'avant.
+    fn console_escape(&mut self) {
+        if let Some(job) = &self.console.job {
+            if !job.cancel() {
+                self.console.print([crate::output::Line::warn(t!("console-cannot-stop"))]);
+            }
+        } else if !self.console.input.text.is_empty() {
+            self.console.input = TextInput::new("");
+            self.console.refresh();
+        } else {
+            self.tab = if self.prev_tab == Tab::Console { Tab::Dashboard } else { self.prev_tab };
+        }
+    }
+
+    fn console_submit(&mut self) -> Effect {
+        use crate::console::Submit;
+        match self.console.submit() {
+            Submit::Done => {}
+            Submit::Run(cmd) => self.console_start(cmd),
+            Submit::Confirm(cmd) => {
+                self.pending = Some(cmd);
+                self.confirm = Some(Confirm::Command);
+            }
+            Submit::Terminal(cmd) => {
+                self.pending_terminal = Some(cmd);
+                return Effect::RunInTerminal;
+            }
+        }
+        Effect::None
+    }
+
+    /// Lance une commande dans la console (fil à part).
+    pub fn console_start(&mut self, cmd: crate::cli::Cmd) {
+        let factory = self.ctx_factory;
+        self.console.start(cmd, self.lang(), Box::new(factory));
+    }
+
+    /// Tape une ligne dans la console et l'exécute, comme si l'utilisateur l'avait tapée
+    /// (boutons des menus : même chemin, même résultat). Renvoie l'effet à appliquer.
+    pub fn console_run(&mut self, line: &str) -> Effect {
+        self.open_console();
+        self.console.input = TextInput::new(line);
+        self.console_submit()
+    }
+
+    /// Sortie de la commande en cours ; vrai s'il faut redessiner. Une commande finie a pu
+    /// changer le fichier de réglages : il est relu tout de suite.
+    pub fn poll_console(&mut self) -> bool {
+        let (changed, finished) = self.console.poll();
+        if finished.is_some() {
+            self.check_settings_file();
+        }
+        changed
+    }
+
     pub fn help_lines(&self) -> Vec<(&'static str, &'static str)> {
         let mut lines = match self.tab {
             Tab::Dashboard => vec![("t", t!("help-dashboard-t")), ("r", t!("help-dashboard-r")), ("", t!("help-dashboard-activity"))],
@@ -1721,6 +1915,15 @@ impl App {
                 ("e / Space", t!("help-apps-e")),
                 ("d", t!("help-apps-d")),
             ],
+            Tab::Console => vec![
+                ("Enter", t!("help-console-enter")),
+                ("Tab", t!("help-console-tab")),
+                ("↑/↓", t!("help-console-history")),
+                ("?", t!("help-console-question")),
+                ("PgUp/PgDn", t!("help-console-scroll")),
+                ("Esc", t!("help-console-esc")),
+                ("", t!("help-console-note")),
+            ],
             Tab::Settings => vec![
                 ("↑/↓", t!("help-settings-up-down")),
                 ("Enter", t!("help-settings-enter")),
@@ -1730,7 +1933,7 @@ impl App {
         };
         lines.extend([
             ("s", t!("help-s")),
-            ("←/→ Tab 1-4", t!("help-tabs")),
+            ("←/→ Tab 1-5 :", t!("help-tabs")),
             ("Esc", t!("help-esc")),
             ("q  Ctrl+C", t!("help-q")),
             ("", t!("help-mouse")),
@@ -1795,6 +1998,101 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cds-tui-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         App::new(Config::defaults(), dir.join("config.toml"), None)
+    }
+
+    /// Contexte des commandes de la console dans les tests : dossier temporaire, faux service.
+    fn test_ctx() -> Result<crate::commands::Ctx, String> {
+        Ok(crate::commands::tests::ctx("console-app"))
+    }
+
+    /// Console prête : faux contexte, attend la fin de la commande lancée.
+    fn console_app(name: &str) -> App {
+        let mut a = app(name);
+        a.ctx_factory = test_ctx;
+        a
+    }
+
+    fn type_line(a: &mut App, line: &str) {
+        for c in line.chars() {
+            a.on_key(Key::Char(c));
+        }
+    }
+
+    fn wait_job(a: &mut App) {
+        for _ in 0..300 {
+            a.poll_console();
+            if a.console.job.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the command did not finish");
+    }
+
+    fn console_text(a: &App) -> String {
+        a.console.output.iter().map(|l| l.text() + "\n").collect()
+    }
+
+    #[test]
+    fn console_runs_commands_like_the_command_line() {
+        let mut a = console_app("consolerun");
+        a.on_key(Key::Char('3'));
+        a.on_key(Key::Char(':'));
+        assert_eq!(a.tab, Tab::Console, ": opens the console from any tab");
+        type_line(&mut a, "cds config path");
+        assert_eq!(a.on_key(Key::Enter), Effect::None);
+        wait_job(&mut a);
+        let text = console_text(&a);
+        assert!(text.contains("› cds config path") && text.contains("cds-commands-console-app"), "{text}");
+        // Même résultat que la commande lancée directement par l'exécuteur commun (la CLI).
+        let mut direct = crate::output::BufOut::default();
+        crate::commands::run(&crate::cli::Cmd::Config { command: crate::cli::ConfigCmd::Path }, &test_ctx().unwrap(), &mut direct).unwrap();
+        assert!(text.ends_with(&direct.text()), "console and CLI print the same lines\n{text}\n{}", direct.text());
+        // ↑ rappelle la commande ; q et les chiffres s'écrivent, ils ne quittent ni ne changent d'onglet.
+        a.on_key(Key::Up);
+        assert_eq!(a.console.input.text, "cds config path");
+        a.on_key(Key::Esc);
+        assert!(a.console.input.text.is_empty(), "Esc empties the line first");
+        type_line(&mut a, "q1");
+        assert!(!a.quit && a.tab == Tab::Console && a.console.input.text == "q1");
+        a.on_key(Key::Esc);
+        a.on_key(Key::Esc);
+        assert_eq!(a.tab, Tab::Apps, "then goes back to the tab we came from");
+    }
+
+    #[test]
+    fn console_completion_help_and_confirmation() {
+        let mut a = console_app("consolehelp");
+        a.open_console();
+        type_line(&mut a, "con");
+        a.on_key(Key::Tab);
+        assert_eq!(a.console.input.text, "config ");
+        assert!(a.footer_keys().iter().any(|(k, _)| *k == "Tab"), "Tab shown while there are suggestions");
+        a.on_key(Key::Char('?'));
+        assert!(console_text(&a).contains("reset"), "? : help of the command being typed\n{}", console_text(&a));
+        type_line(&mut a, "reset");
+        a.on_key(Key::Enter);
+        assert_eq!(a.confirm, Some(Confirm::Command), "destructive: asks first");
+        assert!(a.confirm_question().contains("config reset"));
+        a.on_key(Key::Char('n'));
+        assert!(console_text(&a).contains("Not run") && a.console.job.is_none());
+        type_line(&mut a, "config reset");
+        a.on_key(Key::Enter);
+        a.on_key(Key::Char('y'));
+        wait_job(&mut a);
+        assert!(console_text(&a).contains("Defaults written"), "{}", console_text(&a));
+    }
+
+    #[test]
+    fn console_sends_the_update_install_to_the_terminal() {
+        let mut a = console_app("consoleupdate");
+        a.open_console();
+        type_line(&mut a, "update --dev");
+        assert_eq!(a.on_key(Key::Enter), Effect::RunInTerminal);
+        assert_eq!(a.pending_terminal, Some(crate::cli::Cmd::Update { check: false, yes: false, dev: true }));
+        type_line(&mut a, "completions bash");
+        a.on_key(Key::Enter);
+        assert!(console_text(&a).contains("terminal"), "terminal-only commands are explained");
     }
 
     const R3: Target = Target::Key(0x13e);
@@ -2008,7 +2306,11 @@ mod tests {
         assert_eq!(a.tab, Tab::Apps, "no longer stuck in Settings");
         a.on_key(Key::Right);
         a.on_key(Key::Right);
-        assert_eq!(a.tab, Tab::Dashboard);
+        assert_eq!(a.tab, Tab::Console, "the console is the fifth tab");
+        a.on_key(Key::Right);
+        assert_eq!(a.tab, Tab::Console, "in the console the arrows move the cursor");
+        a.on_key(Key::Esc);
+        assert_eq!(a.tab, Tab::Settings, "Esc goes back where we came from");
     }
 
     #[test]

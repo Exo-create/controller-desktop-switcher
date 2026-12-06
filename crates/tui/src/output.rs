@@ -146,16 +146,19 @@ impl Out for TermOut {
     }
 }
 
-/// Lignes gardées en mémoire.
+/// Lignes gardées en mémoire (tests).
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub struct BufOut(pub Vec<Line>);
 
+#[cfg(test)]
 impl Out for BufOut {
     fn line(&mut self, line: Line) {
         self.0.push(line);
     }
 }
 
+#[cfg(test)]
 impl BufOut {
     /// Tout le texte, une ligne par ligne (tests).
     pub fn text(&self) -> String {
