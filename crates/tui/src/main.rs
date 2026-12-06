@@ -6,9 +6,13 @@ mod app;
 #[cfg(any(target_os = "linux", windows))]
 mod cli;
 #[cfg(any(target_os = "linux", windows))]
+mod commands;
+#[cfg(any(target_os = "linux", windows))]
 mod complete;
 mod fonts;
 mod notify;
+#[cfg(any(target_os = "linux", windows))]
+mod output;
 #[cfg(target_os = "linux")]
 mod pads;
 #[cfg(windows)]

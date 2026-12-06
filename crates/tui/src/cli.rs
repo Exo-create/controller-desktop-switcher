@@ -11,8 +11,8 @@ use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{Parser, Subcommand, ValueEnum};
 use config::Config;
 
-use crate::app::{Service, ServiceState};
-use crate::system;
+use crate::commands::{self, Ctx};
+use crate::output::{Line, Out, TermOut, Tone};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -152,14 +152,6 @@ impl ValueEnum for ChannelChoice {
     }
 }
 
-/// Canal du réglage → canal de la mise à jour.
-fn channel_of(c: config::UpdateChannel) -> platform::update::Channel {
-    match c {
-        config::UpdateChannel::Stable => platform::update::Channel::Stable,
-        config::UpdateChannel::Dev => platform::update::Channel::Dev,
-    }
-}
-
 /// Choix des mises à jour (les explications servent à l'aide et à l'autocomplétion).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateChoice {
@@ -185,7 +177,7 @@ impl ValueEnum for UpdateChoice {
 }
 
 impl UpdateChoice {
-    fn mode(self) -> config::UpdateMode {
+    pub fn mode(self) -> config::UpdateMode {
         match self {
             UpdateChoice::Off => config::UpdateMode::Off,
             UpdateChoice::Ask => config::UpdateMode::Ask,
@@ -276,24 +268,6 @@ pub fn set_language() {
     crate::i18n::set(crate::i18n::resolve(setting, system));
 }
 
-/// Canal des mises à jour en clair.
-fn channel_text(c: config::UpdateChannel) -> &'static str {
-    match c {
-        config::UpdateChannel::Stable => t!("cli-channel-stable"),
-        config::UpdateChannel::Dev => t!("cli-channel-dev"),
-    }
-}
-
-/// Choix des mises à jour en clair (le texte de la crate config reste pour les journaux).
-fn update_mode_text(mode: config::UpdateMode) -> &'static str {
-    match mode {
-        config::UpdateMode::Off => t!("cli-updates-off"),
-        config::UpdateMode::Ask => t!("cli-updates-ask"),
-        config::UpdateMode::Auto if cfg!(windows) => t!("cli-updates-auto-windows"),
-        config::UpdateMode::Auto => t!("cli-updates-auto-linux"),
-    }
-}
-
 /// Actions de `cds action`, selon le système : (nom, explication).
 pub fn actions() -> Vec<(&'static str, &'static str)> {
     let apps =
@@ -337,40 +311,9 @@ fn update_help() -> &'static str {
     }
 }
 
-// ---- sortie ---------------------------------------------------------------
-
-/// Couleurs seulement vers un terminal, et jamais avec NO_COLOR.
-fn color() -> bool {
-    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
-}
-
-fn paint(code: &str, text: &str) -> String {
-    if color() {
-        format!("\x1b[{code}m{text}\x1b[0m")
-    } else {
-        text.to_string()
-    }
-}
-
-fn ok(text: &str) -> String {
-    paint("32", text)
-}
-fn warn(text: &str) -> String {
-    paint("33", text)
-}
-fn bad(text: &str) -> String {
-    paint("31", text)
-}
-fn bold(text: &str) -> String {
-    paint("1", text)
-}
-fn dim(text: &str) -> String {
-    paint("2", text)
-}
-
-fn row(label: &str, value: &str) {
-    println!("  {} {value}", bold(&format!("{label:<12}")));
-}
+// ---- front de la ligne de commande -----------------------------------------
+// Les commandes elles-mêmes sont dans `commands.rs` (partagées avec la console intégrée) :
+// ici seulement ce qui est propre au terminal (questions, installation, ouverture de cds).
 
 /// Question oui / non ; `default` si l'utilisateur appuie seulement sur Entrée.
 fn ask(question: &str, default: bool) -> bool {
@@ -390,276 +333,34 @@ fn ask(question: &str, default: bool) -> bool {
     }
 }
 
-// ---- commandes ------------------------------------------------------------
-
-pub fn config_path() -> Result<PathBuf, String> {
-    config::platform_path().ok_or_else(|| t!("error-no-config-folder").into())
-}
-
-fn load_config() -> Result<(Config, PathBuf), String> {
-    let path = config_path()?;
-    let loaded = config::load(&path).map_err(|e| t!("cli-config-error", error = e))?;
-    Ok((loaded.config, path))
-}
-
-/// Lance un programme voisin (`cds-daemon`, `cds-probe`) et renvoie son code de sortie.
-fn sibling(name: &str, args: &[String]) -> Result<i32, String> {
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = platform::sibling_exe(&me, name);
-    let status = Command::new(&exe)
-        .args(args)
-        .status()
-        .map_err(|e| t!("cli-cannot-run", program = exe.display().to_string(), error = e.to_string()))?;
-    Ok(status.code().unwrap_or(1))
-}
-
-fn state_text(state: &ServiceState) -> String {
-    match state {
-        ServiceState::Running => ok(&format!("● {}", t!("service-running"))),
-        ServiceState::Starting => warn(&format!("◐ {}", t!("service-starting"))),
-        ServiceState::Stopped => warn(&format!("○ {}", t!("service-stopped"))) + &dim("  (cds start)"),
-        ServiceState::Failed => bad(&format!("✗ {}", t!("cli-service-failed"))) + &dim("  (cds logs)"),
-        ServiceState::NotInstalled => {
-            bad(&format!("✗ {}", t!("cli-service-not-installed"))) + &dim(&format!("  ({})", t!("cli-see-install")))
-        }
-        ServiceState::Unknown(s) => warn(&format!("? {s}")),
-    }
-}
-
-fn status() -> Result<i32, String> {
-    let service = system::PlatformService::default();
-    let path = config_path()?;
-    println!("{} {}", bold("Controller Desktop Switcher"), dim(VERSION));
-    row(t!("status-service"), &state_text(&service.state()));
-    row(if cfg!(windows) { t!("status-system") } else { t!("cli-row-desktop") }, &system::summary());
-    let (cfg, note) = match config::load(&path) {
-        Ok(l) => (Some(l.config), l.note),
-        Err(e) => (None, Some(e)),
-    };
-    if let Some(cfg) = &cfg {
-        let pads = system::controller_rows(cfg);
-        if pads.is_empty() {
-            row(t!("panel-controllers"), &warn(t!("cli-none-connected")));
-        }
-        for (i, p) in pads.iter().enumerate() {
-            let note = if p.used { ok(&p.note) } else { warn(&p.note) };
-            row(if i == 0 { t!("panel-controllers") } else { "" }, &format!("{} {}", p.name, dim(&format!("({note})"))));
-        }
-        let active = cfg.shortcuts.iter().filter(|s| cfg.is_active(s)).count();
-        let off = cfg.shortcuts.len() - active;
-        row(t!("tab-shortcuts"), &t!("cli-shortcuts-count", active = active, off = off));
-        let apps: Vec<&str> = cfg.apps.iter().map(|a| a.name.as_str()).collect();
-        row(t!("tab-apps"), &if apps.is_empty() { dim(t!("cli-no-apps")) } else { apps.join(", ") });
-        row(
-            t!("about-updates"),
-            &match cfg.updates {
-                config::UpdateMode::Off => format!("{} {}", update_mode_text(cfg.updates), dim("(cds config updates ask | auto)")),
-                m => ok(update_mode_text(m)),
-            },
-        );
-        row(t!("setting-update-channel"), channel_text(cfg.update_channel));
-    }
-    let written = if path.exists() { String::new() } else { format!(" ({})", t!("cli-config-not-written")) };
-    row(t!("cli-row-config"), &format!("{}{written}", path.display()));
-    if let Some(n) = note {
-        row(t!("cli-row-note"), &warn(&n));
-    }
-    Ok(0)
-}
-
-fn service_cmd(what: &str) -> Result<i32, String> {
-    let service = system::PlatformService::default();
-    if service.state() == ServiceState::NotInstalled {
-        return Err(t!("cli-error-not-installed").into());
-    }
-    match what {
-        "start" => service.start()?,
-        "stop" => service.stop()?,
-        _ => service.restart()?,
-    }
-    // Laisse au service le temps de changer d'état avant de l'afficher.
-    let want_running = what != "stop";
-    for _ in 0..20 {
-        if (service.state() == ServiceState::Running) == want_running {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(150));
-    }
-    println!("{} : {}", t!("status-service"), state_text(&service.state()));
-    Ok(0)
-}
-
-fn logs(follow: bool, lines: usize) -> Result<i32, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let mut args = vec!["--user".to_string(), "-u".into(), "cds-daemon".into(), "-n".into(), lines.to_string(), "--no-pager".into()];
-        if follow {
-            args.push("-f".into());
-        }
-        let status = Command::new("journalctl")
-            .args(&args)
-            .status()
-            .map_err(|e| t!("cli-cannot-run", program = "journalctl", error = e.to_string()))?;
-        Ok(status.code().unwrap_or(1))
-    }
-    #[cfg(windows)]
-    {
-        let path = platform::log_path(std::env::var_os("LOCALAPPDATA").map(PathBuf::from).as_deref())
-            .ok_or_else(|| t!("error-no-config-folder").to_string())?;
-        print_tail(&path, lines, follow)
-    }
-}
-
-/// Dernières lignes d'un fichier journal, puis les nouvelles si `follow`.
-#[cfg(windows)]
-fn print_tail(path: &std::path::Path, lines: usize, follow: bool) -> Result<i32, String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).map_err(|e| t!("cli-no-log-yet", path = path.display().to_string(), error = e.to_string()))?;
-    let mut text = String::new();
-    file.read_to_string(&mut text).map_err(|e| e.to_string())?;
-    let all: Vec<&str> = text.lines().collect();
-    for l in &all[all.len().saturating_sub(lines)..] {
-        println!("{l}");
-    }
-    if !follow {
-        return Ok(0);
-    }
-    let mut pos = file.stream_position().map_err(|e| e.to_string())?;
-    loop {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        if len < pos {
-            pos = 0; // journal mis de côté : nouveau fichier
-            file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        }
-        file.seek(SeekFrom::Start(pos)).map_err(|e| e.to_string())?;
-        let mut new = String::new();
-        file.read_to_string(&mut new).map_err(|e| e.to_string())?;
-        pos += new.len() as u64;
-        print!("{new}");
-        let _ = std::io::stdout().flush();
-    }
-}
-
-fn update(check_only: bool, yes: bool, dev: bool) -> Result<i32, String> {
-    use platform::update::{self, Channel, Check};
-    // --dev pour cette fois ; sinon le canal du réglage (stable si le fichier est illisible).
-    let channel = if dev { Channel::Dev } else { load_config().map(|(c, _)| channel_of(c.update_channel)).unwrap_or(Channel::Stable) };
-    println!("{}", if channel == Channel::Dev { t!("cli-looking-for-dev") } else { t!("cli-looking-for-update") });
-    let (check, dir) = update::check(false, channel).map_err(|e| e.to_string())?;
-    let (current, latest) = match check {
-        Check::UpToDate { current } => {
-            println!("{} ({current}).", ok(t!("cli-up-to-date")));
-            return Ok(0);
-        }
-        Check::NoRelease { current } => {
-            println!("{}", t!("cli-no-release", current = current));
-            return Ok(0);
-        }
-        Check::Available { current, latest } => (current, latest),
-    };
-    println!("{} {current} → {}", warn(t!("cli-update-available")), bold(&latest));
-    if check_only {
-        println!("{}", t!("cli-install-with"));
-        return Ok(0);
-    }
+/// `cds update` : cherche (commande partagée), puis installe dans ce terminal.
+fn update(yes: bool, dev: bool, ctx: &Ctx, out: &mut TermOut) -> Result<i32, String> {
+    let Some(found) = commands::update_check(dev, ctx, out)? else { return Ok(0) };
     if !yes && !ask(t!("cli-install-now"), true) {
-        println!("{}", t!("cli-not-installed"));
+        out.line(Line::plain(t!("cli-not-installed")));
         return Ok(0);
     }
-    println!("{}", t!("cli-updating-from", dir = dir.display().to_string()));
-    update::run_install_script(&dir, channel).map_err(|e| e.to_string())?;
-    println!("{}", ok(t!("cli-updated")));
+    out.line(Line::plain(t!("cli-updating-from", dir = found.dir.display().to_string())));
+    platform::update::run_install_script(&found.dir, found.channel).map_err(|e| e.to_string())?;
+    out.line(Line::ok(t!("cli-updated")));
     Ok(0)
 }
 
-fn config_cmd(cmd: &ConfigCmd) -> Result<i32, String> {
-    let path = config_path()?;
-    match cmd {
-        ConfigCmd::Path => println!("{}", path.display()),
-        ConfigCmd::Show => match std::fs::read_to_string(&path) {
-            Ok(text) => print!("{text}"),
-            Err(_) => {
-                println!("{}", dim(&format!("# {}", t!("cli-config-defaults-used", path = path.display().to_string()))));
-                print!("{}", Config::platform_defaults().to_toml());
-            }
-        },
-        ConfigCmd::Reset { yes } => {
-            if !yes && !ask(t!("cli-reset-question"), false) {
-                println!("{}", t!("notice-nothing-changed"));
-                return Ok(0);
-            }
-            config::save(&Config::platform_defaults(), &path)?;
-            println!("{} {}", ok(t!("cli-defaults-written")), path.display());
-            if path.with_extension("toml.bak").exists() {
-                println!("{}", t!("cli-previous-kept", path = path.with_extension("toml.bak").display().to_string()));
-            }
-            restart_if_running()?;
-        }
-        ConfigCmd::Updates { mode } => {
-            let (mut cfg, path) = load_config()?;
-            if let Some(choice) = mode {
-                cfg.updates = choice.mode();
-                config::save(&cfg, &path)?;
-            }
-            let text = update_mode_text(cfg.updates);
-            match cfg.updates {
-                config::UpdateMode::Off => println!("{} : {} (cds config updates ask | auto).", t!("about-updates"), warn(text)),
-                _ => println!("{} : {}.", t!("about-updates"), ok(text)),
-            }
-        }
-        ConfigCmd::Channel { channel } => {
-            let (mut cfg, path) = load_config()?;
-            if let Some(choice) = channel {
-                cfg.update_channel = match choice {
-                    ChannelChoice::Stable => config::UpdateChannel::Stable,
-                    ChannelChoice::Dev => config::UpdateChannel::Dev,
-                };
-                config::save(&cfg, &path)?;
-            }
-            println!("{} : {}.", t!("setting-update-channel"), ok(channel_text(cfg.update_channel)));
-        }
-    }
-    Ok(0)
-}
-
-fn restart_if_running() -> Result<(), String> {
-    let service = system::PlatformService::default();
-    if service.state() == ServiceState::Running {
-        service.restart()?;
-        println!("{}", t!("cli-restarted-new-config"));
-    }
-    Ok(())
-}
-
-/// Exécute une commande ; renvoie le code de sortie du programme.
+/// Exécute une commande dans le terminal ; renvoie le code de sortie du programme.
 pub fn run(cmd: Cmd) -> Result<i32, String> {
+    let mut out = TermOut::stdout();
     match cmd {
         Cmd::Ui => Ok(0), // ouverte par main avant d'arriver ici
-        Cmd::Status => status(),
-        Cmd::Start => service_cmd("start"),
-        Cmd::Stop => service_cmd("stop"),
-        Cmd::Restart => service_cmd("restart"),
-        Cmd::Check => sibling("cds-daemon", &["check".into()]),
-        Cmd::Action { action, value } => {
-            let mut args = vec!["action".to_string(), action];
-            args.extend(value);
-            sibling("cds-daemon", &args)
-        }
-        Cmd::Logs { follow, lines } => logs(follow, lines),
-        Cmd::Update { check, yes, dev } => update(check, yes, dev),
-        Cmd::Config { command } => config_cmd(&command),
-        Cmd::Report { output } => {
-            let mut args = vec!["report".to_string()];
-            if let Some(o) = output {
-                args.extend(["--output".to_string(), o.display().to_string()]);
-            }
-            sibling("cds-probe", &args)
-        }
         Cmd::Completions { shell } => {
             print!("{}", crate::complete::script(shell));
             Ok(0)
         }
+        Cmd::Update { check: false, yes, dev } => update(yes, dev, &Ctx::real()?, &mut out),
+        cmd if commands::needs_confirmation(&cmd) && !ask(t!("cli-reset-question"), false) => {
+            out.line(Line::plain(t!("notice-nothing-changed")));
+            Ok(0)
+        }
+        cmd => commands::run(&cmd, &Ctx::real()?, &mut out),
     }
 }
 
@@ -677,10 +378,11 @@ pub fn auto_update_before_ui(cfg: &Config) {
     if !std::io::stdin().is_terminal() {
         return;
     }
-    println!("{}", t!("cli-looking-before-open"));
-    let channel = channel_of(cfg.update_channel);
+    let mut out = TermOut::stdout();
+    out.line(Line::plain(t!("cli-looking-before-open")));
+    let channel = commands::channel_of(cfg.update_channel);
     let Ok((Check::Available { current, latest }, dir)) = update::check(false, channel) else { return };
-    println!("{} {current} → {}", warn(t!("cli-update-available")), bold(&latest));
+    out.line(Line::warn(t!("cli-update-available")).push(Tone::Plain, format!(" {current} → ")).push(Tone::Heading, latest));
     if !silent {
         let question = if cfg!(windows) { t!("cli-install-now") } else { t!("cli-install-now-password") };
         if !ask(question, true) {
@@ -689,11 +391,11 @@ pub fn auto_update_before_ui(cfg: &Config) {
     }
     match update::run_install_script(&dir, channel) {
         Ok(()) => {
-            println!("{}", ok(t!("cli-updated-reopening")));
+            out.line(Line::ok(t!("cli-updated-reopening")));
             reopen();
         }
         Err(e) => {
-            eprintln!("{} {e}", bad(t!("cli-update-failed")));
+            out.line(Line::bad(t!("cli-update-failed")).push(Tone::Plain, format!(" {e}")));
             let _ = ask(t!("cli-open-anyway"), true);
         }
     }

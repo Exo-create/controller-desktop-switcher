@@ -628,3 +628,7 @@ choice-emergency-other = Other
 choice-emergency-other-text = The pair set in config.toml is kept.
 choice-emergency-notify-on = A notification confirms each change.
 choice-emergency-notify-off = No notification; the change is in the activity log.
+
+# Console intégrée
+console-stopped = Stopped.
+console-terminal-only = This command needs the real terminal.

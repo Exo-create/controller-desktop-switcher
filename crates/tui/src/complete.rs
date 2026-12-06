@@ -26,7 +26,7 @@ pub struct Dynamic {
 impl Dynamic {
     /// Valeurs réelles : actions de ce système, applications du fichier de configuration.
     pub fn current() -> Dynamic {
-        let apps = crate::cli::config_path()
+        let apps = crate::commands::config_path()
             .ok()
             .and_then(|p| config::load(&p).ok())
             .map(|l| l.config.apps.into_iter().map(|a| a.name).collect())
