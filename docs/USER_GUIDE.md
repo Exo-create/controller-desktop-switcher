@@ -45,10 +45,41 @@ Service state, Hyprland state (Linux), your shortcuts at a glance, connected con
 - `a` adds a shortcut. Press the button on your controller, then choose the gesture (single click, double click, combo), then the action. While `cds` waits for that button, your existing shortcuts are paused, so pressing a button to choose it does not switch workspace. If no controller is connected (or it is unplugged meanwhile), the window says so; plug one in or press `Esc`.
 - `e` (or space) disables or enables a shortcut without deleting it. Re-enabling one is refused if another active shortcut already uses the same gesture.
 - `d` deletes it; you are asked to confirm.
+- `t` tests it now: its action runs as if you had used the controller (the result shows as a notification; the command used, such as `action next_workspace`, is in the Console).
 
 Actions available: next / previous / last / numbered workspace (Hyprland only), **show an app**, **back to the game**, **open Controller Desktop Switcher**. On Windows only the last three are offered.
 
 **Open Controller Desktop Switcher** (no shortcut does it by default): if `cds` is already open, its window comes to the front; otherwise a terminal opens and starts `cds` (Linux: your default terminal through `xdg-terminal-exec`, which Omarchy has, else `$TERMINAL`, else the first known terminal found; Windows: `cds.exe` in the terminal Windows uses for console programs). The window shown before is remembered, so **back to the game** returns to it. `cds` is recognised by its window title, "Controller Desktop Switcher", which it sets while it runs.
+
+### Console
+
+The fifth tab, also opened from any tab with `:`. It runs **cds commands**, the same ones as the command line, typed without `cds` (`status`, `config show`, `logs -f`…). It is not a system shell: nothing else can run from it.
+
+- As you type, the possible next words appear with a short explanation (only what works on this system; your apps for `action focus_app`). `Tab` completes the word; pressing it again goes through the suggestions. A click takes a suggestion.
+- `Enter` runs the line. Its output appears above, coloured like in the terminal; the window keeps working meanwhile. A command that only reads (`logs -f`, `check`, `report`…) stops with `Esc` or `Ctrl+C`; a command that changes something (start, restart, an action) is never stopped half-way.
+- `↑` / `↓` bring back previous commands, kept between sessions (200 at most). `PgUp` / `PgDn` or the wheel scroll the output.
+- `help` lists the commands, `help <command>` explains one, and `?` explains the command you are typing. A typo gets a suggestion ("did you mean status?").
+- `config reset` asks before running, like `R` in Settings. Installing an update (`update`) needs your password: cds steps aside, the update runs in the terminal, then the new version of cds opens. `ui` and `completions` only make sense in a terminal and are not offered.
+- `Esc` empties the line, then goes back to the tab you came from.
+
+Every feature of the command line is also reachable without typing: Dashboard (service), Settings (everything in the configuration, and in **About** the tools below), Shortcuts (`t` tests a shortcut).
+
+| Command line | Console | Menus |
+| --- | --- | --- |
+| `cds status` | `status` | Dashboard |
+| `cds start` · `stop` · `restart` | `start` · `stop` · `restart` | Dashboard `t` · `r` |
+| `cds check` | `check` | Settings → About → `c` |
+| `cds action …` | `action …` | Shortcuts → `t` (the selected shortcut) |
+| `cds logs [-f]` | `logs [-f]` | Dashboard (recent activity); Settings → About → `l` |
+| `cds update --check` | `update --check` | Settings → About → `u` |
+| `cds update` | `update` (in the terminal) | Settings → About → `i`; offered when cds opens |
+| `cds config path` · `show` | `config path` · `show` | Settings → About (path); About → `v` |
+| `cds config reset` | `config reset` (asks first) | Settings → `R` |
+| `cds config updates` · `channel` | the same | Settings → General |
+| `cds report [-o FILE]` | `report [-o FILE]` | Settings → About → `d` (written to `cds-report.txt` in your home folder) |
+| `cds completions …` | not offered (terminal only) | not needed |
+
+The tools in About run their command in the Console, so you see the result and learn the command at the same time.
 
 ### Apps
 
@@ -147,7 +178,7 @@ Gestures: `single_click`, `double_click`, `combo`. Actions: `next_workspace`, `p
 
 ## Command line
 
-`cds help` shows every command with examples; `cds help <command>` explains one. Commands, options, actions and **the names of your apps** complete with `Tab` (see [Tab completion](#tab-completion)).
+`cds help` shows every command with examples; `cds help <command>` explains one. The same commands can be typed in `cds` itself, in the [Console](#console) tab. Commands, options, actions and **the names of your apps** complete with `Tab` (see [Tab completion](#tab-completion)).
 
 | Command | What it does |
 | --- | --- |

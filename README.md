@@ -13,7 +13,7 @@ The controller is only **listened to**: the game keeps receiving every press exa
 | Next / previous / numbered workspace | yes | no: Windows has no public API for virtual desktops |
 | Gestures: single click, double click, combo (hold + press), triggers | yes | yes |
 | Controllers | anything the kernel exposes as a gamepad (evdev) | XInput (Xbox and XInput-mode pads), or Raw Input (PlayStation and other HID controllers) |
-| Settings window and command line (`cds`, with tab completion) | yes | yes |
+| Settings window and command line (`cds`, with tab completion); the same commands in a Console tab inside the window | yes | yes |
 | Languages: English, French (follows the system by default) | yes | yes |
 | Keyboard and mouse in the settings window; light / dark terminals, ASCII fallback | yes | yes |
 | `cds update` with git; releases by default, development channel on demand; updates off, offered, or automatic | yes (automatic still asks for your password) | yes (automatic = silent at sign-in, per user, no admin) |

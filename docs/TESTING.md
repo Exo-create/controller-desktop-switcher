@@ -114,6 +114,17 @@ Install from your clone (INSTALL.md): `git clone …`, `cd controller-desktop-sw
 - [ ] W.11 CPU: Task Manager shows `cds-daemon.exe` near 0 %.
 - [ ] W.12 Optional, only for the installer used by people without git: the installer (CI artifact) runs without an administrator prompt; running it again keeps the settings; Settings → Apps → Uninstall stops the service and removes the `ControllerDesktopSwitcher` startup entry.
 
+## K. Console
+
+- [ ] K.1 `:` from any tab opens the Console; `Esc` (empty line) goes back to that tab. Digits and `q` are typed, they do not switch tab or quit.
+- [ ] K.2 Type `con`: suggestions with explanations; `Tab` gives `config `; `?` shows the help of `config`; `help` lists the commands without `ui` and `completions`.
+- [ ] K.3 `status`, `check`, `config show` print the same lines as `cds status`, `cds check`, `cds config show` in a terminal.
+- [ ] K.4 `logs -f`: new service lines appear while you use a shortcut; `Esc` stops it ("Stopped."), no `journalctl` process is left (`pgrep journalctl`).
+- [ ] K.5 `config reset` asks first; `n` runs nothing. `update` with a new version: cds steps aside, the password is asked in the terminal, then the new cds opens.
+- [ ] K.6 Quit and reopen cds: `↑` in the Console brings back the last commands.
+- [ ] K.7 Settings → About: each tool key (`c u i d l v`) and a click on its line run the shown command in the Console. Shortcuts → `t` runs the selected shortcut's action and shows the result.
+- [ ] K.8 French (Settings → Language): Console texts, help and suggestions are in French (clap's own words such as "Usage:" stay in English).
+
 ## C. Command line, completion, updates
 
 Linux:

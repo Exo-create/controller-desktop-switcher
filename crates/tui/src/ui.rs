@@ -789,7 +789,8 @@ pub fn visible_output(output: &[crate::output::Line], width: usize, height: usiz
 fn console(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
     let c = &app.console;
-    let shown = if c.job.is_none() { c.suggestions.len().min(6) } else { 0 };
+    // Suggestions dès qu'on tape (ligne vide : toute la place pour la sortie ; Tab marche quand même).
+    let shown = if c.job.is_none() && !c.input.text.is_empty() { c.suggestions.len().min(6) } else { 0 };
     let [out_area, sugg_area, input_area] =
         Layout::vertical([Constraint::Min(3), Constraint::Length(shown as u16), Constraint::Length(3)]).areas(area);
 
@@ -1564,7 +1565,11 @@ mod tests {
         a.on_key(Key::Char('5'));
         let s = screen(&a);
         assert!(s.contains("5 Console") && s.contains("Command") && s.contains("Type a cds command"), "{s}");
+        assert!(!s.contains("Show the service"), "no suggestion list on an empty line\n{s}");
+        a.on_key(Key::Char('s'));
+        let s = screen(&a);
         assert!(s.contains("status") && s.contains("Show the service"), "suggestions with their explanation\n{s}");
+        a.on_key(Key::Backspace);
         for c in "conf".chars() {
             a.on_key(Key::Char(c));
         }

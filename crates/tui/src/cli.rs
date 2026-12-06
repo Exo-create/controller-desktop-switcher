@@ -246,7 +246,9 @@ pub fn command() -> clap::Command {
     .mut_subcommand("report", |c| c.mut_arg("output", |a| a.help(t!("cli-arg-report-output"))))
     .mut_subcommand("completions", |c| c.mut_arg("shell", |a| a.help(t!("cli-arg-completions-shell"))))
     .mut_subcommand("config", |c| {
-        c.subcommand_help_heading(t!("cli-heading-commands"))
+        // « cds help config » existe déjà : pas de « cds config help » (anglais, en double).
+        c.disable_help_subcommand(true)
+            .subcommand_help_heading(t!("cli-heading-commands"))
             .mut_subcommand("path", |c| c.about(t!("cli-config-path")))
             .mut_subcommand("show", |c| c.about(t!("cli-config-show")))
             .mut_subcommand("reset", |c| c.about(t!("cli-config-reset")).mut_arg("yes", |a| a.help(t!("cli-arg-config-reset-yes"))))
