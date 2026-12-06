@@ -23,6 +23,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
+# Empreinte de ce script tel qu'il a été lu : si la version choisie plus bas en a un autre,
+# c'est le nouveau qui fait la suite.
+$SelfHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash
 
 $App = 'Controller Desktop Switcher'
 $Dest = Join-Path $env:LOCALAPPDATA "Programs\$App"
@@ -101,7 +104,8 @@ function Use-Main {
     Assert-Ok 'git pull'
 }
 if ($Here) {
-    Say 'Building the code of this folder as it is (-Here)'
+    if ($env:CDS_INSTALL_CONTINUE) { Say 'Continuing with the installation script of this version' }
+    else { Say 'Building the code of this folder as it is (-Here)' }
 } elseif ($Dev) {
     Say 'Getting the development version (latest commit of main)'
     Use-Main
@@ -122,6 +126,17 @@ if ($Here) {
         Assert-Ok "git checkout $tag"
         Say "Release $tag"
     }
+}
+
+# La version choisie a un autre install.ps1 : ce script-ci est celui de l'ancienne version et
+# ferait les anciennes étapes. On passe la main au nouveau, sur la version déjà choisie
+# (-Here : pas de nouveau git checkout, donc pas de boucle).
+if (-not $Here -and (Get-FileHash -LiteralPath $PSCommandPath).Hash -ne $SelfHash) {
+    Say 'The installation script changed in this version: running the new one'
+    $env:CDS_INSTALL_CONTINUE = '1'
+    try { & $PSCommandPath -Here -Update:$Update -NoOpen:$NoOpen }
+    finally { Remove-Item Env:CDS_INSTALL_CONTINUE -ErrorAction SilentlyContinue }
+    return
 }
 
 # Rust (rustup), installé pour l'utilisateur s'il manque.

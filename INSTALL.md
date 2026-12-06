@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 `install.ps1`:
 
-1. checks out the latest release (tag `vX.Y.Z`; `-Dev`: the latest commit of `main`; `-Here`: the folder as it is);
+1. checks out the latest release (tag `vX.Y.Z`; `-Dev`: the latest commit of `main`; `-Here`: the folder as it is); if that version comes with a different `install.ps1`, the new one does the rest;
 2. installs Rust for your user if it is missing (with winget, the GNU toolchain: no Visual Studio, no administrator rights; about 300 MB);
 3. builds the programs (a few minutes the first time);
 4. installs them for your user, adds `cds` to your PATH, a Start menu entry and tab completion in PowerShell;
@@ -95,7 +95,7 @@ cd controller-desktop-switcher
 ./install.sh
 ```
 
-`install.sh` asks for your password **once, at the start**: a single `sudo` command starts right away, installs any missing build tool, then waits for the end of the build to install the package (no other password prompt, however long the build takes). Meanwhile it checks out the latest release in the clone (tag `vX.Y.Z`; `./install.sh --dev`: the latest commit of `main`; `--here`: the folder as it is) and builds a real pacman package with `makepkg` as your user (the build runs the test suite). Then it restarts the user service and opens `cds`. It also remembers where the clone is, for `cds update`.
+`install.sh` first checks out the latest release in the clone (tag `vX.Y.Z`; `./install.sh --dev`: the latest commit of `main`; `--here`: the folder as it is). If that version comes with a different `install.sh`, it hands over to the new one, so the steps that run are always those of the version being installed. Then it asks for your password **once**: a single `sudo` command starts right away, installs any missing build tool, then waits for the end of the build to install the package (no other password prompt, however long the build takes). Meanwhile it builds a real pacman package with `makepkg` as your user (the build runs the test suite). Then it restarts the user service and opens `cds`. It also remembers where the clone is, for `cds update`.
 
 What the package installs:
 

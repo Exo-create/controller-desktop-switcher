@@ -7,17 +7,23 @@
 #
 # Tout le script est entre accolades : bash le lit en entier avant de commencer, car le
 # passage à une autre version (git checkout) peut remplacer ce fichier pendant qu'il tourne.
+# Si la version choisie a un autre install.sh, c'est lui qui fait la suite (voir plus bas).
 {
 set -euo pipefail
 cd "$(dirname "$0")"
+SELF=$(sha256sum install.sh)
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 
 OPEN_CDS=1
 TARGET=release
+PASS=() # options transmises au nouveau script s'il faut le relancer
 for arg in "$@"; do
     case "${arg}" in
-        --update | --no-open) OPEN_CDS=0 ;;
+        --update | --no-open)
+            OPEN_CDS=0
+            PASS+=("${arg}")
+            ;;
         --dev) TARGET=dev ;;
         --here) TARGET=here ;;
         -h | --help)
@@ -38,6 +44,52 @@ done
 if [[ ${EUID} -eq 0 ]]; then
     echo "Run this as your normal user (sudo is asked when needed)." >&2
     exit 1
+fi
+
+# ---- Version à installer : choisie avant tout le reste --------------------------------
+# makepkg réécrit la ligne pkgver= du PKGBUILD à chaque construction : ce n'est
+# pas une vraie modification, on la remet en place pour que git ne bloque pas.
+git checkout -- packaging/arch/PKGBUILD
+# Dernière release : le plus grand tag vX.Y.Z (préversions ignorées).
+latest_release() {
+    git tag -l 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true
+}
+follow_main() {
+    git checkout --quiet main
+    git pull --ff-only
+}
+case "${TARGET}" in
+    here)
+        if [[ -n ${CDS_INSTALL_CONTINUE:-} ]]; then
+            say "Continuing with the installation script of this version"
+        else
+            say "Building the code of this folder as it is (--here)"
+        fi
+        ;;
+    dev)
+        say "Getting the development version (latest commit of main)"
+        follow_main
+        ;;
+    release)
+        say "Getting the latest release"
+        git fetch --quiet --tags origin
+        tag=$(latest_release)
+        if [[ -z ${tag} ]]; then
+            say "No release is published yet: installing the development version (main)"
+            follow_main
+        else
+            git -c advice.detachedHead=false checkout --quiet "${tag}"
+            say "Release ${tag}"
+        fi
+        ;;
+esac
+
+# La version choisie a un autre install.sh : ce script-ci (déjà en mémoire) est celui de
+# l'ancienne version et ferait les anciennes étapes. On passe la main au nouveau, sur la
+# version déjà choisie (--here : pas de nouveau git checkout, donc pas de boucle).
+if [[ ${TARGET} != here && $(sha256sum install.sh) != "${SELF}" ]]; then
+    say "The installation script changed in this version: running the new one"
+    exec env CDS_INSTALL_CONTINUE=1 bash ./install.sh --here "${PASS[@]}"
 fi
 
 # ---- Droits administrateur : demandés une seule fois, tout de suite -------------------
@@ -69,37 +121,6 @@ until IFS= read -r -t 1 -u 4 _; do
         exit 1
     fi
 done
-
-# makepkg réécrit la ligne pkgver= du PKGBUILD à chaque construction : ce n'est
-# pas une vraie modification, on la remet en place pour que git ne bloque pas.
-git checkout -- packaging/arch/PKGBUILD
-# Dernière release : le plus grand tag vX.Y.Z (préversions ignorées).
-latest_release() {
-    git tag -l 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true
-}
-follow_main() {
-    git checkout --quiet main
-    git pull --ff-only
-}
-case "${TARGET}" in
-    here) say "Building the code of this folder as it is (--here)" ;;
-    dev)
-        say "Getting the development version (latest commit of main)"
-        follow_main
-        ;;
-    release)
-        say "Getting the latest release"
-        git fetch --quiet --tags origin
-        tag=$(latest_release)
-        if [[ -z ${tag} ]]; then
-            say "No release is published yet: installing the development version (main)"
-            follow_main
-        else
-            git -c advice.detachedHead=false checkout --quiet "${tag}"
-            say "Release ${tag}"
-        fi
-        ;;
-esac
 
 # Ancienne installation par script (avant le paquet) : elle masquerait le paquet, on la retire.
 if [[ -e "${HOME}/.config/systemd/user/cds-daemon.service" || -e "${HOME}/.local/bin/cds-daemon" ]]; then

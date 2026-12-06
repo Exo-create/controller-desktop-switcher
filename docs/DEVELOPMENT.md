@@ -14,6 +14,7 @@ cargo test --workspace --locked                         # all tests
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo audit --deny warnings                             # dependency advisories
 cargo build --release --locked
+bash packaging/test-install-handover.sh                 # install.sh hands over to a changed install.sh (normal user)
 ```
 
 Run without installing:
@@ -40,10 +41,10 @@ Run without installing:
 
 | Job | Does |
 | --- | --- |
-| `linux` | `cargo fmt --check`, tests, clippy `-D warnings` |
+| `linux` | `cargo fmt --check`, tag matches `Cargo.toml` (on tags), tests, clippy `-D warnings`, `install.sh` handover test |
 | `audit` | `cargo audit --deny warnings` |
-| `windows` | tests, clippy, release build, **`install.ps1` end to end** (GNU build, install, `cds status`, `cds update --check`, PowerShell 7 and 5.1 completion, uninstall), portable zip, Inno Setup installer; uploads the artifact `controller-desktop-switcher-windows` |
-| `release` | only on `v*` tags: creates a GitHub release with the installer and the portable zip |
+| `windows` | tests, clippy, release build, `install.ps1` handover test, **`install.ps1` end to end** (GNU build, install, `cds status`, `cds update --check`, PowerShell 7 and 5.1 completion, uninstall), portable zip, Inno Setup installer; uploads the artifact `controller-desktop-switcher-windows` |
+| `release` | when the `Cargo.toml` version has no release yet (or on a `v*` tag pushed by hand): creates the tag and the GitHub release with the installer and the portable zip |
 
 Third-party actions are pinned to commit hashes. Update them deliberately.
 
@@ -51,6 +52,7 @@ Third-party actions are pinned to commit hashes. Update them deliberately.
 
 - **Arch / Omarchy:** `packaging/arch/PKGBUILD` builds from the local checkout (`makepkg -si`, wrapped by `install.sh`). `check()` runs the tests. `pkgver()` derives the version from `Cargo.toml` and the git history.
 - **Arch completion scripts** are generated at package time by `cds completions bash|zsh|fish`.
+- **Installation scripts change too.** `install.sh` and `install.ps1` first check out the version to install; if that version has a different script, they run the new one with `--here` / `-Here` (no second checkout) so the steps are always those of the version being installed. `packaging/test-install-handover.sh` / `.ps1` check it on a throwaway repository (CI runs both). A user's first update runs the script of the version they have, so a new script must still be started correctly by that handover: keep `--here`/`-Here`, `--update`/`-Update` and `--no-open`/`-NoOpen`.
 - **Windows:** `packaging/windows/cds.iss` (Inno Setup 6), per-user, no administrator rights, optional user `Path` entry. Built in CI with `ISCC /DAppVersion=<version>`. Most users install with `install.ps1` instead (build from the clone, GNU toolchain); CI runs it end to end on Windows.
 
 ## Releasing

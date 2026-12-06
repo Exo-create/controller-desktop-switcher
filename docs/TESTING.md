@@ -118,8 +118,9 @@ Linux:
 - [ ] C.2 `cds help` and `cds help action` are readable, in colour; `cds stauts` suggests `status`.
 - [ ] C.3 New terminal: `cds <Tab>` lists the commands; `cds action focus_app <Tab>` lists your apps (bash, zsh, fish).
 - [ ] C.4 `cds status`, `cds logs -n 5`, `cds check`, `cds action back_to_game` work.
-- [ ] C.5 `cds update --check` says "Up to date" right after `./install.sh`; after a new commit on `main`, it says "New version available" and `cds update` installs it (password once). No `gh` needed.
-- [ ] C.6 `cds config updates ask`, then open `cds`: when a new commit exists, it asks before installing; answering no opens `cds` normally. With `cds config updates auto`, it installs without the question (password once).
+- [ ] C.5 `cds update --check` says "Up to date" right after `./install.sh`; after a new release (tag `vX.Y.Z`), it says "New version available" and `cds update` installs it (password once). A new commit on `main` alone changes nothing, unless `cds config channel dev`. No `gh` needed.
+- [ ] C.5b Update to a release whose `install.sh` changed: the output shows "The installation script changed in this version: running the new one", then "Continuing with the installation script of this version"; the password is still asked once. (CI checks the handover on a throwaway repository: `packaging/test-install-handover.sh`.)
+- [ ] C.6 `cds config updates ask`, then open `cds`: when a new release exists, it asks before installing; answering no opens `cds` normally. With `cds config updates auto`, it installs without the question (password once).
 - [ ] C.6b Settings → Autosave → on: change the double-click delay with `+` several times; about 1 s after the last press, a single "Saved and applied" (one restart). `q` quits at once and saves first (no question). Autosave → off is saved too.
 - [ ] C.7 Settings → `R` → `y`: everything is back to the defaults; `q` without saving keeps the old file.
 
@@ -127,8 +128,8 @@ Windows:
 
 - [ ] C.8 On a machine without Rust: `powershell -ExecutionPolicy Bypass -File .\install.ps1` installs Rust with winget (no administrator prompt, no Visual Studio), builds, installs; a new terminal knows `cds`.
 - [ ] C.9 `cds <Tab>` and `cds action focus_app <Tab>` complete in PowerShell 7 and in Windows PowerShell 5.1 (CI checks the completer itself; this checks your profiles).
-- [ ] C.10 After a new commit on `main`: `cds update` (from a terminal, while the service runs) rebuilds and installs; the service runs again afterwards; settings are kept.
-- [ ] C.11 `cds config updates ask`, new commit on `main`, open `cds`: it asks before installing. `cds config updates auto`, new commit, sign out and in: the service starts right away, then the new version is installed without a window; `cds logs` shows `[updates] installing …`; a game started meanwhile does not stutter. (CI checks the mechanism with a simulated old version.)
+- [ ] C.10 After a new release: `cds update` (from a terminal, while the service runs) rebuilds and installs; the service runs again afterwards; settings are kept.
+- [ ] C.11 `cds config updates ask`, new release, open `cds`: it asks before installing. `cds config updates auto`, new release, sign out and in: the service starts right away, then the new version is installed without a window; `cds logs` shows `[updates] installing …`; a game started meanwhile does not stutter. (CI checks the mechanism with a simulated old version.)
 - [ ] C.12 `.\install.ps1 -Uninstall` removes the programs, the Start menu entry, the PATH entry and the profile line; answering "y" also removes the settings.
 
 ## R. Raw Input (Windows)
