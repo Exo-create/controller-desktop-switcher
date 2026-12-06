@@ -26,6 +26,20 @@ const STYLES: Styles = Styles::styled()
     .error(AnsiColor::Red.on_default().effects(Effects::BOLD));
 
 /// Exemples en fin d'aide, dans la langue courante.
+/// Exemples de la plateforme (commande, explication) : l'aide de `cds` et la console les montrent.
+pub fn example_list() -> Vec<(String, String)> {
+    let lines = if cfg!(windows) { t!("cli-examples-windows") } else { t!("cli-examples-linux") };
+    lines
+        .lines()
+        .filter_map(|l| {
+            // Colonnes séparées par au moins deux espaces.
+            let l = l.trim();
+            let split = l.find("  ")?;
+            Some((l[..split].trim().to_string(), l[split..].trim().to_string()))
+        })
+        .collect()
+}
+
 fn examples() -> String {
     let lines = if cfg!(windows) { t!("cli-examples-windows") } else { t!("cli-examples-linux") };
     let body: String = lines.lines().map(|l| format!("  {l}\n")).collect();

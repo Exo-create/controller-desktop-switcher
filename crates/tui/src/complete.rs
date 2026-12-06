@@ -56,42 +56,64 @@ pub fn run(args: &[String]) -> String {
     out
 }
 
-fn text(s: Option<&clap::builder::StyledStr>) -> String {
+/// Première ligne d'un texte d'aide de clap.
+pub fn text(s: Option<&clap::builder::StyledStr>) -> String {
     s.map(|s| s.to_string().lines().next().unwrap_or("").to_string()).unwrap_or_default()
+}
+
+/// Où mènent les mots déjà tapés dans l'arbre des commandes (partagé par l'autocomplétion
+/// des shells et la console intégrée).
+pub struct Walk<'a> {
+    /// Commande atteinte (`config reset`…).
+    pub node: &'a Command,
+    /// Noms des commandes traversées (sans « cds »).
+    pub path: Vec<String>,
+    /// Valeurs positionnelles déjà tapées.
+    pub positionals: Vec<String>,
+    /// Le dernier mot est une option qui attend sa valeur (« -n », « --output »).
+    pub expects_value: bool,
+    /// Options déjà tapées (forme longue, sans tirets, quand elle existe).
+    pub used: Vec<String>,
+}
+
+/// Suit les mots `done` dans l'arbre des commandes.
+pub fn walk<'a>(root: &'a Command, done: &[String]) -> Walk<'a> {
+    let mut w = Walk { node: root, path: Vec::new(), positionals: Vec::new(), expects_value: false, used: Vec::new() };
+    for word in done {
+        if w.expects_value {
+            w.expects_value = false;
+            continue;
+        }
+        if word.starts_with('-') {
+            let name = word.split('=').next().unwrap_or(word);
+            let arg = w.node.get_arguments().find(|a| {
+                name.strip_prefix("--").is_some_and(|l| a.get_long() == Some(l))
+                    || (name.len() == 2 && !name.starts_with("--") && a.get_short().is_some_and(|s| name.ends_with(s)))
+            });
+            if let Some(a) = arg {
+                w.used.push(a.get_id().to_string());
+                // Une option qui attend une valeur séparée (« -n 40 », « --output fichier »).
+                w.expects_value = !word.contains('=') && a.get_action().takes_values();
+            }
+            continue;
+        }
+        if w.positionals.is_empty() {
+            if let Some(sub) = w.node.find_subcommand(word) {
+                w.node = sub;
+                w.path.push(sub.get_name().to_string());
+                continue;
+            }
+        }
+        w.positionals.push(word.clone());
+    }
+    w
 }
 
 /// Propositions pour `current`, après les mots `done` (sans « cds »).
 pub fn candidates(root: &Command, done: &[String], current: &str, dynamic: &Dynamic) -> Vec<Candidate> {
-    let mut node = root;
-    let mut path: Vec<String> = Vec::new();
-    let mut positionals: Vec<String> = Vec::new();
-    let mut expects_value = false;
-    for w in done {
-        if expects_value {
-            expects_value = false;
-            continue;
-        }
-        if w.starts_with('-') {
-            // Une option qui attend une valeur séparée (« -n 40 », « --output fichier »).
-            let takes = !w.contains('=')
-                && node.get_arguments().any(|a| {
-                    let named = w.strip_prefix("--").is_some_and(|l| a.get_long() == Some(l))
-                        || (w.len() == 2 && a.get_short().is_some_and(|s| w.ends_with(s)));
-                    named && a.get_action().takes_values()
-                });
-            expects_value = takes;
-            continue;
-        }
-        if positionals.is_empty() {
-            if let Some(sub) = node.find_subcommand(w) {
-                node = sub;
-                path.push(sub.get_name().to_string());
-                continue;
-            }
-        }
-        positionals.push(w.clone());
-    }
-    if expects_value {
+    let w = walk(root, done);
+    let node = w.node;
+    if w.expects_value {
         // Valeur d'option (fichier, nombre) : laisser le shell proposer des fichiers.
         return Vec::new();
     }
@@ -106,12 +128,12 @@ pub fn candidates(root: &Command, done: &[String], current: &str, dynamic: &Dyna
                 all.push((format!("-{s}"), text(a.get_help())));
             }
         }
-    } else if node.has_subcommands() && positionals.is_empty() {
+    } else if node.has_subcommands() && w.positionals.is_empty() {
         for sub in node.get_subcommands().filter(|s| !s.is_hide_set()) {
             all.push((sub.get_name().to_string(), text(sub.get_about())));
         }
     } else {
-        all = positional_values(node, &path, &positionals, dynamic);
+        all = positional_values(node, &w.path, &w.positionals, dynamic);
     }
     let low = current.to_lowercase();
     all.retain(|(v, _)| v.to_lowercase().starts_with(&low));
@@ -119,7 +141,7 @@ pub fn candidates(root: &Command, done: &[String], current: &str, dynamic: &Dyna
 }
 
 /// Valeurs du prochain argument positionnel.
-fn positional_values(node: &Command, path: &[String], before: &[String], dynamic: &Dynamic) -> Vec<Candidate> {
+pub fn positional_values(node: &Command, path: &[String], before: &[String], dynamic: &Dynamic) -> Vec<Candidate> {
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
     if path == ["action"] {
         return match before {

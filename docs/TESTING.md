@@ -67,6 +67,7 @@ Open two workspaces on the same screen, each with a window.
 - [ ] 3.4 Same double clicks with the Mamba.
 - [ ] 3.5 A single click on R3 changes nothing.
 - [ ] 3.6 Hold View + Menu for 3 s: `[EMERGENCY] shortcuts OFF` and a notification "Controller shortcuts off"; a double click R3 then gives `[IGNORED]`. Hold again: back on, notification "Controller shortcuts on".
+- [ ] 3.6a Settings → Emergency switch → Buttons → "Other buttons…" (keyboard ← / → or a click): a window asks for the first then the second button on the controller; the same button twice is refused; the list then shows the pair (e.g. "A + B"); holding it toggles the shortcuts.
 - [ ] 3.6b Settings → Emergency switch: Buttons → L3 + R3, save: holding L3 + R3 now toggles, View + Menu no longer does. Notification → Off: no notification, the log still says it. Enabled → Off: no combo at all (`cds check` says "Emergency : off").
 - [ ] 3.6c Add a shortcut with "open Controller Desktop Switcher". With cds open on another workspace: the shortcut brings its window to the front. Quit cds, use it again: a terminal opens with cds. Then "back to the game" returns to the window shown before.
 - [ ] 3.7 Unplug the Xbox: `[-] controller lost`. Plug it back: `[+] controller connected`, shortcuts work again.
@@ -116,14 +117,15 @@ Install from your clone (INSTALL.md): `git clone …`, `cd controller-desktop-sw
 
 ## K. Console
 
-- [ ] K.1 `:` from any tab opens the Console; `Esc` (empty line) goes back to that tab. Digits and `q` are typed, they do not switch tab or quit.
-- [ ] K.2 Type `con`: suggestions with explanations; `Tab` gives `config `; `?` shows the help of `config`; `help` lists the commands without `ui` and `completions`.
-- [ ] K.3 `status`, `check`, `config show` print the same lines as `cds status`, `cds check`, `cds config show` in a terminal.
-- [ ] K.4 `logs -f`: new service lines appear while you use a shortcut; `Esc` stops it ("Stopped."), no `journalctl` process is left (`pgrep journalctl`).
-- [ ] K.5 `config reset` asks first; `n` runs nothing. `update` with a new version: cds steps aside, the password is asked in the terminal, then the new cds opens.
-- [ ] K.6 Quit and reopen cds: `↑` in the Console brings back the last commands.
-- [ ] K.7 Settings → About: each tool key (`c u i d l v`) and a click on its line run the shown command in the Console. Shortcuts → `t` runs the selected shortcut's action and shows the result.
-- [ ] K.8 French (Settings → Language): Console texts, help and suggestions are in French (clap's own words such as "Usage:" stay in English).
+- [ ] K.1 `5`, `Tab` or the arrows reach the Console without focus: digits, `Tab`, `←`/`→` still change tab. `Enter` (or a click on the command line) gives it the focus; `:` from any tab arrives with the focus. `Esc` empties the line, then gives the focus back.
+- [ ] K.2 With nothing typed: every command, grouped, recent ones first, each with its form (`logs [-f] [-n N]`, `config ›`); the Details panel shows parameters, values, what it changes and an example.
+- [ ] K.3 Type `lo`: the list narrows to `logs`, "gs" in grey; `Tab` gives `logs `, then its options are offered. `Enter` on `con` shows `config`'s subcommands; `↓` `Enter` on `show` runs it.
+- [ ] K.4 `status`, `check`, `config show` print the same lines as `cds status`, `cds check`, `cds config show` in a terminal.
+- [ ] K.5 `logs -f`: new service lines appear while you use a shortcut; `Esc` stops it ("Stopped."), no `journalctl` process is left (`pgrep journalctl`).
+- [ ] K.6 `config reset` asks first; `n` runs nothing. `update` with a new version: cds steps aside, the password is asked in the terminal, then the new cds opens.
+- [ ] K.7 Quit and reopen cds: the last commands are at the top of the list (Recent).
+- [ ] K.8 Settings → About: each tool key (`c u i d l v`) and a click on its line run the shown command in the Console. Shortcuts → `t` runs the selected shortcut's action. Dashboard `r`: the notice says "(Console: restart)".
+- [ ] K.9 French: Console texts, groups, details and help are in French (clap's own words such as "Usage:" stay in English).
 
 ## C. Command line, completion, updates
 

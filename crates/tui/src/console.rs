@@ -19,7 +19,7 @@ use clap::FromArgMatches;
 use crate::app::TextInput;
 use crate::cli::{Cli, Cmd};
 use crate::commands::{self, Ctx};
-use crate::complete::{Candidate, Dynamic};
+use crate::complete::Dynamic;
 use crate::output::{strip_ansi, Line, Out, Tone};
 
 /// Lignes gardées à l'écran (les plus anciennes partent).
@@ -112,8 +112,15 @@ pub enum Parsed {
     Clear,
     /// Commande de cds, et la ligne telle qu'elle sera rappelée.
     Run(Cmd),
+    /// Commande commencée mais pas finie (« config », « action ») : chemin reconnu.
+    Incomplete(Vec<String>),
     /// Rien à exécuter : lignes à afficher (erreur expliquée, version…).
     Show(Vec<Line>),
+}
+
+/// La ligne fait-elle quelque chose avec Entrée (commande complète, aide, effacer) ?
+pub fn runnable(line: &str) -> bool {
+    matches!(parse(line), Parsed::Run(_) | Parsed::Help(_) | Parsed::Clear)
 }
 
 /// Analyse une ligne avec la définition des commandes de cds.
@@ -141,8 +148,11 @@ pub fn parse(line: &str) -> Parsed {
         },
         Err(e) => match e.kind() {
             // « config --help » : l'aide de la console, pour cette commande.
-            clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-                Parsed::Help(words.iter().take_while(|w| !w.starts_with('-')).cloned().collect())
+            clap::error::ErrorKind::DisplayHelp => Parsed::Help(words.iter().take_while(|w| !w.starts_with('-')).cloned().collect()),
+            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            | clap::error::ErrorKind::MissingRequiredArgument
+            | clap::error::ErrorKind::MissingSubcommand => {
+                Parsed::Incomplete(words.iter().take_while(|w| !w.starts_with('-')).cloned().collect())
             }
             clap::error::ErrorKind::DisplayVersion => Parsed::Show(vec![Line::plain(format!("cds {}", crate::cli::VERSION))]),
             _ => Parsed::Show(error_lines(&e)),
@@ -234,71 +244,399 @@ pub fn help_for_input(input: &str) -> Vec<Line> {
     help_lines(&[]).unwrap_or_default()
 }
 
-// ---- suggestions -------------------------------------------------------------------
+// ---- liste des commandes -----------------------------------------------------------
 
-/// Propositions pour le mot qui finit au curseur : position du début du mot (en caractères)
-/// et propositions (valeur, explication courte), sans les commandes absentes de la console.
-pub fn suggest(before_cursor: &str, dynamic: &Dynamic) -> (usize, Vec<Candidate>) {
+/// Groupe d'une proposition (titres de la liste quand rien n'est tapé).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    Recent,
+    Service,
+    Diagnostics,
+    Configuration,
+    Updates,
+    Actions,
+    Console,
+    /// Suite d'une commande commencée (sous-commandes, valeurs, options).
+    Next,
+}
+
+impl Group {
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Recent => t!("console-group-recent"),
+            Group::Service => t!("console-group-service"),
+            Group::Diagnostics => t!("console-group-diagnostics"),
+            Group::Configuration => t!("console-group-configuration"),
+            Group::Updates => t!("console-group-updates"),
+            Group::Actions => t!("console-group-actions"),
+            Group::Console => t!("console-group-console"),
+            Group::Next => t!("console-group-next"),
+        }
+    }
+
+    fn of(name: &str) -> Group {
+        match name {
+            "status" | "start" | "stop" | "restart" => Group::Service,
+            "check" | "logs" | "report" => Group::Diagnostics,
+            "config" => Group::Configuration,
+            "update" => Group::Updates,
+            "action" => Group::Actions,
+            _ => Group::Console,
+        }
+    }
+}
+
+/// Une proposition de la liste.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// Ce qui remplace le mot en cours (toute la ligne pour une commande récente).
+    pub insert: String,
+    /// Forme affichée : « logs [-f] [-n N] », « config › », « -f, --follow ».
+    pub form: String,
+    pub help: String,
+    pub group: Group,
+    /// Remplace toute la ligne (commande récente).
+    pub whole_line: bool,
+    /// Une fois prise, la ligne fait quelque chose avec Entrée (sinon : il reste à choisir).
+    pub runs: bool,
+    /// Après cette valeur, une autre est à choisir (focus_app → l'application).
+    pub more: bool,
+    /// Commande que décrit le panneau de détail.
+    pub path: Vec<String>,
+}
+
+/// Correspondance avec ce qui est tapé : 0 = commence pareil, 1 = contient, 2 = trouvé dans
+/// l'explication (« journal » trouve `logs`) ; `None` : écartée.
+fn score(typed: &str, name: &str, help: &str) -> Option<u8> {
+    if typed.is_empty() {
+        return Some(0);
+    }
+    let (t, n) = (typed.to_lowercase(), name.to_lowercase());
+    if n.starts_with(&t) {
+        Some(0)
+    } else if n.contains(&t) {
+        Some(1)
+    } else if t.chars().count() >= 4 && help.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&t)) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+fn value_name(a: &clap::Arg) -> String {
+    a.get_value_names().and_then(|v| v.first()).map(|n| n.to_string()).unwrap_or_else(|| a.get_id().to_string().to_uppercase())
+}
+
+fn shown_args(cmd: &clap::Command) -> impl Iterator<Item = &clap::Arg> {
+    cmd.get_arguments().filter(|a| !a.is_hide_set() && !matches!(a.get_id().as_str(), "help" | "version"))
+}
+
+/// Paramètre dans la forme d'une commande : `<obligatoire>`, `[facultatif]`, `[-f]`, `[-n LINES]`.
+fn arg_form(a: &clap::Arg) -> String {
+    if a.is_positional() {
+        let n = value_name(a).to_lowercase();
+        return if a.is_required_set() { format!("<{n}>") } else { format!("[{n}]") };
+    }
+    let flag = a.get_short().map(|s| format!("-{s}")).or_else(|| a.get_long().map(|l| format!("--{l}"))).unwrap_or_default();
+    if a.get_action().takes_values() {
+        format!("[{flag} {}]", value_name(a))
+    } else {
+        format!("[{flag}]")
+    }
+}
+
+/// Option telle que listée : « -f, --follow », « -n, --lines LINES ».
+fn option_form(a: &clap::Arg) -> String {
+    let mut names = Vec::new();
+    names.extend(a.get_short().map(|s| format!("-{s}")));
+    names.extend(a.get_long().map(|l| format!("--{l}")));
+    let mut f = names.join(", ");
+    if a.get_action().takes_values() {
+        f.push(' ');
+        f.push_str(&value_name(a));
+    }
+    f
+}
+
+/// Forme d'une commande : son nom puis ses paramètres ; « › » si elle a des sous-commandes.
+pub fn form_of(cmd: &clap::Command) -> String {
+    let mut parts = vec![cmd.get_name().to_string()];
+    if cmd.has_subcommands() {
+        parts.push("›".into());
+    } else {
+        parts.extend(shown_args(cmd).map(arg_form));
+    }
+    parts.join(" ")
+}
+
+fn own_form(name: &str) -> String {
+    if name == "help" {
+        format!("help [{}]", t!("console-arg-command"))
+    } else {
+        name.to_string()
+    }
+}
+
+/// Chemin de commande d'une ligne (« config reset --yes » → config reset).
+fn path_of_line(root: &clap::Command, line: &str) -> Vec<String> {
+    let words = without_cds(tokenize(line).unwrap_or_default());
+    if words.first().is_some_and(|w| OWN.contains(&w.as_str())) {
+        return vec![words[0].clone()];
+    }
+    crate::complete::walk(root, &words).path
+}
+
+/// Propositions pour la ligne jusqu'au curseur : début du mot remplacé (en caractères) et
+/// liste, de la meilleure à la moins bonne. Rien de tapé : toutes les commandes, par groupe,
+/// les récentes d'abord.
+pub fn entries(before_cursor: &str, dynamic: &Dynamic, history: &History) -> (usize, Vec<Entry>) {
     let (words, _, trailing) = scan(before_cursor);
     let cursor = before_cursor.chars().count();
     let (done, current, start): (Vec<String>, String, usize) = match (trailing, words.split_last()) {
         (false, Some((last, rest))) => (rest.iter().map(|w| w.text.clone()).collect(), last.text.clone(), last.start),
         _ => (words.iter().map(|w| w.text.clone()).collect(), String::new(), cursor),
     };
-    // « cds » au début : seulement si l'on ne vient pas de le taper (sinon proposer « cds »… rien).
     let done = without_cds(done);
     let mut root = crate::cli::command();
     root.build();
-    let low = current.to_lowercase();
-    let list: Vec<Candidate> = match done.first().map(String::as_str) {
-        None => {
-            let mut all: Vec<Candidate> = crate::complete::candidates(&root, &[], &current, dynamic)
-                .into_iter()
-                .filter(|(n, _)| n != "help" && !commands::console_hidden(n))
-                .collect();
-            all.extend(OWN.iter().filter(|n| n.starts_with(&low)).map(|n| (n.to_string(), own_text(n).to_string())));
-            all
-        }
-        // « help <commande> » : les mêmes noms que les commandes elles-mêmes.
-        Some("help") => crate::complete::candidates(&root, &done[1..], &current, dynamic)
-            .into_iter()
-            .filter(|(n, _)| !n.starts_with('-') && n != "help" && !commands::console_hidden(n))
-            .collect(),
-        Some("clear") => Vec::new(),
-        Some(first) if commands::console_hidden(first) => Vec::new(),
-        Some(_) => crate::complete::candidates(&root, &done, &current, dynamic).into_iter().filter(|(n, _)| n != "help").collect(),
+    let entry = |insert: &str, form: String, help: String, group: Group, path: Vec<String>| Entry {
+        insert: insert.to_string(),
+        form,
+        help,
+        group,
+        whole_line: false,
+        runs: false,
+        more: false,
+        path,
     };
+    let mut scored: Vec<(u8, Entry)> = Vec::new();
+    match done.first().map(String::as_str) {
+        None => {
+            // Commandes récentes (les plus récentes d'abord, sans doublon).
+            let mut seen: Vec<&String> = Vec::new();
+            for line in history.entries.iter().rev() {
+                if seen.contains(&line) || seen.len() >= 5 {
+                    continue;
+                }
+                seen.push(line);
+                if let Some(sc) = score(&current, line, "") {
+                    let mut e = entry(line, line.clone(), t!("console-recent").into(), Group::Recent, path_of_line(&root, line));
+                    e.whole_line = true;
+                    scored.push((sc, e));
+                }
+            }
+            for sub in
+                root.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help" && !commands::console_hidden(c.get_name()))
+            {
+                let about = crate::complete::text(sub.get_about());
+                if let Some(sc) = score(&current, sub.get_name(), &about) {
+                    scored.push((
+                        sc,
+                        entry(sub.get_name(), form_of(sub), about, Group::of(sub.get_name()), vec![sub.get_name().to_string()]),
+                    ));
+                }
+            }
+            for name in OWN {
+                if let Some(sc) = score(&current, name, own_text(name)) {
+                    scored.push((sc, entry(name, own_form(name), own_text(name).into(), Group::Console, vec![name.to_string()])));
+                }
+            }
+        }
+        // « help <commande> » : les noms des commandes.
+        Some("help") if done.len() == 1 => {
+            for sub in
+                root.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help" && !commands::console_hidden(c.get_name()))
+            {
+                let about = crate::complete::text(sub.get_about());
+                if let Some(sc) = score(&current, sub.get_name(), &about) {
+                    scored.push((sc, entry(sub.get_name(), form_of(sub), about, Group::Next, vec![sub.get_name().to_string()])));
+                }
+            }
+        }
+        Some(first) if OWN.contains(&first) || commands::console_hidden(first) => {}
+        Some(_) => {
+            let w = crate::complete::walk(&root, &done);
+            if !w.expects_value {
+                if w.node.has_subcommands() && w.positionals.is_empty() {
+                    for sub in w.node.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help") {
+                        let about = crate::complete::text(sub.get_about());
+                        if let Some(sc) = score(&current, sub.get_name(), &about) {
+                            let mut path = w.path.clone();
+                            path.push(sub.get_name().to_string());
+                            scored.push((sc, entry(sub.get_name(), form_of(sub), about, Group::Next, path)));
+                        }
+                    }
+                } else {
+                    if !current.starts_with('-') {
+                        for (value, help) in crate::complete::positional_values(w.node, &w.path, &w.positionals, dynamic) {
+                            if let Some(sc) = score(&current, &value, &help) {
+                                let mut e = entry(&value, value.clone(), help, Group::Next, w.path.clone());
+                                // Il reste une valeur à choisir après celle-ci (focus_app → l'app) :
+                                // Entrée passera à ce choix au lieu d'exécuter.
+                                let mut next = w.positionals.clone();
+                                next.push(value.clone());
+                                e.more = !crate::complete::positional_values(w.node, &w.path, &next, dynamic).is_empty();
+                                scored.push((sc, e));
+                            }
+                        }
+                    }
+                    // Options pas encore tapées.
+                    let typed = current.trim_start_matches('-');
+                    for a in shown_args(w.node).filter(|a| !a.is_positional() && !w.used.contains(&a.get_id().to_string())) {
+                        let insert =
+                            a.get_long().map(|l| format!("--{l}")).or_else(|| a.get_short().map(|s| format!("-{s}"))).unwrap_or_default();
+                        let help = crate::complete::text(a.get_help());
+                        let sc = if current.is_empty() || current.starts_with('-') {
+                            score(typed, insert.trim_start_matches('-'), &help)
+                        } else {
+                            None
+                        };
+                        if let Some(sc) = sc {
+                            scored.push((sc + 1, entry(&insert, option_form(a), help, Group::Next, w.path.clone())));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Meilleures correspondances d'abord ; rien de tapé : par groupe (ordre de la définition).
+    scored.sort_by_key(|(sc, e)| if current.is_empty() { (0, e.group) } else { (*sc, e.group) });
+    let typed_before: String = before_cursor.chars().take(start).collect();
+    let list = scored
+        .into_iter()
+        .map(|(_, mut e)| {
+            let line = if e.whole_line { e.insert.clone() } else { format!("{typed_before}{}", quote(&e.insert)) };
+            e.runs = !e.more && runnable(&line);
+            e
+        })
+        .collect();
     (start, list)
 }
 
-/// Début commun de toutes les propositions (sans tenir compte des majuscules).
-fn common_prefix(items: &[Candidate]) -> String {
-    let Some((first, _)) = items.first() else { return String::new() };
-    let mut prefix: Vec<char> = first.chars().collect();
-    for (other, _) in &items[1..] {
-        let same = prefix.iter().zip(other.chars()).take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase())).count();
-        prefix.truncate(same);
+/// Panneau de détail : à quoi sert la commande, sa forme, ses paramètres (obligatoires,
+/// facultatifs, valeurs acceptées), ce qu'elle change, un exemple. Tout vient de la définition.
+pub fn details(path: &[String], dynamic: &Dynamic) -> Vec<Line> {
+    let mut root = crate::cli::command();
+    root.build();
+    let Some(first) = path.first() else { return vec![Line::dim(t!("console-detail-empty"))] };
+    if OWN.contains(&first.as_str()) {
+        return vec![Line::new().push(Tone::Command, own_form(first)), Line::plain(own_text(first))];
     }
-    prefix.into_iter().collect()
+    let mut node = &root;
+    for name in path {
+        match node.find_subcommand(name) {
+            Some(n) => node = n,
+            None => break,
+        }
+    }
+    let mut lines = vec![
+        Line::new().push(Tone::Command, format!("{} {}", path[..path.len().saturating_sub(1)].join(" "), form_of(node)).trim().to_string()),
+        Line::plain(crate::complete::text(node.get_long_about().or(node.get_about()))),
+    ];
+    if node.has_subcommands() {
+        lines.push(Line::new());
+        lines.push(Line::heading(t!("console-detail-choose")));
+        for sub in node.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help") {
+            lines.push(
+                Line::new()
+                    .push(Tone::Command, format!("  {:<9}", sub.get_name()))
+                    .push(Tone::Plain, crate::complete::text(sub.get_about())),
+            );
+        }
+        return lines;
+    }
+    let positionals: Vec<&clap::Arg> = shown_args(node).filter(|a| a.is_positional()).collect();
+    let options: Vec<&clap::Arg> = shown_args(node).filter(|a| !a.is_positional()).collect();
+    if !positionals.is_empty() {
+        lines.push(Line::new());
+        lines.push(Line::heading(t!("console-detail-parameters")));
+        for (i, a) in positionals.iter().enumerate() {
+            let need = if a.is_required_set() { t!("console-detail-required") } else { t!("console-detail-optional") };
+            lines.push(
+                Line::new()
+                    .push(Tone::Command, format!("  {}", arg_form(a)))
+                    .push(Tone::Dim, format!("  {need} · "))
+                    .push(Tone::Plain, crate::complete::text(a.get_help())),
+            );
+            let before: Vec<String> = Vec::new();
+            let values: Vec<String> = if i == 0 {
+                crate::complete::positional_values(node, path, &before, dynamic).into_iter().map(|(v, _)| v).collect()
+            } else {
+                Vec::new()
+            };
+            if !values.is_empty() {
+                lines.push(
+                    Line::new().push(Tone::Dim, format!("    {} ", t!("console-detail-values"))).push(Tone::Plain, values.join(", ")),
+                );
+            }
+        }
+    }
+    if !options.is_empty() {
+        lines.push(Line::new());
+        lines.push(Line::heading(t!("console-detail-options")));
+        for a in options {
+            // Valeur par défaut : seulement pour une option qui prend une valeur (pas « false »).
+            let default: Vec<String> = if a.get_action().takes_values() {
+                a.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect()
+            } else {
+                Vec::new()
+            };
+            let mut l = Line::new()
+                .push(Tone::Command, format!("  {}", option_form(a)))
+                .push(Tone::Plain, format!("  {}", crate::complete::text(a.get_help())));
+            if !default.is_empty() {
+                l = l.push(Tone::Dim, format!(" ({} {})", t!("console-detail-default"), default.join(", ")));
+            }
+            lines.push(l);
+        }
+    }
+    lines.push(Line::new());
+    if let Some(class) = path_class(path) {
+        let (tone, text) = match class {
+            commands::Class::Read => (Tone::Ok, t!("console-class-read")),
+            commands::Class::Config => (Tone::Warn, t!("console-class-config")),
+            commands::Class::Act => (Tone::Warn, t!("console-class-act")),
+            commands::Class::Destructive => (Tone::Bad, t!("console-class-destructive")),
+            commands::Class::Terminal => (Tone::Warn, t!("console-class-terminal")),
+        };
+        lines.push(Line::new().push(tone, text));
+    }
+    let wanted = format!("cds {}", path.join(" "));
+    for (example, what) in crate::cli::example_list() {
+        if example == wanted || example.starts_with(&format!("{wanted} ")) {
+            lines.push(
+                Line::new()
+                    .push(Tone::Dim, format!("{} ", t!("console-detail-example")))
+                    .push(Tone::Command, example.trim_start_matches("cds ").to_string())
+                    .push(Tone::Dim, format!("  {what}")),
+            );
+        }
+    }
+    lines
+}
+
+/// Nature d'une commande d'après son chemin (badge du détail) : la commande seule, ou avec
+/// une valeur quelconque si elle en attend une (« action x »).
+fn path_class(path: &[String]) -> Option<commands::Class> {
+    let line = path.join(" ");
+    [line.clone(), format!("{line} x")].iter().find_map(|l| match parse(l) {
+        Parsed::Run(cmd) => Some(commands::class(&cmd)),
+        _ => None,
+    })
 }
 
 // ---- historique --------------------------------------------------------------------
 
-/// Commandes déjà tapées, rappelées avec ↑ / ↓.
+/// Commandes déjà tapées (proposées en tête de liste, gardées entre les sessions).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct History {
     pub entries: Vec<String>,
-    /// Position dans l'historique pendant qu'on le parcourt.
-    pos: Option<usize>,
-    /// Ligne en cours d'écriture avant de remonter (rendue en redescendant).
-    draft: String,
 }
 
 impl History {
     /// Ajoute une commande : ni ligne vide, ni deux fois la même de suite ; bornée.
     pub fn push(&mut self, line: &str) {
         let line = line.trim();
-        self.pos = None;
         if line.is_empty() || self.entries.last().is_some_and(|l| l == line) {
             return;
         }
@@ -306,34 +644,6 @@ impl History {
         if self.entries.len() > MAX_HISTORY {
             let extra = self.entries.len() - MAX_HISTORY;
             self.entries.drain(..extra);
-        }
-    }
-
-    /// Commande précédente (`current` : ce qui est tapé, gardé pour le retour).
-    pub fn up(&mut self, current: &str) -> Option<String> {
-        if self.entries.is_empty() {
-            return None;
-        }
-        let pos = match self.pos {
-            None => {
-                self.draft = current.to_string();
-                self.entries.len() - 1
-            }
-            Some(p) => p.saturating_sub(1),
-        };
-        self.pos = Some(pos);
-        Some(self.entries[pos].clone())
-    }
-
-    /// Commande suivante ; après la dernière, la ligne qu'on était en train d'écrire.
-    pub fn down(&mut self) -> Option<String> {
-        let p = self.pos?;
-        if p + 1 < self.entries.len() {
-            self.pos = Some(p + 1);
-            Some(self.entries[p + 1].clone())
-        } else {
-            self.pos = None;
-            Some(std::mem::take(&mut self.draft))
         }
     }
 
@@ -449,15 +759,21 @@ pub enum Submit {
 
 pub struct Console {
     pub input: TextInput,
+    /// La ligne de commande a le focus : les touches s'y écrivent (sinon Tab et ←/→
+    /// changent d'onglet comme ailleurs).
+    pub focused: bool,
     pub output: Vec<Line>,
     /// Lignes remontées depuis le bas (0 : on suit la fin).
     pub scroll: usize,
     pub history: History,
-    pub suggestions: Vec<Candidate>,
-    /// Début (en caractères) du mot que remplacent les suggestions.
-    pub suggest_start: usize,
-    /// Suggestion choisie en tapant Tab plusieurs fois.
-    pub suggest_sel: Option<usize>,
+    /// Propositions pour la ligne en cours (toutes les commandes si elle est vide).
+    pub entries: Vec<Entry>,
+    /// Début (en caractères) du mot que remplacent les propositions.
+    pub start: usize,
+    /// Proposition en surbrillance.
+    pub sel: usize,
+    /// La surbrillance a été déplacée avec ↑ / ↓ (Entrée prend alors la proposition).
+    pub moved: bool,
     pub job: Option<Job>,
     pub dynamic: Dynamic,
     history_file: Option<PathBuf>,
@@ -469,12 +785,14 @@ impl Console {
         let history = history_file.as_deref().map(History::load).unwrap_or_default();
         let mut c = Console {
             input: TextInput::new(""),
+            focused: false,
             output: Vec::new(),
             scroll: 0,
             history,
-            suggestions: Vec::new(),
-            suggest_start: 0,
-            suggest_sel: None,
+            entries: Vec::new(),
+            start: 0,
+            sel: 0,
+            moved: false,
             job: None,
             dynamic,
             history_file,
@@ -492,61 +810,67 @@ impl Console {
         }
     }
 
-    /// Suggestions recalculées après une modification de la ligne.
+    /// Propositions recalculées après une modification de la ligne.
     pub fn refresh(&mut self) {
-        let (start, list) = suggest(self.input.before_cursor(), &self.dynamic);
-        self.suggest_start = start;
-        self.suggestions = list;
-        self.suggest_sel = None;
+        let (start, list) = entries(self.input.before_cursor(), &self.dynamic, &self.history);
+        self.start = start;
+        self.entries = list;
+        self.sel = 0;
+        self.moved = false;
     }
 
-    /// Met la suggestion `i` à la place du mot en cours ; `space` : passe au mot suivant.
-    pub fn apply(&mut self, i: usize, space: bool) {
-        let Some((value, _)) = self.suggestions.get(i) else { return };
-        let mut text = quote(value);
-        if space {
-            text.push(' ');
+    /// ↑ / ↓ dans la liste.
+    pub fn select(&mut self, down: bool) {
+        if self.entries.is_empty() {
+            return;
         }
-        self.input.replace_before_cursor(self.suggest_start, &text);
+        self.sel = if down { (self.sel + 1).min(self.entries.len() - 1) } else { self.sel.saturating_sub(1) };
+        self.moved = true;
     }
 
-    /// Tab : une seule proposition → elle est prise ; sinon le début commun, puis chaque
-    /// proposition à tour de rôle.
-    pub fn tab(&mut self) {
-        match self.suggestions.len() {
-            0 => {}
-            1 => {
-                self.apply(0, true);
-                self.refresh();
-            }
-            n => {
-                let typed: String = self.input.before_cursor().chars().skip(self.suggest_start).collect();
-                let prefix = common_prefix(&self.suggestions);
-                if self.suggest_sel.is_none() && prefix.chars().count() > typed.chars().count() {
-                    self.input.replace_before_cursor(self.suggest_start, &prefix);
-                    self.refresh();
-                } else {
-                    let next = self.suggest_sel.map_or(0, |s| (s + 1) % n);
-                    self.apply(next, false);
-                    self.suggest_sel = Some(next);
-                }
-            }
-        }
+    /// Proposition en surbrillance.
+    pub fn selected(&self) -> Option<&Entry> {
+        self.entries.get(self.sel)
     }
 
-    /// ↑ / ↓ : parcourt l'historique.
-    pub fn history_up(&mut self) {
-        if let Some(l) = self.history.up(&self.input.text) {
-            self.input = TextInput::new(l);
-            self.refresh();
+    /// Ce que Tab ajouterait, affiché en gris après le curseur.
+    pub fn ghost(&self) -> Option<String> {
+        let e = self.selected()?;
+        if self.input.before_cursor().len() != self.input.text.len() {
+            return None;
         }
+        let typed: String = if e.whole_line { self.input.text.clone() } else { self.input.text.chars().skip(self.start).collect() };
+        let low = typed.to_lowercase();
+        // Valeur à mettre entre guillemets (« My App ») : la suite de la valeur elle-même,
+        // tant que l'utilisateur n'a pas ouvert la guillemet.
+        let insert = if e.whole_line || !typed.starts_with('"') { e.insert.clone() } else { quote(&e.insert) };
+        (insert.to_lowercase().starts_with(&low) && insert.chars().count() > typed.chars().count())
+            .then(|| insert.chars().skip(typed.chars().count()).collect())
     }
 
-    pub fn history_down(&mut self) {
-        if let Some(l) = self.history.down() {
-            self.input = TextInput::new(l);
-            self.refresh();
+    /// Tab (ou un clic) : la proposition en surbrillance remplace le mot en cours.
+    pub fn accept(&mut self) {
+        let Some(e) = self.selected().cloned() else { return };
+        if e.whole_line {
+            self.input = TextInput::new(e.insert.as_str());
+        } else {
+            self.input.replace_before_cursor(self.start, &format!("{} ", quote(&e.insert)));
         }
+        self.refresh();
+    }
+
+    /// Entrée : une commande complète tapée s'exécute ; sinon la proposition en surbrillance
+    /// est prise, et s'exécute si la commande est alors complète (sinon on choisit la suite).
+    pub fn enter(&mut self) -> Submit {
+        let line = self.input.text.trim().to_string();
+        if !self.moved && !line.is_empty() && runnable(&line) {
+            return self.submit();
+        }
+        if let Some(e) = self.selected().cloned() {
+            self.accept();
+            return if e.runs { self.submit() } else { Submit::Done };
+        }
+        self.submit()
     }
 
     /// Entrée : la ligne part dans l'historique et à l'écran, puis est analysée.
@@ -577,6 +901,11 @@ impl Console {
             }
             Parsed::Show(lines) => {
                 self.print(lines);
+                Submit::Done
+            }
+            Parsed::Incomplete(path) => {
+                self.print([Line::warn(t!("console-incomplete"))]);
+                self.input = TextInput::new(format!("{} ", path.join(" ")).trim_start());
                 Submit::Done
             }
             Parsed::Run(cmd) if commands::class(&cmd) == commands::Class::Terminal => Submit::Terminal(cmd),
@@ -648,8 +977,12 @@ mod tests {
         }
     }
 
-    fn names(list: &[Candidate]) -> Vec<&str> {
-        list.iter().map(|(n, _)| n.as_str()).collect()
+    fn names(list: &[Entry]) -> Vec<&str> {
+        list.iter().map(|e| e.insert.as_str()).collect()
+    }
+
+    fn list(before: &str) -> Vec<Entry> {
+        entries(before, &dynamic(), &History::default()).1
     }
 
     #[test]
@@ -726,67 +1059,151 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_follow_the_command_tree() {
+    fn every_command_is_listed_then_the_list_narrows() {
         crate::i18n::set(crate::i18n::Lang::En);
-        let d = dynamic();
-        let (start, first) = suggest("", &d);
-        assert_eq!(start, 0);
-        let first = names(&first);
-        assert!(first.contains(&"status") && first.contains(&"help") && first.contains(&"clear"), "{first:?}");
-        assert!(!first.contains(&"completions") && !first.contains(&"ui"), "{first:?}");
-        assert_eq!(names(&suggest("con", &d).1), ["config"]);
-        let (start, sub) = suggest("config ", &d);
-        assert_eq!(start, 7);
-        assert!(names(&sub).contains(&"reset") && names(&sub).contains(&"channel"), "{sub:?}");
-        assert!(sub.iter().all(|(_, help)| !help.is_empty()), "each suggestion is explained");
-        let actions = names(&suggest("action ", &d).1).join(" ");
-        assert!(actions.contains("focus_app") && actions.contains("back_to_game"), "{actions}");
-        assert_eq!(names(&suggest("action focus_app ", &d).1), ["Discord", "My App"], "apps from the configuration");
-        assert_eq!(names(&suggest("action focus_app \"My", &d).1), ["My App"], "inside a quote");
-        assert_eq!(names(&suggest("cds sta", &d).1), ["status", "start"], "order of the definition");
-        assert!(names(&suggest("help con", &d).1) == ["config"]);
-        assert!(suggest("logs -", &d).1.iter().any(|(n, _)| n == "--follow"));
+        let all = list("");
+        let n = names(&all);
+        for name in ["status", "start", "stop", "restart", "check", "logs", "report", "config", "update", "action", "help", "clear"] {
+            assert!(n.contains(&name), "{name} listed with nothing typed: {n:?}");
+        }
+        assert!(!n.contains(&"completions") && !n.contains(&"ui"), "{n:?}");
+        let groups: Vec<Group> = all.iter().map(|e| e.group).collect();
+        assert!(groups.windows(2).all(|w| w[0] <= w[1]), "grouped: {groups:?}");
+        // La forme dit s'il y a des paramètres ou des sous-commandes.
+        let form = |name: &str| all.iter().find(|e| e.insert == name).unwrap().form.clone();
+        assert_eq!(form("logs"), "logs [-f] [-n N]");
+        assert_eq!(form("config"), "config ›");
+        assert_eq!(form("action"), "action <action> [app|number]");
+        assert_eq!(form("status"), "status");
+        // En tapant : la liste se réduit ; l'explication compte aussi (« journal » n'existe
+        // pas, « gestures » est dans l'explication de logs).
+        assert_eq!(names(&list("con")), ["config"]);
+        assert_eq!(names(&list("sta")), ["status", "start", "restart"], "starts with, then contains");
+        assert_eq!(names(&list("gestures"))[0], "logs", "found in the explanation");
+        assert!(list("zzz").is_empty());
     }
 
     #[test]
-    fn tab_completes_then_cycles() {
+    fn next_words_follow_the_command_tree() {
+        crate::i18n::set(crate::i18n::Lang::En);
+        let (start, sub) = entries("config ", &dynamic(), &History::default());
+        assert_eq!(start, 7);
+        assert_eq!(names(&sub), ["path", "show", "reset", "updates", "channel"]);
+        assert!(sub.iter().all(|e| !e.help.is_empty()), "each suggestion is explained");
+        let reset = sub.iter().find(|e| e.insert == "reset").unwrap();
+        assert_eq!(reset.form, "reset [-y]");
+        let actions = names(&list("action ")).join(" ");
+        assert!(actions.contains("focus_app") && actions.contains("back_to_game"), "{actions}");
+        assert_eq!(names(&list("action focus_app ")), ["Discord", "My App"], "apps from the configuration");
+        assert_eq!(names(&list("action focus_app \"My")), ["My App"], "inside a quote");
+        assert_eq!(names(&list("logs ")), ["--follow", "--lines"], "options of the command");
+        assert_eq!(names(&list("logs -f ")), ["--lines"], "options already typed are not offered again");
+        assert!(list("logs -n ").is_empty(), "a value is being typed");
+        assert_eq!(names(&list("cds sta"))[0], "status", "a leading cds is ignored");
+        assert_eq!(names(&list("help con")), ["config"]);
+        // Entrée fait-elle quelque chose une fois la proposition prise ?
+        let runs = |before: &str, name: &str| list(before).iter().find(|e| e.insert == name).unwrap().runs;
+        assert!(runs("", "status") && runs("", "logs") && runs("", "help"));
+        assert!(!runs("", "config") && !runs("", "action"), "they need more");
+        assert!(runs("config ", "show") && runs("action ", "next_workspace") && !runs("action ", "focus_app"));
+    }
+
+    #[test]
+    fn recent_commands_come_first() {
+        crate::i18n::set(crate::i18n::Lang::En);
+        let mut h = History::default();
+        for l in ["status", "config show", "logs -f", "config show"] {
+            h.push(l);
+        }
+        let (_, all) = entries("", &dynamic(), &h);
+        let recent: Vec<&str> = all.iter().filter(|e| e.group == Group::Recent).map(|e| e.insert.as_str()).collect();
+        assert_eq!(recent, ["config show", "logs -f", "status"], "most recent first, no duplicate");
+        assert!(all[0].whole_line && all[0].runs);
+        let (_, conf) = entries("con", &dynamic(), &h);
+        assert_eq!(names(&conf), ["config show", "config"], "recent matches too");
+    }
+
+    #[test]
+    fn grey_text_is_exactly_what_tab_adds() {
+        crate::i18n::set(crate::i18n::Lang::En);
+        let mut c = Console::new(None, dynamic());
+        assert_eq!(c.ghost().as_deref(), Some("status"), "empty line: the first command, in grey");
+        c.accept();
+        assert_eq!(c.input.text, "status ");
+        c.input = TextInput::new("lo");
+        c.refresh();
+        assert_eq!(c.ghost().as_deref(), Some("gs"));
+        c.accept();
+        assert_eq!(c.input.text, "logs ");
+        c.input = TextInput::new("action focus_app My");
+        c.refresh();
+        assert_eq!(c.ghost().as_deref(), Some(" App"), "{:?}", c.ghost());
+        c.accept();
+        assert_eq!(c.input.text, "action focus_app \"My App\" ", "quoted when needed");
+        c.input = TextInput::new("config ");
+        c.refresh();
+        c.select(true);
+        assert_eq!(c.selected().unwrap().insert, "show");
+        c.accept();
+        assert_eq!(c.input.text, "config show ");
+    }
+
+    #[test]
+    fn enter_runs_or_goes_to_the_next_step() {
         crate::i18n::set(crate::i18n::Lang::En);
         let mut c = Console::new(None, dynamic());
         c.input = TextInput::new("con");
         c.refresh();
-        c.tab();
-        assert_eq!(c.input.text, "config ", "single choice: taken, with a space");
-        c.dynamic.apps = vec!["Discord".into(), "Discovery".into()];
-        c.input = TextInput::new("action focus_app D");
+        assert_eq!(c.enter(), Submit::Done, "config needs more: nothing runs");
+        assert_eq!(c.input.text, "config ", "and its subcommands are listed");
+        assert_eq!(names(&c.entries), ["path", "show", "reset", "updates", "channel"]);
+        c.select(true);
+        assert_eq!(c.enter(), Submit::Run(Cmd::Config { command: crate::cli::ConfigCmd::Show }), "Enter on show runs it");
+        c.input = TextInput::new("status");
         c.refresh();
-        c.tab();
-        assert_eq!(c.input.text, "action focus_app Disco", "common start first");
-        c.tab();
-        assert_eq!(c.input.text, "action focus_app Discord", "then each choice in turn");
-        c.tab();
-        assert_eq!(c.input.text, "action focus_app Discovery");
-        c.dynamic = dynamic();
-        c.input = TextInput::new("action focus_app My");
+        assert_eq!(c.enter(), Submit::Run(Cmd::Status), "a typed command runs");
+        c.input = TextInput::new("lo");
         c.refresh();
-        c.tab();
-        assert_eq!(c.input.text, "action focus_app \"My App\" ", "quoted when needed");
+        assert!(matches!(c.enter(), Submit::Run(Cmd::Logs { .. })), "Enter takes the suggestion and runs it");
+        c.input = TextInput::new("action");
+        c.refresh();
+        assert_eq!(c.submit(), Submit::Done);
+        assert!(c.output.last().unwrap().text().contains("Not finished"), "unfinished: explained, not an error");
+        assert_eq!(c.input.text, "action ", "kept to finish it");
     }
 
     #[test]
-    fn history_up_down_bound_and_file() {
+    fn details_show_parameters_values_and_what_it_changes() {
+        crate::i18n::set(crate::i18n::Lang::En);
+        let text = |path: &[&str]| -> String {
+            details(&path.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &dynamic()).iter().map(|l| l.text() + "\n").collect()
+        };
+        let logs = text(&["logs"]);
+        assert!(logs.contains("logs [-f] [-n N]") && logs.contains("--follow") && logs.contains("default 40"), "{logs}");
+        assert!(!logs.contains("false"), "no default shown for a simple flag\n{logs}");
+        assert!(logs.contains("Only reads"), "{logs}");
+        let action = text(&["action"]);
+        assert!(
+            action.contains("<action>") && action.contains("required") && action.contains("[app|number]") && action.contains("optional"),
+            "{action}"
+        );
+        assert!(action.contains("next_workspace") || cfg!(windows), "accepted values listed\n{action}");
+        assert!(action.contains("Acts on"), "{action}");
+        assert!(action.contains("Example:") && action.contains("action focus_app Discord"), "examples from the CLI help\n{action}");
+        let config = text(&["config"]);
+        assert!(config.contains("Choose:") && config.contains("reset"), "{config}");
+        assert!(text(&["config", "reset"]).contains("Hard to undo"));
+        assert!(text(&["update"]).contains("terminal"));
+        assert!(text(&["help"]).contains("help ["));
+    }
+
+    #[test]
+    fn history_is_bounded_and_kept() {
         let mut h = History::default();
-        for l in ["status", "status", "", "logs", "config path"] {
+        for l in ["status", "status", "", "logs"] {
             h.push(l);
         }
-        assert_eq!(h.entries, ["status", "logs", "config path"], "no empty line, no repeat in a row");
-        assert_eq!(h.up("draft").as_deref(), Some("config path"));
-        assert_eq!(h.up("").as_deref(), Some("logs"));
-        assert_eq!(h.up("").as_deref(), Some("status"));
-        assert_eq!(h.up("").as_deref(), Some("status"), "stays on the oldest");
-        assert_eq!(h.down().as_deref(), Some("logs"));
-        assert_eq!(h.down().as_deref(), Some("config path"));
-        assert_eq!(h.down().as_deref(), Some("draft"), "back to what was being typed");
-        assert_eq!(h.down(), None);
+        assert_eq!(h.entries, ["status", "logs"], "no empty line, no repeat in a row");
         for i in 0..MAX_HISTORY + 20 {
             h.push(&format!("c{i}"));
         }

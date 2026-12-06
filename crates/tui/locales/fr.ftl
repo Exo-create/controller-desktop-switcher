@@ -71,7 +71,7 @@ setting-updates-more = Nouvelle version = nouveau commit sur main, récupéré p
 setting-double-click-more = Augmentez si des doubles appuis sont manqués ; baissez si un appui simple sur le même bouton paraît lent.
 setting-emergency-more = Assez long pour ne pas arriver par accident en jeu.
 setting-emergency-enabled-more = Pratique si un raccourci gêne un jeu : maintenez le combo, jouez, maintenez-le à nouveau.
-setting-emergency-buttons-more = Choisissez deux boutons que vos jeux maintiennent rarement ensemble. Autre paire : config.toml ([emergency] buttons).
+setting-emergency-buttons-more = Deux boutons que vos jeux maintiennent rarement ensemble. « Autres boutons… » : appuyez sur ceux de votre choix.
 setting-emergency-notify-more = Linux : affichée par votre démon de notifications (notify-send ; Omarchy l'a). Windows : notification de la barre des tâches.
 setting-cooldown-more = 0 supprime la pause.
 setting-rate-limit-more = Protège d'un bouton bloqué ou d'une boucle. Maintenez le combo d'urgence pour rétablir les raccourcis.
@@ -493,14 +493,14 @@ cli-examples-linux =
     cds                          ouvrir la fenêtre des réglages
     cds status                   le service tourne-t-il ? quelles manettes ?
     cds action next_workspace    tester un changement de bureau sans la manette
-    cds action focus_app Discord mettre Discord au premier plan maintenant
+    cds action focus_app Discord  mettre Discord au premier plan maintenant
     cds logs -f                  suivre ce que fait le service
     cds update                   installer la dernière version (mot de passe demandé une fois)
     cds config updates ask       être prévenu des nouvelles versions à l'ouverture de cds
 cli-examples-windows =
     cds                          ouvrir la fenêtre des réglages
     cds status                   le service tourne-t-il ? quelles manettes ?
-    cds action focus_app Discord mettre Discord au premier plan maintenant
+    cds action focus_app Discord  mettre Discord au premier plan maintenant
     cds update                   installer la dernière version
     cds config updates auto      mettre à jour à chaque ouverture de session (en silence)
     cds report -o report.txt     rapport de diagnostic à partager
@@ -623,8 +623,8 @@ choice-emergency-off = Pas de combo : les raccourcis restent actifs, les boutons
 choice-emergency-view-menu = Les deux petits boutons du milieu (par défaut).
 choice-emergency-sticks = Appuyer sur les deux sticks.
 choice-emergency-bumpers = Les deux gâchettes hautes.
-choice-emergency-other = Autre
-choice-emergency-other-text = La paire du fichier config.toml est gardée.
+choice-emergency-other = Autres boutons…
+choice-emergency-other-text = Appuyez sur les deux boutons voulus sur la manette.
 choice-emergency-notify-on = Une notification confirme chaque changement.
 choice-emergency-notify-off = Pas de notification ; le changement est dans le journal.
 
@@ -637,19 +637,19 @@ console-unclosed-quote = Une guillemet n'est pas refermée : ajoutez le " ou le 
 console-hidden = « { $command } » n'a de sens que dans un terminal : lancez-y cds { $command }.
 console-error-hint = Tapez help, help <commande>, ou ? pendant la saisie.
 console-help-title = Commandes (à taper sans cds) :
-console-help-footer = Tab complète · ↑/↓ commandes précédentes · ? aide sur ce que vous tapez · Échap retour
+console-help-footer = ↑/↓ choisir · Tab compléter · Entrée exécuter · ? aide sur ce que vous tapez · Échap quitter la ligne
 console-help-unknown = Commande inconnue « { $command } ».
 console-job-lost = La commande s'est arrêtée sans réponse.
 console-busy = Une commande tourne encore : attendez-la, ou appuyez sur Échap pour l'arrêter.
 console-exit-code = Terminé avec le code { $code }.
 tab-console = Console
-console-welcome = Tapez une commande de cds, sans « cds » : help les liste, Tab complète, ? explique ce que vous tapez.
+console-welcome = Les résultats s'affichent ici. Choisissez une commande dans la liste ci-dessous (↑/↓ puis Entrée), ou tapez-la : la liste se réduit pendant la saisie.
 console-scrolled = { $n } lignes plus bas (PgDn)
 console-more-suggestions = …et { $n } de plus
 console-running = { $command } en cours…
 console-running-stop = { $command } en cours… Échap l'arrête
 console-input-title = Commande
-console-placeholder = help
+console-placeholder = tapez une commande, ou choisissez-en une ci-dessous
 console-cannot-stop = Cette commande change quelque chose : elle ne s'arrête pas en route. Attendez-la.
 console-not-run = Non exécutée.
 question-run-command = Exécuter « { $command } » ? C'est difficile à annuler.
@@ -657,15 +657,13 @@ dialog-run-title = Exécuter
 hint-stop = arrêter
 hint-run = exécuter
 hint-complete = compléter
-hint-history = historique
 hint-back = retour
 hint-clear = effacer
-help-console-enter = exécuter la commande (sans « cds »)
-help-console-tab = compléter le mot ; à nouveau : la suggestion suivante
-help-console-history = commandes précédentes / suivantes (gardées d'une session à l'autre)
+help-console-enter = exécuter la commande ; sur une commande pas finie, prendre la proposition et montrer la suite
+help-console-tab = prendre la proposition en surbrillance (le texte gris)
 help-console-question = aide de la commande en cours de saisie (help, help <commande> aussi)
 help-console-scroll = faire défiler la sortie
-help-console-esc = arrêter une commande qui ne fait que lire ; vider la ligne ; revenir à l'onglet d'avant
+help-console-esc = arrêter une commande qui ne fait que lire ; vider la ligne ; quitter la ligne (Tab et 1-5 changent à nouveau d'onglet)
 help-console-note = Seules les commandes de cds s'exécutent ici, avec les mêmes règles qu'en ligne de commande. L'installation d'une mise à jour passe par le terminal (elle demande votre mot de passe).
 console-press-enter = Appuyez sur Entrée pour revenir à cds.
 about-tools = Outils (ils s'exécutent dans la Console)
@@ -679,3 +677,44 @@ hint-test = tester
 help-shortcuts-t = tester le raccourci choisi maintenant (son action s'exécute, comme avec la manette)
 help-settings-tools = dans About : les outils (vérifier, mises à jour, rapport, journal, configuration)
 notice-testing = Test : { $command }
+console-group-recent = Récentes
+console-group-service = Service
+console-group-diagnostics = Diagnostic
+console-group-configuration = Configuration
+console-group-updates = Mises à jour
+console-group-actions = Actions
+console-group-console = Console
+console-group-next = Suite
+console-recent = utilisée récemment
+console-arg-command = commande
+console-commands = Commandes
+console-suggestions = Propositions
+console-details = Détail
+console-detail-empty = Choisissez une commande pour voir ce qu'elle fait.
+console-detail-choose = Au choix :
+console-detail-parameters = Paramètres :
+console-detail-required = obligatoire
+console-detail-optional = facultatif
+console-detail-values = valeurs :
+console-detail-options = Options :
+console-detail-default = par défaut
+console-detail-example = Exemple :
+console-class-read = Lecture seule : ne change rien (Échap l'arrête).
+console-class-config = Change un réglage.
+console-class-act = Agit sur le service ou le bureau.
+console-class-destructive = Difficile à annuler : demande confirmation.
+console-class-terminal = S'exécute dans le terminal (votre mot de passe est demandé).
+console-incomplete = Pas finie : choisissez la suite dans la liste.
+console-input-unfocused = Appuyez sur Entrée (ou cliquez ici) pour taper une commande
+hint-type-command = taper une commande
+hint-scroll = défiler
+hint-leave-line = quitter la ligne
+help-console-focus = donner le focus à la ligne de commande (depuis tout onglet : « : »)
+help-console-choose = choisir dans la liste (toutes les commandes, les récentes d'abord ; elle se réduit en tapant)
+wizard-emergency-title = Boutons de l'arrêt d'urgence
+wizard-emergency-first = Appuyez sur le PREMIER bouton de l'arrêt d'urgence sur votre manette.
+wizard-emergency-first-was = Premier bouton :
+wizard-emergency-second = Appuyez maintenant sur le DEUXIÈME bouton.
+wizard-emergency-note = Les raccourcis sont en pause pendant le choix. Échap annule.
+notice-emergency-buttons = Arrêt d'urgence : maintenez { $pair }.
+notice-equivalent = (Console : { $command })

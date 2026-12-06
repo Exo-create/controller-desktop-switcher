@@ -73,7 +73,7 @@ setting-updates-more = New versions are new commits on main, fetched with git in
 setting-double-click-more = Raise it if double clicks are missed. Lower it if a single press on the same button feels slow.
 setting-emergency-more = Long enough not to happen by accident in a game.
 setting-emergency-enabled-more = Handy when a shortcut gets in the way of a game: hold the combo, play, hold it again.
-setting-emergency-buttons-more = Pick two buttons your games rarely hold together. Another pair can be set in config.toml ([emergency] buttons).
+setting-emergency-buttons-more = Pick two buttons your games rarely hold together. "Other buttons…" lets you press any two on the controller.
 setting-emergency-notify-more = Linux: shown by your notification daemon (notify-send; Omarchy has it). Windows: a notification from the taskbar.
 setting-cooldown-more = 0 turns the pause off.
 setting-rate-limit-more = Protects against a stuck button or a loop. Hold the emergency combo to turn shortcuts back on.
@@ -494,14 +494,14 @@ cli-examples-linux =
     cds                          open the settings window
     cds status                   is the service running? which controllers?
     cds action next_workspace    test a workspace switch without the controller
-    cds action focus_app Discord bring Discord to the front now
+    cds action focus_app Discord  bring Discord to the front now
     cds logs -f                  follow what the service does
     cds update                   install the latest version (asks your password once)
     cds config updates ask       be asked about new versions when cds opens
 cli-examples-windows =
     cds                          open the settings window
     cds status                   is the service running? which controllers?
-    cds action focus_app Discord bring Discord to the front now
+    cds action focus_app Discord  bring Discord to the front now
     cds update                   install the latest version
     cds config updates auto      update automatically at every sign-in (silent)
     cds report -o report.txt     diagnostic report to share
@@ -624,8 +624,8 @@ choice-emergency-off = No combo: shortcuts stay on, the buttons are free.
 choice-emergency-view-menu = The two small buttons in the middle (default).
 choice-emergency-sticks = Press both sticks.
 choice-emergency-bumpers = Both bumpers.
-choice-emergency-other = Other
-choice-emergency-other-text = The pair set in config.toml is kept.
+choice-emergency-other = Other buttons…
+choice-emergency-other-text = Press the two buttons you want on your controller.
 choice-emergency-notify-on = A notification confirms each change.
 choice-emergency-notify-off = No notification; the change is in the activity log.
 
@@ -638,19 +638,19 @@ console-unclosed-quote = A quote is not closed: add the missing " or '.
 console-hidden = "{ $command }" only makes sense in a terminal: run cds { $command } there.
 console-error-hint = Type help, help <command>, or ? while typing.
 console-help-title = Commands (type them without cds):
-console-help-footer = Tab completes · ↑/↓ previous commands · ? help for what you are typing · Esc back
+console-help-footer = ↑/↓ choose · Tab completes · Enter runs · ? help for what you are typing · Esc leaves the line
 console-help-unknown = Unknown command "{ $command }".
 console-job-lost = The command stopped without an answer.
 console-busy = A command is still running: wait for it, or press Esc to stop it.
 console-exit-code = Finished with code { $code }.
 tab-console = Console
-console-welcome = Type a cds command, without "cds": help lists them, Tab completes, ? explains what you are typing.
+console-welcome = Results appear here. Choose a command in the list below (↑/↓ then Enter), or type it: the list narrows as you type.
 console-scrolled = { $n } lines below (PgDn)
 console-more-suggestions = …and { $n } more
 console-running = Running { $command }…
 console-running-stop = Running { $command }… Esc stops it
 console-input-title = Command
-console-placeholder = help
+console-placeholder = type a command, or choose one below
 console-cannot-stop = This command changes something: it cannot be stopped half-way. Wait for it.
 console-not-run = Not run.
 question-run-command = Run "{ $command }"? It is hard to undo.
@@ -658,15 +658,13 @@ dialog-run-title = Run
 hint-stop = stop
 hint-run = run
 hint-complete = complete
-hint-history = history
 hint-back = back
 hint-clear = clear
-help-console-enter = run the command (without "cds")
-help-console-tab = complete the word; again: the next suggestion
-help-console-history = previous / next commands (kept between sessions)
+help-console-enter = run the command; on an unfinished one, take the suggestion and show what comes next
+help-console-tab = take the highlighted suggestion (the grey text)
 help-console-question = help for the command being typed (help, help <command> also work)
 help-console-scroll = scroll the output
-help-console-esc = stop a command that only reads; empty the line; back to the previous tab
+help-console-esc = stop a command that only reads; empty the line; leave the line (Tab and 1-5 change tab again)
 help-console-note = Only cds commands run here, with the same rules as the command line. The update install opens the terminal (it asks your password).
 console-press-enter = Press Enter to go back to cds.
 about-tools = Tools (they run in the Console)
@@ -680,3 +678,44 @@ hint-test = test
 help-shortcuts-t = test the selected shortcut now (its action runs, as with the controller)
 help-settings-tools = in About: the tools (check, updates, report, log, configuration)
 notice-testing = Testing: { $command }
+console-group-recent = Recent
+console-group-service = Service
+console-group-diagnostics = Diagnostics
+console-group-configuration = Configuration
+console-group-updates = Updates
+console-group-actions = Actions
+console-group-console = Console
+console-group-next = Next
+console-recent = used recently
+console-arg-command = command
+console-commands = Commands
+console-suggestions = Suggestions
+console-details = Details
+console-detail-empty = Choose a command to see what it does.
+console-detail-choose = Choose:
+console-detail-parameters = Parameters:
+console-detail-required = required
+console-detail-optional = optional
+console-detail-values = values:
+console-detail-options = Options:
+console-detail-default = default
+console-detail-example = Example:
+console-class-read = Only reads: changes nothing (Esc stops it).
+console-class-config = Changes a setting.
+console-class-act = Acts on the service or the desktop.
+console-class-destructive = Hard to undo: asks first.
+console-class-terminal = Runs in the terminal (your password is asked).
+console-incomplete = Not finished: choose what comes next in the list.
+console-input-unfocused = Press Enter (or click here) to type a command
+hint-type-command = type a command
+hint-scroll = scroll
+hint-leave-line = leave the line
+help-console-focus = give the command line the focus (from any tab: ":")
+help-console-choose = choose in the list (all commands, recent ones first; it narrows as you type)
+wizard-emergency-title = Emergency switch buttons
+wizard-emergency-first = Press the FIRST button of the emergency switch on your controller.
+wizard-emergency-first-was = First button:
+wizard-emergency-second = Now press the SECOND button.
+wizard-emergency-note = Shortcuts are paused while you choose. Esc cancels.
+notice-emergency-buttons = Emergency switch: hold { $pair }.
+notice-equivalent = (Console: { $command })

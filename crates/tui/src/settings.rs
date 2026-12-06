@@ -493,7 +493,7 @@ mod tests {
         cfg.emergency = (Target::Key(0x130), Target::Key(0x131));
         assert_eq!(Setting::EmergencyButtons.choice_index(&cfg), 3);
         Setting::EmergencyButtons.choose(&mut cfg, 3);
-        assert_eq!(cfg.emergency, (Target::Key(0x130), Target::Key(0x131)), "Other keeps the file's pair");
+        assert_eq!(cfg.emergency, (Target::Key(0x130), Target::Key(0x131)), "« Other buttons… » is not a value: the pair stays");
         cfg.emergency = (Target::Key(0x13b), Target::Key(0x13a));
         assert_eq!(Setting::EmergencyButtons.choice_index(&cfg), 0, "order does not matter");
         Setting::EmergencyEnabled.adjust(&mut cfg, 1);

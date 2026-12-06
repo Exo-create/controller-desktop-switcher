@@ -53,14 +53,17 @@ Actions available: next / previous / last / numbered workspace (Hyprland only), 
 
 ### Console
 
-The fifth tab, also opened from any tab with `:`. It runs **cds commands**, the same ones as the command line, typed without `cds` (`status`, `config show`, `logs -f`…). It is not a system shell: nothing else can run from it.
+The fifth tab runs **cds commands**, the same ones as the command line, typed without `cds`. It is not a system shell: nothing else can run from it. You do not need to know any command:
 
-- As you type, the possible next words appear with a short explanation (only what works on this system; your apps for `action focus_app`). `Tab` completes the word; pressing it again goes through the suggestions. A click takes a suggestion.
-- `Enter` runs the line. Its output appears above, coloured like in the terminal; the window keeps working meanwhile. A command that only reads (`logs -f`, `check`, `report`…) stops with `Esc` or `Ctrl+C`; a command that changes something (start, restart, an action) is never stopped half-way.
-- `↑` / `↓` bring back previous commands, kept between sessions (200 at most). `PgUp` / `PgDn` or the wheel scroll the output.
-- `help` lists the commands, `help <command>` explains one, and `?` explains the command you are typing. A typo gets a suggestion ("did you mean status?").
-- `config reset` asks before running, like `R` in Settings. Installing an update (`update`) needs your password: cds steps aside, the update runs in the terminal, then the new version of cds opens. `ui` and `completions` only make sense in a terminal and are not offered.
-- `Esc` empties the line, then goes back to the tab you came from.
+- **The list shows every command**, grouped (Service, Diagnostics, Configuration, Updates, Actions), with the ones you used recently at the top. Each line shows the command's form: `logs [-f] [-n N]` (optional parameters in brackets), `action <action> [app|number]` (`<…>` is required), `config ›` (it has subcommands).
+- **The Details panel** explains the highlighted command: what it does, its parameters (required or optional) and the values they accept, its options with their defaults, whether it only reads, changes a setting, acts on the service or desktop, or is hard to undo, and an example.
+- **Focus.** Arriving with `5`, `Tab` or the arrows, the tab behaves like the others (digits, `Tab`, `←`/`→` change tab; `PgUp`/`PgDn` scroll the results). `Enter` (or `i`, or a click on the command line) gives the command line the focus; `:` from any tab opens the Console ready to type. `Esc` empties the line, then gives the focus back.
+- **While typing**, the list narrows: names starting with what you typed first, then names containing it, then commands whose explanation contains a word starting with it (`gestures` finds `logs`). The grey text after the cursor is exactly what `Tab` (or `→` at the end of the line) will add. `↑`/`↓` choose in the list; a click takes a suggestion, a double click runs it.
+- **Enter** runs a complete command. On an unfinished one it takes the highlighted suggestion and runs it if that completes the command; otherwise it shows what comes next (`config` → its subcommands, `action focus_app` → your apps). So arrows and `Enter` are enough.
+- Results appear above, coloured like in the terminal; the window keeps working meanwhile. A command that only reads (`logs -f`, `check`, `report`…) stops with `Esc` or `Ctrl+C`; a command that changes something is never stopped half-way.
+- `help`, `help <command>` and `?` (help for what you are typing) also work. `config reset` asks before running. Installing an update (`update`) needs your password: cds steps aside, the update runs in the terminal, then the new cds opens. `ui` and `completions` only make sense in a terminal and are not offered.
+
+Menus and console teach each other: the tools in Settings → About run their command in the Console, and actions done in a menu say which command does the same (for example "Service restarted. (Console: restart)").
 
 Every feature of the command line is also reachable without typing: Dashboard (service), Settings (everything in the configuration, and in **About** the tools below), Shortcuts (`t` tests a shortcut).
 
@@ -124,7 +127,7 @@ Settings are grouped in sections. Only the settings that work on your system are
 | | Automatic updates | Off · Ask · Auto, see [Updates](#updates) |
 | Controller | Double-click speed | 150 to 600 ms |
 | Emergency switch | Enabled | On (hold the combo to turn every shortcut off, then back on) · Off |
-| | Buttons | View + Menu · L3 + R3 · LB + RB · Other (a pair set in `config.toml`, `[emergency] buttons`) |
+| | Buttons | View + Menu · L3 + R3 · LB + RB · Other buttons… (press any two buttons on your controller) |
 | | Hold time | 1 to 10 s |
 | | Notification | On (a desktop notification confirms each change) · Off. Linux: shown by your notification daemon through `notify-send` (Omarchy has it); Windows: a notification from the taskbar |
 | Behavior | Pause between actions | 0 to 3000 ms, so one burst of presses acts only once |

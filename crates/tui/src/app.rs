@@ -214,6 +214,12 @@ pub fn dynamic_for(cfg: &Config) -> crate::complete::Dynamic {
     }
 }
 
+/// Message d'une action faite dans un menu, avec la commande qui fait la même chose dans la
+/// Console : les deux façons de faire se découvrent l'une par l'autre.
+pub fn with_command(text: &str, command: &str) -> String {
+    format!("{text} {}", t!("notice-equivalent", command = command))
+}
+
 /// Outil de Settings → About : une touche, un libellé, et la ligne de commande qu'il exécute
 /// dans la console (la même que l'on taperait : un seul chemin, et la commande s'apprend).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,6 +287,10 @@ pub enum Wizard {
     Number {
         gesture: GestureSpec,
         digits: String,
+    },
+    /// Arrêt d'urgence : attente des deux boutons sur la manette (`first` : le premier reçu).
+    Emergency {
+        first: Option<Target>,
     },
     /// Choix de l'application à afficher.
     App {
@@ -629,7 +639,9 @@ impl App {
             return vec![("←/→", t!("hint-choose")), ("Enter", t!("hint-confirm")), ("Esc", t!("hint-cancel"))];
         }
         match &self.wizard {
-            Some(Wizard::Button | Wizard::Hold { .. }) => return vec![("controller", t!("hint-press-button")), ("Esc", t!("hint-cancel"))],
+            Some(Wizard::Button | Wizard::Hold { .. } | Wizard::Emergency { .. }) => {
+                return vec![("controller", t!("hint-press-button")), ("Esc", t!("hint-cancel"))]
+            }
             Some(Wizard::Number { .. }) => {
                 return vec![("0-9", t!("hint-type")), ("Enter", t!("hint-confirm")), ("Esc", t!("hint-cancel"))]
             }
@@ -696,13 +708,18 @@ impl App {
             Tab::Console => match &self.console.job {
                 Some(job) if job.cancellable => keys.push(("Esc", t!("hint-stop"))),
                 Some(_) => {}
+                None if !self.console.focused => {
+                    keys.push(("Enter", t!("hint-type-command")));
+                    keys.push(("PgUp/PgDn", t!("hint-scroll")));
+                }
                 None => {
-                    keys.push(("Enter", t!("hint-run")));
-                    if !self.console.suggestions.is_empty() {
+                    keys.push(("↑/↓", t!("hint-choose")));
+                    if self.console.selected().is_some() {
                         keys.push(("Tab", t!("hint-complete")));
                     }
-                    keys.extend([("↑/↓", t!("hint-history")), ("?", t!("hint-help"))]);
-                    keys.push(("Esc", if self.console.input.text.is_empty() { t!("hint-back") } else { t!("hint-clear") }));
+                    keys.push(("Enter", t!("hint-run")));
+                    keys.push(("?", t!("hint-help")));
+                    keys.push(("Esc", if self.console.input.text.is_empty() { t!("hint-leave-line") } else { t!("hint-clear") }));
                 }
             },
             Tab::Settings => {
@@ -733,7 +750,11 @@ impl App {
     pub fn typing(&self) -> bool {
         matches!(self.app_form, Some(AppForm::Edit { .. }))
             || matches!(self.wizard, Some(Wizard::Number { .. }))
-            || (self.tab == Tab::Console && self.confirm.is_none() && self.wizard.is_none() && self.app_form.is_none())
+            || (self.tab == Tab::Console
+                && self.console.focused
+                && self.confirm.is_none()
+                && self.wizard.is_none()
+                && self.app_form.is_none())
     }
 
     /// Quitter, demandé avec q (ou Ctrl+C) : on ferme tout de suite, sans « êtes-vous sûr ? ».
@@ -775,8 +796,26 @@ impl App {
                     self.gesture_chosen(GestureSpec::Combo { hold: target, button });
                 }
             }
+            Some(Wizard::Emergency { first: None }) => self.wizard = Some(Wizard::Emergency { first: Some(target) }),
+            Some(Wizard::Emergency { first: Some(first) }) => {
+                if target == first {
+                    self.notify(Level::Warning, t!("notice-hold-must-differ"));
+                } else {
+                    self.wizard = None;
+                    self.config.emergency = (first, target);
+                    let pair = format!("{} + {}", first.short_name(), target.short_name());
+                    self.notify(Level::Success, t!("notice-emergency-buttons", pair = pair.as_str()));
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Arrêt d'urgence → « Autres boutons… » : les deux boutons se choisissent sur la manette.
+    pub fn pick_emergency_buttons(&mut self) {
+        self.setting_edit = false;
+        self.setting_before = None;
+        self.wizard = Some(Wizard::Emergency { first: None });
     }
 
     // ---- réglages -------------------------------------------------------
@@ -810,7 +849,7 @@ impl App {
             format!("{value} ({name})")
         } else if s == Setting::EmergencyButtons && s.choice_index(&self.config) == crate::settings::EMERGENCY_PAIRS.len() {
             let (x, y) = self.config.emergency;
-            format!("{value} ({} + {})", x.short_name(), y.short_name())
+            format!("{} + {}", x.short_name(), y.short_name())
         } else if s == Setting::Colors && self.config.colors == config::Colors::Auto {
             let chosen = match crate::theme::mode(self.config.colors, self.config.terminal_theme, &self.terminal) {
                 crate::theme::Mode::None => t!("choice-colors-none"),
@@ -840,7 +879,19 @@ impl App {
     }
 
     pub fn adjust_setting(&mut self, delta: i64) {
-        self.current_setting().adjust(&mut self.config, delta);
+        let current = self.current_setting();
+        // « Autres boutons… » n'est pas une valeur : y arriver ouvre le choix sur la manette.
+        if current == Setting::EmergencyButtons {
+            let n = crate::settings::EMERGENCY_PAIRS.len() as i64 + 1;
+            let next = (current.choice_index(&self.config) as i64 + delta).rem_euclid(n) as usize;
+            if next == crate::settings::EMERGENCY_PAIRS.len() {
+                self.pick_emergency_buttons();
+            } else {
+                current.choose(&mut self.config, next);
+            }
+            return;
+        }
+        current.adjust(&mut self.config, delta);
     }
 
     // ---- raccourcis -----------------------------------------------------
@@ -943,7 +994,7 @@ impl App {
             _ => sel,
         };
         match w {
-            Wizard::Button | Wizard::Hold { .. } => {}
+            Wizard::Button | Wizard::Hold { .. } | Wizard::Emergency { .. } => {}
             Wizard::Gesture { button, sel } => {
                 if key == Key::Enter {
                     match sel {
@@ -1441,20 +1492,31 @@ impl App {
                         app.setting_edit = false;
                         app.setting_before = None;
                     }
-                    current.choose(&mut app.config, i);
-                    Effect::None
-                }
-                Click::Tab(tab) => {
-                    if tab == Tab::Console {
-                        app.open_console();
+                    if current == Setting::EmergencyButtons && i == crate::settings::EMERGENCY_PAIRS.len() {
+                        app.pick_emergency_buttons();
                     } else {
-                        app.tab = tab;
+                        current.choose(&mut app.config, i);
                     }
                     Effect::None
                 }
+                Click::Tab(tab) => {
+                    app.tab = tab;
+                    Effect::None
+                }
+                // Un clic prend la proposition, un double clic l'exécute (comme Entrée).
                 Click::Suggestion(i) => {
-                    app.console.apply(i, true);
-                    app.console.refresh();
+                    app.console.focused = true;
+                    app.console.sel = i;
+                    app.console.moved = true;
+                    if double {
+                        app.console_enter()
+                    } else {
+                        app.console.accept();
+                        Effect::None
+                    }
+                }
+                Click::ConsoleInput => {
+                    app.console.focused = true;
                     Effect::None
                 }
                 Click::Check(i) => {
@@ -1499,9 +1561,13 @@ impl App {
         let asked = self.confirm;
         let tab = self.tab;
         let effect = act(self);
-        // Arrivée dans la console, par n'importe quel chemin : Échap ramènera ici.
+        // Arrivée dans la console, par n'importe quel chemin : Échap ramènera ici ; en la
+        // quittant, la ligne de commande perd le focus.
         if self.tab == Tab::Console && tab != Tab::Console {
             self.prev_tab = tab;
+        }
+        if self.tab != Tab::Console {
+            self.console.focused = false;
         }
         if self.config != before {
             self.last_edit = Some(Instant::now());
@@ -1587,7 +1653,7 @@ impl App {
     /// Un bouton de manette est attendu (assistant) : le service doit ignorer les appuis,
     /// sinon un bouton qui a déjà un raccourci le déclencherait pendant le choix.
     pub fn capturing(&self) -> bool {
-        matches!(self.wizard, Some(Wizard::Button | Wizard::Hold { .. }))
+        matches!(self.wizard, Some(Wizard::Button | Wizard::Hold { .. } | Wizard::Emergency { .. }))
     }
 
     /// Appelé à chaque tour de la boucle : enregistre et applique si c'est le moment.
@@ -1655,7 +1721,7 @@ impl App {
             }
             return Effect::None;
         }
-        if self.tab == Tab::Console && self.wizard.is_none() && self.app_form.is_none() {
+        if self.tab == Tab::Console && self.console.focused && self.wizard.is_none() && self.app_form.is_none() {
             return self.console_key(key);
         }
         match key {
@@ -1677,7 +1743,9 @@ impl App {
             Key::Char('2') => self.tab = Tab::Shortcuts,
             Key::Char('3') => self.tab = Tab::Apps,
             Key::Char('4') => self.tab = Tab::Settings,
-            Key::Char('5') | Key::Char(':') => self.open_console(),
+            // 5 : l'onglet, comme les autres chiffres ; « : » : la console, prête à taper.
+            Key::Char('5') => self.tab = Tab::Console,
+            Key::Char(':') => self.open_console(),
             Key::Char('s') if self.dirty() => return Effect::Save,
             Key::Char('s') => self.notify(Level::Info, t!("notice-nothing-to-save")),
             Key::Char('?') => self.help = true,
@@ -1715,7 +1783,23 @@ impl App {
                 _ => {}
             },
             Tab::Apps => self.apps_key(key),
-            Tab::Console => {}
+            // Console sans focus : comme les autres onglets ; Entrée (ou « : », « i ») donne le
+            // focus à la ligne de commande.
+            Tab::Console => match key {
+                Key::Enter | Key::Char('i') => {
+                    self.console.focused = true;
+                    self.console.refresh();
+                }
+                Key::Up | Key::PageUp => {
+                    let c = &mut self.console;
+                    c.scroll = (c.scroll + if key == Key::Up { 1 } else { 10 }).min(c.output.len().saturating_sub(1));
+                }
+                Key::Down | Key::PageDown => {
+                    let c = &mut self.console;
+                    c.scroll = c.scroll.saturating_sub(if key == Key::Down { 1 } else { 10 });
+                }
+                _ => {}
+            },
             Tab::Settings => match key {
                 // Outils de About : leur ligne de commande, exécutée dans la console.
                 Key::Char(c) if self.current_setting() == Setting::About && about_tools().iter().any(|t| t.key == c) => {
@@ -1827,18 +1911,18 @@ impl App {
             Effect::StartStop => {
                 if self.service == ServiceState::Running {
                     match service.stop() {
-                        Ok(()) => self.expect(Expect::Stopped, t!("notice-stopping"), t!("notice-stopped")),
+                        Ok(()) => self.expect(Expect::Stopped, t!("notice-stopping"), &with_command(t!("notice-stopped"), "stop")),
                         Err(e) => self.notify(Level::Error, t!("notice-stop-failed", error = e)),
                     }
                 } else {
                     match service.start() {
-                        Ok(()) => self.expect(Expect::Running, t!("notice-starting"), t!("notice-started")),
+                        Ok(()) => self.expect(Expect::Running, t!("notice-starting"), &with_command(t!("notice-started"), "start")),
                         Err(e) => self.notify(Level::Error, t!("notice-start-failed", error = e)),
                     }
                 }
             }
             Effect::Restart => match service.restart() {
-                Ok(()) => self.expect(Expect::Running, t!("notice-restarting"), t!("notice-restarted")),
+                Ok(()) => self.expect(Expect::Running, t!("notice-restarting"), &with_command(t!("notice-restarted"), "restart")),
                 Err(e) => self.notify(Level::Error, t!("notice-restart-failed", error = e)),
             },
         }
@@ -1847,7 +1931,7 @@ impl App {
     /// Aide de l'onglet en cours : (touche, explication).
     /// Molette : fait défiler la sortie de la console, ailleurs comme ↑ / ↓.
     pub fn on_wheel(&mut self, up: bool) -> Effect {
-        if self.tab == Tab::Console && self.typing() {
+        if self.tab == Tab::Console && self.confirm.is_none() {
             let c = &mut self.console;
             c.scroll = if up { (c.scroll + 3).min(c.output.len().saturating_sub(1)) } else { c.scroll.saturating_sub(3) };
             return Effect::None;
@@ -1861,6 +1945,10 @@ impl App {
             self.prev_tab = self.tab;
             self.tab = Tab::Console;
         }
+        if !self.console.focused {
+            self.console.focused = true;
+            self.console.refresh();
+        }
     }
 
     /// Touche dans la console (aucune fenêtre ouverte).
@@ -1868,10 +1956,12 @@ impl App {
         // Applications à jour pour l'autocomplétion (elles viennent des réglages en cours).
         self.console.dynamic = dynamic_for(&self.config);
         match key {
-            Key::Enter => return self.console_submit(),
-            Key::Tab => self.console.tab(),
-            Key::Up => self.console.history_up(),
-            Key::Down => self.console.history_down(),
+            Key::Enter => return self.console_enter(),
+            Key::Tab => self.console.accept(),
+            // → en fin de ligne : prend la suite grisée (comme Tab).
+            Key::Right if self.console.ghost().is_some() => self.console.accept(),
+            Key::Up => self.console.select(false),
+            Key::Down => self.console.select(true),
             Key::PageUp => self.console.scroll = (self.console.scroll + 10).min(self.console.output.len().saturating_sub(1)),
             Key::PageDown => self.console.scroll = self.console.scroll.saturating_sub(10),
             Key::Char('?') => {
@@ -1892,7 +1982,7 @@ impl App {
     }
 
     /// Échap dans la console : arrête la commande en cours (si c'est sans risque), sinon
-    /// efface la ligne, sinon revient à l'onglet d'avant.
+    /// efface la ligne, sinon rend le focus (Tab et les chiffres changent alors d'onglet).
     fn console_escape(&mut self) {
         if let Some(job) = &self.console.job {
             if !job.cancel() {
@@ -1902,13 +1992,24 @@ impl App {
             self.console.input = TextInput::new("");
             self.console.refresh();
         } else {
-            self.tab = if self.prev_tab == Tab::Console { Tab::Dashboard } else { self.prev_tab };
+            self.console.focused = false;
         }
     }
 
+    /// Entrée dans la ligne de commande (voir `Console::enter`).
+    fn console_enter(&mut self) -> Effect {
+        let submit = self.console.enter();
+        self.handle_submit(submit)
+    }
+
     fn console_submit(&mut self) -> Effect {
+        let submit = self.console.submit();
+        self.handle_submit(submit)
+    }
+
+    fn handle_submit(&mut self, submit: crate::console::Submit) -> Effect {
         use crate::console::Submit;
-        match self.console.submit() {
+        match submit {
             Submit::Done => {}
             Submit::Run(cmd) => self.console_start(cmd),
             Submit::Confirm(cmd) => {
@@ -1987,9 +2088,10 @@ impl App {
                 ("d", t!("help-apps-d")),
             ],
             Tab::Console => vec![
+                ("Enter : i", t!("help-console-focus")),
+                ("↑/↓", t!("help-console-choose")),
+                ("Tab →", t!("help-console-tab")),
                 ("Enter", t!("help-console-enter")),
-                ("Tab", t!("help-console-tab")),
-                ("↑/↓", t!("help-console-history")),
                 ("?", t!("help-console-question")),
                 ("PgUp/PgDn", t!("help-console-scroll")),
                 ("Esc", t!("help-console-esc")),
@@ -2120,16 +2222,18 @@ mod tests {
         let mut direct = crate::output::BufOut::default();
         crate::commands::run(&crate::cli::Cmd::Config { command: crate::cli::ConfigCmd::Path }, &test_ctx().unwrap(), &mut direct).unwrap();
         assert!(text.ends_with(&direct.text()), "console and CLI print the same lines\n{text}\n{}", direct.text());
-        // ↑ rappelle la commande ; q et les chiffres s'écrivent, ils ne quittent ni ne changent d'onglet.
-        a.on_key(Key::Up);
-        assert_eq!(a.console.input.text, "cds config path");
-        a.on_key(Key::Esc);
-        assert!(a.console.input.text.is_empty(), "Esc empties the line first");
+        // La commande revient en tête de liste (récentes) ; Entrée la relance.
+        let first = a.console.entries.first().unwrap();
+        assert_eq!((first.insert.as_str(), first.group), ("cds config path", crate::console::Group::Recent));
+        // q et les chiffres s'écrivent dans la ligne : ils ne quittent ni ne changent d'onglet.
         type_line(&mut a, "q1");
         assert!(!a.quit && a.tab == Tab::Console && a.console.input.text == "q1");
         a.on_key(Key::Esc);
+        assert!(a.console.input.text.is_empty() && a.console.focused, "Esc empties the line first");
         a.on_key(Key::Esc);
-        assert_eq!(a.tab, Tab::Apps, "then goes back to the tab we came from");
+        assert!(!a.console.focused, "then gives the focus back");
+        a.on_key(Key::Char('3'));
+        assert_eq!(a.tab, Tab::Apps, "and the digits switch tabs again");
     }
 
     #[test]
@@ -2431,10 +2535,23 @@ mod tests {
         a.on_key(Key::Right);
         a.on_key(Key::Right);
         assert_eq!(a.tab, Tab::Console, "the console is the fifth tab");
+        assert!(!a.console.focused, "reached with the arrows: the command line has no focus");
         a.on_key(Key::Right);
-        assert_eq!(a.tab, Tab::Console, "in the console the arrows move the cursor");
+        assert_eq!(a.tab, Tab::Dashboard, "so the arrows keep switching tabs");
+        a.on_key(Key::Char('5'));
+        a.on_key(Key::Char('2'));
+        assert_eq!(a.tab, Tab::Shortcuts, "and the digits too");
+        a.on_key(Key::Char('5'));
+        a.on_key(Key::Enter);
+        assert!(a.console.focused, "Enter gives the command line the focus");
+        a.on_key(Key::Right);
+        a.on_key(Key::Char('2'));
+        assert_eq!(a.tab, Tab::Console, "while typing, keys go to the line");
         a.on_key(Key::Esc);
-        assert_eq!(a.tab, Tab::Settings, "Esc goes back where we came from");
+        a.on_key(Key::Esc);
+        assert!(!a.console.focused);
+        a.on_key(Key::Tab);
+        assert_eq!(a.tab, Tab::Dashboard, "Esc gave the focus back: Tab switches tabs again");
     }
 
     #[test]
@@ -2474,12 +2591,12 @@ mod tests {
         let t0 = Instant::now();
         a.on_service_state(svc.state(), t0);
         a.on_service_state(svc.state(), t0 + ms(1600));
-        assert_eq!(a.status(), "Service started.");
+        assert_eq!(a.status(), "Service started. (Console: start)");
         assert_eq!(a.service, ServiceState::Running);
         let e = a.on_key(Key::Char('t'));
         a.perform(e, &svc);
         a.on_service_state(svc.state(), Instant::now());
-        assert_eq!(a.status(), "Service stopped.");
+        assert_eq!(a.status(), "Service stopped. (Console: stop)");
         assert_eq!(*svc.calls.borrow(), vec!["start", "stop"]);
     }
 
@@ -2772,7 +2889,7 @@ mod tests {
     fn emergency_settings_show_the_pair() {
         let mut a = app("emergencypair");
         a.config.emergency = (config::Target::Key(0x130), config::Target::Key(0x131));
-        assert_eq!(a.setting_value(Setting::EmergencyButtons), "Other (A + B)");
+        assert_eq!(a.setting_value(Setting::EmergencyButtons), "A + B", "a pair chosen on the controller shows as itself");
         a.config.emergency_enabled = false;
         assert!(
             a.add_shortcut(
@@ -2782,6 +2899,30 @@ mod tests {
             .is_ok(),
             "the combo is free when the emergency switch is off"
         );
+    }
+
+    #[test]
+    fn other_emergency_buttons_are_pressed_on_the_controller() {
+        let mut a = app("emergencypick");
+        select(&mut a, Setting::EmergencyButtons);
+        a.on_key(Key::Enter); // mode modification
+        a.on_key(Key::Left); // de View + Menu vers « Autres boutons… »
+        assert_eq!(a.wizard, Some(Wizard::Emergency { first: None }), "reachable with the keyboard, opens the choice");
+        assert!(a.capturing(), "shortcuts paused while choosing");
+        assert!(a.footer_keys().contains(&("Esc", "cancel")));
+        a.on_press(Target::Key(0x130), "Xbox");
+        assert_eq!(a.wizard, Some(Wizard::Emergency { first: Some(Target::Key(0x130)) }));
+        a.on_press(Target::Key(0x130), "Xbox");
+        assert!(a.wizard.is_some(), "the same button twice is refused");
+        a.on_press(Target::Key(0x131), "Xbox");
+        assert!(a.wizard.is_none());
+        assert_eq!(a.config.emergency, (Target::Key(0x130), Target::Key(0x131)));
+        assert_eq!(a.setting_value(Setting::EmergencyButtons), "A + B");
+        assert!(a.notice.as_ref().is_some_and(|n| n.text.contains("A + B")));
+        // Un clic sur « Autres boutons… » fait pareil ; Échap annule sans rien changer.
+        a.pick_emergency_buttons();
+        a.on_key(Key::Esc);
+        assert!(a.wizard.is_none() && a.config.emergency == (Target::Key(0x130), Target::Key(0x131)));
     }
 
     #[test]

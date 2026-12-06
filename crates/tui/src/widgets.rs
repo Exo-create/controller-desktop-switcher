@@ -30,8 +30,10 @@ pub enum Click {
     Check(usize),
     /// Onglet (la console garde les chiffres pour la saisie : un clic n'est pas une touche).
     Tab(crate::app::Tab),
-    /// Console : prendre cette suggestion.
+    /// Console : prendre cette proposition (double clic : l'exécuter).
     Suggestion(usize),
+    /// Console : donner le focus à la ligne de commande.
+    ConsoleInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

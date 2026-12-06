@@ -785,14 +785,93 @@ pub fn visible_output(output: &[crate::output::Line], width: usize, height: usiz
     &output[start..end]
 }
 
-/// Onglet Console : sortie des commandes, suggestions, ligne de saisie.
+/// Ligne de commande : le texte, le curseur, puis en gris ce que Tab ajouterait (jamais
+/// un exemple trompeur : le gris est exactement la proposition en surbrillance).
+fn console_input_line(c: &crate::console::Console) -> Line<'static> {
+    let t = th();
+    let cursor = Style::new().add_modifier(Modifier::REVERSED);
+    let mut spans = vec![Span::styled(format!("{} ", g().cursor), t.accent)];
+    let ghost = c.ghost().unwrap_or_default();
+    let before: String = c.input.text.chars().take(c.input.cursor).collect();
+    let at: Option<String> = c.input.text.chars().nth(c.input.cursor).map(String::from);
+    let after: String = c.input.text.chars().skip(c.input.cursor + 1).collect();
+    spans.push(Span::raw(before));
+    match at {
+        Some(ch) => {
+            spans.push(Span::styled(ch, cursor));
+            spans.push(Span::raw(after));
+        }
+        None if ghost.is_empty() && c.input.text.is_empty() => {
+            spans.push(Span::styled(" ", cursor));
+            spans.push(muted(t!("console-placeholder")));
+        }
+        None => {
+            // Curseur posé sur le premier caractère gris.
+            let mut g = ghost.chars();
+            let first = g.next().map(String::from).unwrap_or_else(|| " ".into());
+            spans.push(Span::styled(first, cursor.patch(t.muted)));
+            spans.push(muted(g.collect::<String>()));
+        }
+    }
+    Line::from(spans)
+}
+
+/// Onglet Console : sortie des commandes, liste des commandes (filtrée en tapant) avec le
+/// détail de celle en surbrillance, ligne de commande.
 fn console(f: &mut Frame, app: &App, area: Rect) {
     let t = th();
     let c = &app.console;
-    // Suggestions dès qu'on tape (ligne vide : toute la place pour la sortie ; Tab marche quand même).
-    let shown = if c.job.is_none() && !c.input.text.is_empty() { c.suggestions.len().min(6) } else { 0 };
-    let [out_area, sugg_area, input_area] =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(shown as u16), Constraint::Length(3)]).areas(area);
+    let show_list = c.job.is_none() && !c.entries.is_empty();
+    // Liste : rangées utiles (titres de groupes quand rien n'est tapé) ; elle a la priorité,
+    // la sortie garde au moins 4 lignes.
+    let headings = c.input.text.is_empty();
+    let row_count = if show_list {
+        c.entries.len() + if headings { c.entries.iter().map(|e| e.group).collect::<std::collections::BTreeSet<_>>().len() } else { 0 }
+    } else {
+        0
+    };
+    // Un résultat à lire : la liste n'en prend que la moitié.
+    let room = area.height.saturating_sub(3 + 4);
+    let cap = if c.output.is_empty() { room } else { room / 2 };
+    let list_h = if show_list { (row_count as u16 + 2).min(cap).max(4) } else { 0 };
+    let [out_area, list_area, input_area] =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(list_h), Constraint::Length(3)]).areas(area);
+    let with_detail = list_area.width >= 80;
+    let [list_rect, detail_rect] = if with_detail {
+        Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(list_area)
+    } else {
+        [list_area, Rect::default()]
+    };
+    let list_inner_w = list_rect.width.saturating_sub(2) as usize;
+    let mut rows: Vec<(Option<usize>, Line)> = Vec::new();
+    if show_list {
+        // Colonne des formes : la plus longue, sans dépasser la moitié de la place.
+        let width = (c.entries.iter().map(|e| e.form.chars().count()).max().unwrap_or(0) + 2).min(list_inner_w / 2).max(8);
+        let mut group = None;
+        for (i, e) in c.entries.iter().enumerate() {
+            if headings && group != Some(e.group) {
+                group = Some(e.group);
+                rows.push((None, Line::from(Span::styled(format!(" {}", e.group.title()), t.title))));
+            }
+            let selected = i == c.sel && c.focused;
+            let style = if selected { t.selected } else { Style::new() };
+            let marker = if selected { format!("{} ", g().cursor) } else { "  ".to_string() };
+            // Forme trop longue : coupée avec « … » (le détail la montre en entier).
+            let form: String = if e.form.chars().count() > width.saturating_sub(1) {
+                format!("{}{}", e.form.chars().take(width.saturating_sub(2)).collect::<String>(), g().ellipsis)
+            } else {
+                e.form.clone()
+            };
+            rows.push((
+                Some(i),
+                Line::from(vec![
+                    Span::styled(format!(" {marker}"), t.accent.patch(style)),
+                    Span::styled(format!("{form:<width$}"), t.accent.patch(style)),
+                    Span::styled(e.help.clone(), t.muted.patch(style)),
+                ]),
+            ));
+        }
+    }
 
     // Sortie.
     let out_block = block(t!("tab-console"));
@@ -809,29 +888,37 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
         if c.scroll > 0 { out_block.title_bottom(muted(format!(" {} ", t!("console-scrolled", n = c.scroll)))) } else { out_block };
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(out_block), out_area);
 
-    // Suggestions : valeur et explication ; un clic la prend.
-    if shown > 0 {
-        let width = c.suggestions.iter().take(shown).map(|(v, _)| v.chars().count()).max().unwrap_or(0) + 3;
-        let more = c.suggestions.len() - shown;
-        for (i, (value, help)) in c.suggestions.iter().take(shown).enumerate() {
-            let y = sugg_area.y + i as u16;
-            let last = i + 1 == shown && more > 0;
-            let style = if c.suggest_sel == Some(i) { t.selected } else { Style::new() };
-            let mut spans = vec![
-                Span::raw("  "),
-                Span::styled(format!("{value:<width$}"), t.accent.patch(style)),
-                Span::styled(help.clone(), t.muted.patch(style)),
-            ];
-            if last {
-                spans.push(muted(format!("   {}", t!("console-more-suggestions", n = more))));
+    // Liste et détail côte à côte (le détail disparaît si la place manque).
+    if show_list {
+        let title = if headings { t!("console-commands") } else { t!("console-suggestions") };
+        let list_block = block(title);
+        let inner = list_block.inner(list_rect);
+        f.render_widget(list_block, list_rect);
+        // Défilement : la rangée en surbrillance reste visible.
+        let sel_row = rows.iter().position(|(i, _)| *i == Some(c.sel)).unwrap_or(0);
+        let h = inner.height as usize;
+        let offset = if sel_row >= h { sel_row + 1 - h } else { 0 };
+        for (n, (idx, line)) in rows.iter().skip(offset).take(h).enumerate() {
+            let r = Rect { y: inner.y + n as u16, height: 1, ..inner };
+            if let Some(i) = idx {
+                hit(r, Click::Suggestion(*i));
             }
-            let r = Rect { y, height: 1, ..sugg_area };
-            hit(r, Click::Suggestion(i));
-            f.render_widget(Paragraph::new(Line::from(spans)), r);
+            f.render_widget(Paragraph::new(line.clone()), r);
+        }
+        if with_detail {
+            if let Some(e) = c.selected() {
+                let detail: Vec<Line> = crate::console::details(&e.path, &c.dynamic)
+                    .iter()
+                    .map(|l| {
+                        Line::from(l.spans.iter().map(|(tone, text)| Span::styled(text.clone(), tone_style(*tone))).collect::<Vec<_>>())
+                    })
+                    .collect();
+                f.render_widget(Paragraph::new(detail).wrap(Wrap { trim: false }).block(block(t!("console-details"))), detail_rect);
+            }
         }
     }
 
-    // Saisie ; pendant une commande, ce qui tourne et comment l'arrêter.
+    // Ligne de commande ; pendant une commande, ce qui tourne et comment l'arrêter.
     let title = match &c.job {
         Some(job) => {
             let frames = g().spinner;
@@ -845,8 +932,13 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
         }
         None => t!("console-input-title").to_string(),
     };
-    let input_block = focus_block(&title);
-    f.render_widget(Paragraph::new(text_input(&c.input, t!("console-placeholder"))).block(input_block), input_area);
+    hit(input_area, Click::ConsoleInput);
+    if c.focused {
+        f.render_widget(Paragraph::new(console_input_line(c)).block(focus_block(&title)), input_area);
+    } else {
+        let hint = Line::from(vec![Span::styled(format!("{} ", g().cursor), t.muted), muted(t!("console-input-unfocused"))]);
+        f.render_widget(Paragraph::new(hint).block(block(&title)), input_area);
+    }
 }
 
 /// Liste d'une fenêtre : un clic choisit l'élément, un double clic le valide.
@@ -986,6 +1078,18 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
             lines.push(Line::from(muted(t!("wizard-hold-example"))));
             no_controller_hint(app, &mut lines);
         }
+        Wizard::Emergency { first } => {
+            match first {
+                None => lines.push(Line::from(Span::styled(t!("wizard-emergency-first"), t.title))),
+                Some(b) => {
+                    lines.push(Line::from([vec![muted(format!("{}  ", t!("wizard-emergency-first-was")))], cap(*b)].concat()));
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(Span::styled(t!("wizard-emergency-second"), t.title)));
+                }
+            }
+            lines.push(Line::from(muted(t!("wizard-emergency-note"))));
+            no_controller_hint(app, &mut lines);
+        }
         Wizard::Action { gesture, sel } => {
             lines.push(gesture_line(*gesture));
             lines.push(Line::from(""));
@@ -1010,7 +1114,8 @@ fn wizard(f: &mut Frame, over: Rect, app: &App, w: &Wizard) {
         }
     }
     let copy = lines.clone();
-    let inner = popup(f, over, t!("wizard-title"), t.focus, lines, 62);
+    let title = if matches!(w, Wizard::Emergency { .. }) { t!("wizard-emergency-title") } else { t!("wizard-title") };
+    let inner = popup(f, over, title, t.focus, lines, 62);
     modal(inner);
     popup_rows_clickable(inner, &copy, list);
 }
@@ -1564,19 +1669,25 @@ mod tests {
         let mut a = app();
         a.on_key(Key::Char('5'));
         let s = screen(&a);
-        assert!(s.contains("5 Console") && s.contains("Command") && s.contains("Type a cds command"), "{s}");
-        assert!(!s.contains("Show the service"), "no suggestion list on an empty line\n{s}");
-        a.on_key(Key::Char('s'));
-        let s = screen(&a);
-        assert!(s.contains("status") && s.contains("Show the service"), "suggestions with their explanation\n{s}");
-        a.on_key(Key::Backspace);
+        assert!(s.contains("5 Console") && s.contains("Press Enter (or click here) to type a command"), "no focus yet\n{s}");
+        // Toutes les commandes dès le départ, groupées, avec leur forme et le détail.
+        for needle in ["Commands", "Service", "Diagnostics", "logs [-f] [-n N]", "config ›", "action <action> [app|number]", "Details"] {
+            assert!(s.contains(needle), "{needle}\n{s}");
+        }
+        click(&mut a, "Press Enter (or click here)", false);
+        assert!(a.console.focused, "a click on the command line gives it the focus");
         for c in "conf".chars() {
             a.on_key(Key::Char(c));
         }
-        click(&mut a, "config", false);
+        let s = screen(&a);
+        assert!(s.contains("conf") && s.contains("ig"), "the grey rest of the suggestion\n{s}");
+        click(&mut a, "config ›", false);
         assert_eq!(a.console.input.text, "config ", "a click takes the suggestion");
         let s = screen(&a);
-        assert!(s.contains("reset") && s.contains("channel"), "{s}");
+        assert!(s.contains("reset [-y]") && s.contains("channel"), "{s}");
+        click(&mut a, "show", true);
+        assert!(a.console.job.is_some() || a.console.output.iter().any(|l| l.text().contains("config show")), "double click runs it");
+        a.console.shutdown();
         a.console.print((0..80).map(|i| crate::output::Line::plain(format!("line {i}"))));
         let s = screen(&a);
         assert!(s.contains("line 79") && !s.contains("line 0 "), "the end of the output is shown\n{s}");
@@ -1609,7 +1720,11 @@ mod tests {
         let text: String = (0..buf.area.height)
             .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n")
             .collect();
-        assert!(text.contains("Command") && text.contains("help"), "input and placeholder visible\n{text}");
+        assert!(
+            text.contains("Command") && text.contains("▶ status") && text.contains("Commands"),
+            "list and command line visible\n{text}"
+        );
+        assert!(text.contains("Show the") || text.contains("Sh"), "explanations still visible\n{text}");
     }
 
     #[test]
