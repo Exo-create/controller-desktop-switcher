@@ -20,7 +20,9 @@ The controller is only **listened to**: the game keeps receiving every press exa
 | Runs in the background, starts with the session | systemd user service | per-user startup entry |
 | Administrator / root needed | no (only to install the package) | no |
 
-A safety switch is always available: hold **View + Menu for 3 seconds** to turn every shortcut off (and again to turn them back on).
+A safety switch is on by default: hold **View + Menu for 3 seconds** to turn every shortcut off (and again to turn them back on); a notification confirms it. Its buttons, hold time and notification are set in Settings → Emergency switch, where it can also be turned off.
+
+A controller shortcut can also open `cds` itself: it brings its window to the front, or starts it in a terminal.
 
 ## Limitations
 

@@ -4,6 +4,7 @@
 mod check;
 #[cfg(target_os = "linux")]
 mod devices;
+mod notice;
 mod pipeline;
 mod queue;
 #[cfg(target_os = "linux")]
@@ -26,7 +27,7 @@ USAGE
   cds-daemon stop                    Stop the service (and no longer start it with Windows)
   cds-daemon status                  Is it running? Does it start with Windows? Where is the log?
   cds-daemon check                   Check configuration, controllers and apps (executes nothing)
-  cds-daemon action <action>         Run ONE action now: focus_app NAME, back_to_game
+  cds-daemon action <action>         Run ONE action now: focus_app NAME, back_to_game, open_cds
   cds-daemon                         Run in this console (Ctrl+C to stop), for testing
   cds-daemon --dry-run               Same, but gestures are only logged, nothing is executed
   cds-daemon init-config [--force]   Write the default configuration file (optional, for customising)
@@ -47,7 +48,7 @@ USAGE
   cds-daemon check                   Check configuration, Hyprland and controllers (executes nothing)
   cds-daemon action <action> [N]     Run ONE action now, to test Hyprland
                                      actions: next_workspace, previous_workspace, last_workspace, workspace N,
-                                              focus_app NAME (an app from the Apps tab), back_to_game
+                                              focus_app NAME (an app from the Apps tab), back_to_game, open_cds
   cds-daemon init-config [--force]   Write the default configuration file (optional, for customising)
 
 OPTION
@@ -93,7 +94,7 @@ pub fn parse_action(args: &[String], cfg: &Config) -> Result<Action, String> {
             Err(_) => Err(format!("invalid workspace number \"{n}\" (1 to 99)")),
         },
         _ => Err(
-            "expected an action: next_workspace, previous_workspace, last_workspace, \"workspace N\", \"focus_app NAME\" or back_to_game."
+            "expected an action: next_workspace, previous_workspace, last_workspace, \"workspace N\", \"focus_app NAME\", back_to_game or open_cds."
                 .into(),
         ),
     }
@@ -103,7 +104,7 @@ pub fn parse_action(args: &[String], cfg: &Config) -> Result<Action, String> {
 fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
     let env = wm::SessionEnv::from_process();
     let client = wm::HyprlandClient::discover(&env).map_err(|e| e.to_string())?.with_cycle(cfg.cycle);
-    if matches!(action, Action::FocusApp(_) | Action::BackToGame) {
+    if !action.is_workspace() {
         // Une seule commande : pas de fenêtre mémorisée, « back_to_game » cherche un jeu Steam ou plein écran.
         let report = wm::Focuser::new(client, cfg.apps.clone()).run(&action).map_err(|e| e.to_string())?;
         println!("Action \"{}\": {report}", cfg.describe_action(&action));
@@ -123,8 +124,8 @@ fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
 
 #[cfg(windows)]
 fn run_action(action: Action, cfg: &Config) -> Result<(), String> {
-    if !matches!(action, Action::FocusApp(_) | Action::BackToGame) {
-        return Err("virtual desktops are not supported on Windows: use focus_app NAME or back_to_game.".into());
+    if action.is_workspace() {
+        return Err("virtual desktops are not supported on Windows: use focus_app NAME, back_to_game or open_cds.".into());
     }
     let report = wm::Focuser::new(wm::WinDesktop { focus_assist: cfg.windows_focus_assist }, cfg.apps.clone())
         .run(&action)

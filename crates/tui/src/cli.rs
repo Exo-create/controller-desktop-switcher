@@ -296,7 +296,8 @@ fn update_mode_text(mode: config::UpdateMode) -> &'static str {
 
 /// Actions de `cds action`, selon le système : (nom, explication).
 pub fn actions() -> Vec<(&'static str, &'static str)> {
-    let apps = [("focus_app", t!("cli-action-focus-app")), ("back_to_game", t!("action-back-to-game"))];
+    let apps =
+        [("focus_app", t!("cli-action-focus-app")), ("back_to_game", t!("action-back-to-game")), ("open_cds", t!("action-open-cds"))];
     if cfg!(windows) {
         apps.to_vec()
     } else {

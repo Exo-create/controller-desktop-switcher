@@ -47,7 +47,7 @@ pub fn make_log(console: bool) -> LogFn {
 }
 
 fn is_workspace(action: &Action) -> bool {
-    !matches!(action, Action::FocusApp(_) | Action::BackToGame)
+    action.is_workspace()
 }
 
 pub fn run(loaded: Loaded, background: bool) -> Result<(), String> {

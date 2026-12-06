@@ -421,12 +421,17 @@ fn shortcuts(f: &mut Frame, app: &App, area: Rect) {
         }
         lines.push(Line::from(""));
     }
-    let mut emergency = vec![label(t!("detail-emergency")), muted(format!("{} ", t!("detail-emergency-hold")))];
-    emergency.extend(cap(e1));
-    emergency.push(Span::raw(" + "));
-    emergency.extend(cap(e2));
-    let seconds = crate::i18n::decimal(app.config.engine.emergency_hold_ms as f64 / 1000.0, 1);
-    emergency.push(muted(format!(" {}", t!("detail-emergency-for", seconds = seconds))));
+    let mut emergency = vec![label(t!("detail-emergency"))];
+    if app.config.emergency_enabled {
+        emergency.push(muted(format!("{} ", t!("detail-emergency-hold"))));
+        emergency.extend(cap(e1));
+        emergency.push(Span::raw(" + "));
+        emergency.extend(cap(e2));
+        let seconds = crate::i18n::decimal(app.config.engine.emergency_hold_ms as f64 / 1000.0, 1);
+        emergency.push(muted(format!(" {}", t!("detail-emergency-for", seconds = seconds))));
+    } else {
+        emergency.push(Span::styled(t!("detail-emergency-off"), t.warn));
+    }
     lines.push(Line::from(emergency));
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(block(t!("panel-selected-shortcut"))), detail);
 }
@@ -650,6 +655,10 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
     // Résumé coupé à l'avance : la position de chaque choix est connue (pour les clics).
     let mut lines = vec![Line::from(Span::styled(current.title(), t.title))];
     lines.extend(wrap_words(current.summary(), content_width(detail_area)).into_iter().map(Line::from));
+    // Détails toujours affichés, en gris sous la phrase (ils sont courts).
+    if let Some(more) = current.more() {
+        lines.extend(wrap_words(more, content_width(detail_area)).into_iter().map(muted).map(Line::from));
+    }
     lines.push(Line::from(""));
     let mut choice_lines: Vec<(usize, usize)> = Vec::new();
     match current.kind() {
@@ -700,17 +709,7 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
     } else if current.kind() != Kind::Info {
         hint.extend(rich(t!("setting-change-key")));
     }
-    if current.more().is_some() && !app.setting_edit {
-        hint.push(muted("   "));
-        hint.extend(rich(if app.setting_more { t!("setting-hide-details-key") } else { t!("setting-more-details-key") }));
-    }
     lines.push(Line::from(hint));
-    if app.setting_more {
-        if let Some(more) = current.more() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(muted(more)));
-        }
-    }
     let detail_block = block(current.section().title());
     let inner = detail_block.inner(detail_area);
     for (n, i) in choice_lines {
@@ -989,7 +988,7 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
             }
             (t!("button-quit"), t.focus)
         }
-        Confirm::ResetAll => (t!("dialog-reset-title"), t.warn),
+        Confirm::Reset => (t!("dialog-reset-title"), t.warn),
         Confirm::RemoveAppShortcuts(_) => (t!("dialog-remove-title"), t.warn),
         Confirm::DeleteShortcut(_) | Confirm::DeleteApp(_) => (t!("dialog-delete-title"), t.bad),
     };
@@ -1149,7 +1148,9 @@ mod tests {
         let mut a = app();
         a.on_key(Key::Char('4'));
         let s = screen(&a);
-        for needle in ["General", "Controller", "Behavior", "Linux (Hyprland)", "About", "Double-click speed", "300 ms"] {
+        for needle in
+            ["General", "Controller", "Emergency switch", "View + Menu", "Behavior", "Linux (Hyprland)", "Double-click speed", "300 ms"]
+        {
             assert!(s.contains(needle), "missing {needle:?}\n{s}");
         }
         assert!(!s.contains("Focus assist") && !s.contains("Windows"), "no Windows setting on Linux\n{s}");
@@ -1217,9 +1218,7 @@ mod tests {
         a.setting_sel = a.settings().iter().position(|x| *x == Setting::Updates).unwrap();
         let s = screen(&a);
         assert!(s.contains("Checks for new versions") && s.contains("● Off") && s.contains("○ Ask") && s.contains("○ Auto"), "{s}");
-        assert!(!s.contains("fetched with git"), "details only on demand\n{s}");
-        a.on_key(Key::Char('i'));
-        assert!(screen(&a).contains("fetched with git"));
+        assert!(s.contains("fetched with git"), "details always shown\n{s}");
         a.setting_sel = a.settings().len() - 1;
         a.about =
             crate::app::About { system: "Arch Linux".into(), installed: "0.11.0.r48.g820d2d1-1".into(), guide: "/usr/share/doc/x".into() };
@@ -1676,10 +1675,10 @@ mod preview {
         a.on_key(Key::Char('d'));
         show(&a);
         a.on_key(Key::Esc);
-        a.config.colors = config::Colors::Terminal;
+        a.config.terminal_theme = true;
         show(&a); // 16 couleurs du terminal, fond clair
         a.terminal.background = Some(theme::Background::Dark);
-        a.config.colors = config::Colors::Auto;
+        a.config.terminal_theme = false;
         a.config.look = config::Look::Ascii;
         show(&a); // ASCII
     }

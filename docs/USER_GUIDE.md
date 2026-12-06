@@ -11,7 +11,7 @@ Installation: see [INSTALL.md](../INSTALL.md).
 
 Open `cds` (Start menu on Windows; type `cds` in a terminal on Omarchy).
 
-`cds` speaks **English or French**: by default it follows your system language (English when it is not French). Settings → Interface → Language changes it at once. It adapts to your terminal: light or dark background, number of colours, and ASCII-only drawing when the terminal cannot show box characters. The mouse works too (see [Mouse](#mouse)).
+`cds` speaks **English or French**: by default it follows your system language (English when it is not French). Settings → Interface → Language changes it at once. It adapts to your terminal: light or dark background, number of colours, and ASCII-only drawing when the terminal cannot show box characters. It uses its own classic colours, or those of your terminal theme if you prefer (Settings → Interface → Terminal theme). The mouse works too (see [Mouse](#mouse)).
 
 - The **top bar** shows the version, the service state (`SERVICE ON` / `OFF`) and `UNSAVED CHANGES` when you have changes that are not saved.
 - The **bottom bar** has two parts. On the left, the keys of the current screen (most important first; in a narrow window, descriptions get shorter and the least important keys are hidden behind `…`, but `?` still lists them all). On the right, always in the same place: `Tab tabs   ? help   q quit`. A global key that does nothing right now is dimmed (for example `Tab` while a question is open, or every key while you type a name).
@@ -46,7 +46,9 @@ Service state, Hyprland state (Linux), your shortcuts at a glance, connected con
 - `e` (or space) disables or enables a shortcut without deleting it. Re-enabling one is refused if another active shortcut already uses the same gesture.
 - `d` deletes it; you are asked to confirm.
 
-Actions available: next / previous / last / numbered workspace (Hyprland only), **show an app**, **back to the game**. On Windows only the last two are offered.
+Actions available: next / previous / last / numbered workspace (Hyprland only), **show an app**, **back to the game**, **open Controller Desktop Switcher**. On Windows only the last three are offered.
+
+**Open Controller Desktop Switcher** (no shortcut does it by default): if `cds` is already open, its window comes to the front; otherwise a terminal opens and starts `cds` (Linux: your default terminal through `xdg-terminal-exec`, which Omarchy has, else `$TERMINAL`, else the first known terminal found; Windows: `cds.exe` in the terminal Windows uses for console programs). The window shown before is remembered, so **back to the game** returns to it. `cds` is recognised by its window title, "Controller Desktop Switcher", which it sets while it runs.
 
 ### Apps
 
@@ -78,18 +80,22 @@ Every confirmation is a yes / no question: `y` yes, `n` no (`Enter` and `Esc` wo
 
 Settings are grouped in sections. Only the settings that work on your system are shown: Linux shows a **Linux (Hyprland)** section, Windows a **Windows** section. A configuration file copied from the other system keeps its values; they are simply not shown and not used.
 
-`↑` / `↓` choose a setting. The panel on the right explains it in one sentence and lists each possible choice on its own line; `●` marks the current one. `Enter` then `←` / `→` changes it (`+` / `-` also work directly), `Enter` when done. `i` opens more details when there are any. `R` puts **everything** (settings, apps, shortcuts) back to the defaults after asking.
+`↑` / `↓` choose a setting. The panel on the right explains it in one sentence, with more details in grey just below, and lists each possible choice on its own line; `●` marks the current one. `Enter` then `←` / `→` changes it (`+` / `-` also work directly), `Enter` when done. `R` resets after asking: **Settings only** (the first button, `Enter`; your apps and shortcuts stay) or **Everything** (settings, apps and shortcuts).
 
 | Section | Setting | Choices |
 | --- | --- | --- |
 | Interface | Language | Auto (system language, English if it is not available) · English · Français |
-| | Colors | Auto (follows a light or dark terminal background) · Dark · Light · Terminal (its 16 colours) · None |
+| | Colors | Auto (follows a light or dark terminal background) · Dark · Light · None |
+| | Terminal theme | Off (the classic cds colours, readable with any theme) · On (the 16 colours of your terminal theme, so cds matches it) |
 | | Look | Auto (rounded if your font allows it, ASCII if the terminal is not UTF-8) · Rounded · Square · ASCII |
 | | Mouse | On (click and scroll) · Off (keyboard only; the terminal keeps its own text selection) |
 | General | Autosave | Off (press `s` to save) · On (saved and applied 1 s after your last change; quitting saves first) |
 | | Automatic updates | Off · Ask · Auto, see [Updates](#updates) |
 | Controller | Double-click speed | 150 to 600 ms |
-| | Emergency switch | how long to hold the emergency combo (View + Menu): 1 to 10 s |
+| Emergency switch | Enabled | On (hold the combo to turn every shortcut off, then back on) · Off |
+| | Buttons | View + Menu · L3 + R3 · LB + RB · Other (a pair set in `config.toml`, `[emergency] buttons`) |
+| | Hold time | 1 to 10 s |
+| | Notification | On (a desktop notification confirms each change) · Off. Linux: shown by your notification daemon through `notify-send` (Omarchy has it); Windows: a notification from the taskbar |
 | Behavior | Pause between actions | 0 to 3000 ms, so one burst of presses acts only once |
 | | Safety limit | 5 to 60 actions per minute; beyond, shortcuts pause |
 | Linux (Hyprland) | Workspace switching | Current screen · All screens |
@@ -137,7 +143,7 @@ Everything can be done in `cds`. The file is:
 - Linux: `~/.config/controller-desktop-switcher/config.toml` (`cds-daemon init-config` writes a commented default);
 - Windows: `%APPDATA%\controller-desktop-switcher\config.toml`.
 
-Gestures: `single_click`, `double_click`, `combo`. Actions: `next_workspace`, `previous_workspace`, `last_workspace`, `workspace` (with `number`), `focus_app` (with `app = "Name"`), `back_to_game`. Apps are `[[apps]]` entries with `name`, `class` (window class on Linux, executable name on Windows; case-insensitive; a trailing `*` matches a prefix), optional `launch`, and `if_focused = "back"` or `"stay"`. A shortcut or app can carry `enabled = false`. An invalid file is never applied: the service refuses it and the error names the faulty part (`cds check` shows it too). Restart the service after editing by hand: `cds restart` (or `r` in `cds`). `cds config path` prints where the file is.
+Gestures: `single_click`, `double_click`, `combo`. Actions: `next_workspace`, `previous_workspace`, `last_workspace`, `workspace` (with `number`), `focus_app` (with `app = "Name"`), `back_to_game`, `open_cds`. `[emergency]` has `enabled`, `buttons` (two evdev names), `hold_ms` and `notify`; `[interface]` has `terminal_theme`. Apps are `[[apps]]` entries with `name`, `class` (window class on Linux, executable name on Windows; case-insensitive; a trailing `*` matches a prefix), optional `launch`, and `if_focused = "back"` or `"stay"`. A shortcut or app can carry `enabled = false`. An invalid file is never applied: the service refuses it and the error names the faulty part (`cds check` shows it too). Restart the service after editing by hand: `cds restart` (or `r` in `cds`). `cds config path` prints where the file is.
 
 ## Command line
 
@@ -215,7 +221,9 @@ With `auto` on Windows, git must reach the repository without asking anything (a
 | `cds update` does not know where your clone is | run `install.sh` / `install.ps1` from your clone once (it records the location). |
 | Something else | `cds report -o report.txt` and send the file. |
 | Boxes or question marks in `cds` | Settings → Look → Square, or ASCII (or `NERD_FONTS=0`). |
-| Colours look wrong, or unreadable on a light background | Settings → Colors → Light (or Dark). Auto asks the terminal for its background; some terminals (and tmux without passthrough) do not answer, and dark is then assumed. Terminal uses your theme's 16 colours; `NO_COLOR=1` turns colours off. |
+| Colours look wrong, or unreadable on a light background | Settings → Colors → Light (or Dark). Auto asks the terminal for its background; some terminals (and tmux without passthrough) do not answer, and dark is then assumed. Settings → Terminal theme → On uses your theme's 16 colours instead; `NO_COLOR=1` turns colours off. |
+| No notification when the emergency switch is used | Linux: `notify-send` must be installed (package `libnotify`) and a notification daemon running (mako on Omarchy); `cds logs` shows `[EMERGENCY] no notification: …` otherwise. Settings → Emergency switch → Notification must be On. |
+| "Open Controller Desktop Switcher" does nothing | `cds logs` says why. Linux: install `xdg-terminal-exec` or set `$TERMINAL` for the service (`systemctl --user set-environment TERMINAL=alacritty`). |
 | I cannot select text with the mouse in `cds` | Hold Shift while selecting, or Settings → Mouse → Off. |
 | Clicks do nothing | Your terminal does not report the mouse (or Mouse is Off in Settings). Use the keyboard; everything works without the mouse. |
 | `cds` is in the wrong language | Settings → Interface → Language. With Auto, check `echo $LANG` (Linux) or Windows display language. |

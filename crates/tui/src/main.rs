@@ -90,11 +90,17 @@ fn run() -> Result<(), String> {
         previous_hook(info);
     }));
     let mut terminal = ratatui::init();
-    // Titre de la fenêtre (barre des tâches, alt-tab) et collage « entre crochets » : un texte
-    // collé arrive d'un bloc dans le champ de saisie, au lieu d'être tapé touche par touche.
+    // Titre de la fenêtre (barre des tâches, alt-tab ; l'action « ouvrir cds » reconnaît la
+    // fenêtre ainsi) et collage « entre crochets » : un texte collé arrive d'un bloc dans le
+    // champ de saisie, au lieu d'être tapé touche par touche. Linux : l'ancien titre est mis
+    // de côté (pile de titres xterm, CSI 22 t) et rendu en sortant.
+    if cfg!(not(windows)) {
+        use std::io::Write;
+        let _ = write!(std::io::stdout(), "\x1b[22;0t");
+    }
     let _ = ratatui::crossterm::execute!(
         std::io::stdout(),
-        ratatui::crossterm::terminal::SetTitle("Controller Desktop Switcher"),
+        ratatui::crossterm::terminal::SetTitle(wm::cds_window::TITLE),
         ratatui::crossterm::event::EnableBracketedPaste
     );
     let mut capture_signal: Option<Instant> = None;
@@ -305,4 +311,11 @@ fn leave_modes() {
         ratatui::crossterm::event::DisableBracketedPaste,
         ratatui::crossterm::event::DisableMouseCapture
     );
+    // Ancien titre rendu (Linux, voir plus haut) : la fenêtre ne passe plus pour celle de cds.
+    if cfg!(not(windows)) {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = write!(out, "\x1b[23;0t");
+        let _ = out.flush();
+    }
 }

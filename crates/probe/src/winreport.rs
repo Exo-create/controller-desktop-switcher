@@ -62,7 +62,7 @@ pub fn render(r: &WinReport) -> String {
             for (i, sc) in cfg.shortcuts.iter().enumerate() {
                 let note = if !cfg.is_active(sc) {
                     " (disabled)"
-                } else if !matches!(sc.action, config::Action::FocusApp(_) | config::Action::BackToGame) {
+                } else if sc.action.is_workspace() {
                     " (not available on Windows)"
                 } else if !sc.gesture.available(&keys, &abs) {
                     " (button not reported on Windows)"

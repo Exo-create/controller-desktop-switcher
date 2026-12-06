@@ -50,7 +50,7 @@ fn workspace_selector(action: &Action, cycle: Cycle) -> Option<String> {
         Action::PreviousWorkspace => format!("{prefix}-1"),
         Action::LastWorkspace => "previous".into(),
         Action::Workspace(n) => n.to_string(),
-        Action::FocusApp(_) | Action::BackToGame => return None,
+        Action::FocusApp(_) | Action::BackToGame | Action::OpenCds => return None,
     })
 }
 

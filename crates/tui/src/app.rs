@@ -251,6 +251,7 @@ pub fn action_choices(windows: bool) -> Vec<&'static str> {
         t!("wizard-action-workspace-number"),
         t!("wizard-action-show-app"),
         t!("action-back-to-game"),
+        t!("action-open-cds"),
     ];
     if windows {
         all[4..].to_vec()
@@ -271,6 +272,7 @@ pub fn action_text(cfg: &Config, action: &Action) -> String {
             None => t!("action-show-missing-app").into(),
         },
         Action::BackToGame => t!("action-back-to-game").into(),
+        Action::OpenCds => t!("action-open-cds").into(),
     }
 }
 
@@ -310,34 +312,14 @@ pub enum Confirm {
     /// Retirer le ou les raccourcis d'une application (l'application reste).
     RemoveAppShortcuts(usize),
     /// Tout remettre par défaut (réglages, applications, raccourcis).
-    ResetAll,
+    /// Réinitialiser : les réglages seuls, ou tout (apps et raccourcis compris).
+    Reset,
     Quit,
 }
 
 /// Nom habituel d'un bouton de manette type Xbox, pour l'affichage.
 pub fn friendly(t: Target) -> String {
-    let usual = match t {
-        Target::Key(0x130) => Some("A"),
-        Target::Key(0x131) => Some("B"),
-        Target::Key(0x133) => Some("X"),
-        Target::Key(0x134) => Some("Y"),
-        Target::Key(0x136) => Some("LB"),
-        Target::Key(0x137) => Some("RB"),
-        Target::Key(0x13a) => Some("View"),
-        Target::Key(0x13b) => Some("Menu"),
-        Target::Key(0x13c) => Some("Xbox"),
-        Target::Key(0x13d) => Some("L3"),
-        Target::Key(0x13e) => Some("R3"),
-        Target::Key(167) => Some("Share"),
-        Target::Key(0x220) => Some("D-pad up"),
-        Target::Key(0x221) => Some("D-pad down"),
-        Target::Key(0x222) => Some("D-pad left"),
-        Target::Key(0x223) => Some("D-pad right"),
-        Target::Axis(2) => Some("LT"),
-        Target::Axis(5) => Some("RT"),
-        _ => None,
-    };
-    match usual {
+    match t.usual_name() {
         Some(u) => format!("{u} ({})", t.name()),
         None => t.name(),
     }
@@ -428,7 +410,6 @@ pub struct App {
     /// Valeur d'avant la modification en cours (Échap la rétablit).
     pub setting_before: Option<Config>,
     /// Settings : l'explication supplémentaire du réglage sélectionné est ouverte (touche i).
-    pub setting_more: bool,
     /// Informations de l'entrée About (version installée, système, documentation).
     pub about: About,
     /// Date de modification du fichier de réglages quand cette fenêtre l'a lu ou écrit
@@ -499,7 +480,6 @@ impl App {
             button_focus: 0,
             setting_before: None,
             file_stamp,
-            setting_more: false,
             about: About::default(),
             last_edit: None,
             probe: Probe::default(),
@@ -515,7 +495,7 @@ impl App {
 
     /// Action de bureau virtuel, impossible sous Windows.
     pub fn unavailable_here(&self, action: &Action) -> bool {
-        self.windows_mode && !matches!(action, Action::FocusApp(_) | Action::BackToGame)
+        self.windows_mode && action.is_workspace()
     }
 
     /// Apparence retenue et pourquoi.
@@ -632,10 +612,7 @@ impl App {
                 if current.kind() != settings::Kind::Info {
                     keys.push(("Enter", t!("hint-change")));
                 }
-                if current.more().is_some() {
-                    keys.push(("i", if self.setting_more { t!("hint-hide-details") } else { t!("hint-details") }));
-                }
-                keys.push(("R", t!("hint-reset-all")));
+                keys.push(("R", t!("hint-reset")));
             }
         }
         if self.dirty() {
@@ -730,8 +707,11 @@ impl App {
                 crate::i18n::Lang::Fr => "Français",
             };
             format!("{value} ({name})")
+        } else if s == Setting::EmergencyButtons && s.choice_index(&self.config) == crate::settings::EMERGENCY_PAIRS.len() {
+            let (x, y) = self.config.emergency;
+            format!("{value} ({} + {})", x.short_name(), y.short_name())
         } else if s == Setting::Colors && self.config.colors == config::Colors::Auto {
-            let chosen = match crate::theme::mode(self.config.colors, &self.terminal) {
+            let chosen = match crate::theme::mode(self.config.colors, self.config.terminal_theme, &self.terminal) {
                 crate::theme::Mode::None => t!("choice-colors-none"),
                 crate::theme::Mode::Terminal => t!("choice-colors-terminal"),
                 crate::theme::Mode::Palette(crate::theme::Background::Light, _) => t!("choice-colors-light"),
@@ -752,7 +732,7 @@ impl App {
     pub fn look(&self) -> crate::theme::Look {
         let shape = self.shape().0;
         crate::theme::Look {
-            theme: crate::theme::Theme::new(crate::theme::mode(self.config.colors, &self.terminal)),
+            theme: crate::theme::Theme::new(crate::theme::mode(self.config.colors, self.config.terminal_theme, &self.terminal)),
             glyphs: crate::theme::Glyphs::for_shape(shape),
             shape,
         }
@@ -807,7 +787,7 @@ impl App {
             return Err(t!("notice-gesture-taken", gesture = describe_gesture(gesture), action = other));
         }
         let (e1, e2) = self.config.emergency;
-        if let GestureSpec::Combo { hold, button } = gesture {
+        if let (true, GestureSpec::Combo { hold, button }) = (self.config.emergency_enabled, gesture) {
             if (hold == e1 && button == e2) || (hold == e2 && button == e1) {
                 return Err(t!("notice-emergency-combo").into());
             }
@@ -888,7 +868,8 @@ impl App {
                             self.notify(Level::Warning, t!("notice-no-app-yet"));
                         }
                         4 => self.wizard = Some(Wizard::App { gesture, sel: 0 }),
-                        _ => self.finish(gesture, Action::BackToGame),
+                        5 => self.finish(gesture, Action::BackToGame),
+                        _ => self.finish(gesture, Action::OpenCds),
                     }
                 } else {
                     self.wizard = Some(Wizard::Action { gesture, sel: up_down(sel, self.action_choices().len()) });
@@ -1155,7 +1136,7 @@ impl App {
                 .map(|s| format!("{} → {}", gesture_notation(s.gesture), action_text(&self.config, &s.action)))
                 .unwrap_or_default()
         };
-        gestures::find_issues(&self.config.bindings(), Some(self.config.emergency_ids()))
+        gestures::find_issues(&self.config.bindings(), self.config.emergency_combo())
             .into_iter()
             .filter_map(|issue| match issue {
                 gestures::Issue::Duplicate { first, second } if second == me => Some(t!("conflict-duplicate-second", other = other(first))),
@@ -1196,8 +1177,8 @@ impl App {
                     many => t!("question-remove-all", n = many.len(), name = name.as_str()),
                 }
             }
-            Some(Confirm::ResetAll) if self.autosave() => t!("question-reset-autosave").into(),
-            Some(Confirm::ResetAll) => t!("question-reset").into(),
+            Some(Confirm::Reset) if self.autosave() => t!("question-reset-autosave").into(),
+            Some(Confirm::Reset) => t!("question-reset").into(),
             Some(Confirm::Quit) => t!("question-quit").into(),
             None => String::new(),
         }
@@ -1272,18 +1253,33 @@ impl App {
                 self.confirm = None;
                 self.notify(Level::Info, t!("notice-nothing-removed"));
             }
-            Confirm::ResetAll if yes => {
+            // s : réglages seuls (apps, raccourcis et liste des manettes gardés) ; a : tout.
+            Confirm::Reset if matches!(key, Key::Char('s') | Key::Char('a')) => {
                 self.confirm = None;
-                self.config = Config { mode: self.config.mode, ..Config::platform_defaults() };
-                self.shortcut_sel = 0;
-                self.app_sel = 0;
-                if self.autosave() {
-                    self.notify(Level::Success, t!("notice-reset-done"));
+                let everything = key == Key::Char('a');
+                let defaults = Config { mode: self.config.mode, ..Config::platform_defaults() };
+                self.config = if everything {
+                    defaults
                 } else {
-                    self.notify(Level::Success, t!("notice-reset-done-unsaved"));
+                    Config {
+                        apps: std::mem::take(&mut self.config.apps),
+                        shortcuts: std::mem::take(&mut self.config.shortcuts),
+                        only: std::mem::take(&mut self.config.only),
+                        ..defaults
+                    }
+                };
+                if everything {
+                    self.shortcut_sel = 0;
+                    self.app_sel = 0;
+                }
+                let done = if everything { t!("notice-reset-done") } else { t!("notice-reset-settings-done") };
+                if self.autosave() {
+                    self.notify(Level::Success, done);
+                } else {
+                    self.notify(Level::Success, format!("{done} {}", t!("notice-reset-unsaved")));
                 }
             }
-            Confirm::ResetAll if no => {
+            Confirm::Reset if no => {
                 self.confirm = None;
                 self.notify(Level::Info, t!("notice-nothing-changed"));
             }
@@ -1357,7 +1353,6 @@ impl App {
                 self.setting_edit = false;
                 self.setting_before = None;
                 self.setting_sel = i;
-                self.setting_more = false;
             }
             List::Popup => match (&mut self.wizard, &mut self.app_form) {
                 (Some(Wizard::Gesture { sel, .. } | Wizard::Action { sel, .. } | Wizard::App { sel, .. }), _) => *sel = i,
@@ -1404,6 +1399,12 @@ impl App {
                 ]
             }
             Some(Confirm::Quit) => vec![(Key::Char('q'), t!("button-quit")), (Key::Esc, t!("button-cancel"))],
+            // Premier bouton (Entrée) : le choix qui garde le plus (apps et raccourcis).
+            Some(Confirm::Reset) => vec![
+                (Key::Char('s'), t!("button-reset-settings")),
+                (Key::Char('a'), t!("button-reset-everything")),
+                (Key::Esc, t!("button-cancel")),
+            ],
             // « o » pour « oui » en français ; y reste accepté dans toutes les langues.
             Some(_) => vec![(Key::Char(yes_key()), t!("button-yes")), (Key::Char('n'), t!("button-no"))],
             None => Vec::new(),
@@ -1439,7 +1440,6 @@ impl App {
         self.app_form = None;
         self.confirm = None;
         self.help = false;
-        self.setting_more = false;
         if self.setting_edit {
             if let Some(before) = self.setting_before.take() {
                 self.config = before;
@@ -1518,11 +1518,7 @@ impl App {
             // Échap ferme ce qui est ouvert ; sinon (les onglets sont tous au même niveau),
             // il demande s'il faut quitter. Il ne quitte jamais seul.
             Key::Esc => {
-                if self.setting_more {
-                    self.setting_more = false;
-                } else {
-                    self.confirm = Some(Confirm::Quit);
-                }
+                self.confirm = Some(Confirm::Quit);
                 return Effect::None;
             }
             Key::Tab | Key::Right => {
@@ -1573,19 +1569,15 @@ impl App {
             Tab::Settings => match key {
                 Key::Up => {
                     self.setting_sel = self.setting_sel.saturating_sub(1);
-                    self.setting_more = false;
                 }
                 Key::Down => {
                     self.setting_sel = (self.setting_sel + 1).min(self.settings().len() - 1);
-                    self.setting_more = false;
                 }
                 Key::Home => {
                     self.setting_sel = 0;
-                    self.setting_more = false;
                 }
                 Key::End => {
                     self.setting_sel = self.settings().len() - 1;
-                    self.setting_more = false;
                 }
                 Key::Enter if self.current_setting().kind() != settings::Kind::Info => {
                     self.setting_before = Some(self.config.clone());
@@ -1593,10 +1585,9 @@ impl App {
                 }
                 // Espace : choix suivant (réglages à choix seulement).
                 Key::Char(' ') if matches!(self.current_setting().kind(), settings::Kind::Choices(_)) => self.adjust_setting(1),
-                Key::Char('i') if self.current_setting().more().is_some() => self.setting_more = !self.setting_more,
                 Key::Char('-') => self.adjust_setting(-1),
                 Key::Char('+') => self.adjust_setting(1),
-                Key::Char('R') => self.confirm = Some(Confirm::ResetAll),
+                Key::Char('R') => self.confirm = Some(Confirm::Reset),
                 _ => {}
             },
         }
@@ -1722,7 +1713,6 @@ impl App {
                 ("↑/↓", t!("help-settings-up-down")),
                 ("Enter", t!("help-settings-enter")),
                 ("+/-", t!("help-settings-plus-minus")),
-                ("i", t!("help-settings-i")),
                 ("R", t!("help-settings-r")),
             ],
         };
@@ -2177,7 +2167,7 @@ mod tests {
         a.on_press(R3, "Xbox");
         a.on_key(Key::Down);
         a.on_key(Key::Enter); // single click R3
-        for _ in 0..9 {
+        for _ in 0..5 {
             a.on_key(Key::Down);
         }
         a.on_key(Key::Enter);
@@ -2185,6 +2175,19 @@ mod tests {
             a.config.shortcuts.last().unwrap(),
             &Shortcut { gesture: GestureSpec::Single(R3), action: Action::BackToGame, enabled: true }
         );
+
+        // Dernier choix : ouvrir cds (aucun raccourci ne le fait par défaut).
+        assert!(!Config::defaults().shortcuts.iter().any(|s| s.action == Action::OpenCds), "no default shortcut opens cds");
+        a.on_key(Key::Char('a'));
+        a.on_press(A, "Xbox");
+        a.on_key(Key::Down);
+        a.on_key(Key::Enter); // single click A
+        for _ in 0..9 {
+            a.on_key(Key::Down);
+        }
+        a.on_key(Key::Enter);
+        assert_eq!(a.config.shortcuts.last().unwrap().action, Action::OpenCds);
+        assert_eq!(action_text(&a.config, &Action::OpenCds), "open Controller Desktop Switcher");
     }
 
     #[test]
@@ -2283,12 +2286,13 @@ mod tests {
         a.on_key(Key::Char('a'));
         a.on_press(A, "XInput #1");
         a.on_key(Key::Enter);
-        assert_eq!(a.action_choices(), vec!["show an app…", "back to the game"]);
+        assert_eq!(a.action_choices(), vec!["show an app…", "back to the game", "open Controller Desktop Switcher"]);
         a.on_key(Key::Enter); // show an app...
         a.on_key(Key::Enter); // Discord
         assert_eq!(a.config.shortcuts.last().unwrap().action, Action::FocusApp(0));
         assert!(a.unavailable_here(&Action::NextWorkspace));
         assert!(!a.unavailable_here(&Action::BackToGame));
+        assert!(!a.unavailable_here(&Action::OpenCds), "opening cds works on Windows too");
     }
 
     #[test]
@@ -2300,20 +2304,46 @@ mod tests {
     }
 
     #[test]
-    fn reset_all_asks_then_restores_defaults_unsaved() {
-        let mut a = app("reset");
+    fn reset_settings_only_or_everything() {
+        let mut a = with_discord("reset");
         a.on_key(Key::Char('4'));
         a.config.engine.double_click_window_ms = 450;
+        a.config.mouse = false;
+        let (apps, shortcuts) = (a.config.apps.clone(), a.config.shortcuts.clone());
+        assert!(!apps.is_empty());
         a.on_key(Key::Char('R'));
-        assert_eq!(a.confirm, Some(Confirm::ResetAll));
-        assert_eq!(a.confirm_buttons(), vec![(Key::Char('y'), "Yes"), (Key::Char('n'), "No")]);
+        assert_eq!(a.confirm, Some(Confirm::Reset));
+        assert_eq!(a.confirm_buttons(), vec![(Key::Char('s'), "Settings only"), (Key::Char('a'), "Everything"), (Key::Esc, "Cancel")]);
         assert_eq!(a.footer_keys(), vec![("←/→", "choose"), ("Enter", "confirm"), ("Esc", "cancel")]);
-        a.on_key(Key::Char('n'));
-        assert_eq!(a.config.engine.double_click_window_ms, 450, "n keeps everything");
+        a.on_key(Key::Esc);
+        assert_eq!(a.config.engine.double_click_window_ms, 450, "Esc keeps everything");
+        // Entrée = premier bouton = réglages seuls.
         a.on_key(Key::Char('R'));
-        a.on_key(Key::Char('y'));
+        a.on_key(Key::Enter);
+        let d = Config::platform_defaults();
+        assert_eq!((a.config.engine.double_click_window_ms, a.config.mouse), (d.engine.double_click_window_ms, d.mouse));
+        assert_eq!((&a.config.apps, &a.config.shortcuts), (&apps, &shortcuts), "apps and shortcuts kept");
+        assert!(a.notice.as_ref().is_some_and(|n| n.text.contains("Settings are back")), "{:?}", a.notice);
+        a.on_key(Key::Char('R'));
+        a.on_key(Key::Char('a'));
         assert_eq!(a.config, Config::platform_defaults());
         assert!(a.dirty() || a.saved == Config::platform_defaults(), "written only with s");
+    }
+
+    #[test]
+    fn emergency_settings_show_the_pair() {
+        let mut a = app("emergencypair");
+        a.config.emergency = (config::Target::Key(0x130), config::Target::Key(0x131));
+        assert_eq!(a.setting_value(Setting::EmergencyButtons), "Other (A + B)");
+        a.config.emergency_enabled = false;
+        assert!(
+            a.add_shortcut(
+                GestureSpec::Combo { hold: config::Target::Key(0x130), button: config::Target::Key(0x131) },
+                Action::NextWorkspace
+            )
+            .is_ok(),
+            "the combo is free when the emergency switch is off"
+        );
     }
 
     #[test]
@@ -2335,14 +2365,10 @@ mod tests {
     }
 
     #[test]
-    fn details_open_on_demand_and_about_cannot_be_edited() {
+    fn details_are_always_shown_and_about_cannot_be_edited() {
         let mut a = app("details");
         select(&mut a, Setting::Updates);
-        assert!(a.footer_keys().contains(&("i", "details")));
-        a.on_key(Key::Char('i'));
-        assert!(a.setting_more);
-        a.on_key(Key::Down);
-        assert!(!a.setting_more, "details close when moving to another setting");
+        assert!(!a.footer_keys().iter().any(|(k, _)| *k == "i"), "no key needed for the details");
         select(&mut a, Setting::About);
         a.on_key(Key::Enter);
         assert!(!a.setting_edit, "About is information only");
@@ -2722,14 +2748,11 @@ mod tests {
     fn escape_goes_back_one_step_at_a_time() {
         let mut a = app("escape");
         select(&mut a, Setting::Updates);
-        a.on_key(Key::Char('i'));
         a.on_key(Key::Char('?'));
         a.on_key(Key::Esc);
-        assert!(!a.help && a.setting_more, "1. the help closes");
+        assert!(!a.help && a.tab == Tab::Settings, "1. the help closes");
         a.on_key(Key::Esc);
-        assert!(!a.setting_more && a.tab == Tab::Settings, "2. the details close");
-        a.on_key(Key::Esc);
-        assert_eq!(a.confirm, Some(Confirm::Quit), "3. nothing open: quit? (tabs are all at the same level)");
+        assert_eq!(a.confirm, Some(Confirm::Quit), "2. nothing open: quit? (tabs are all at the same level)");
         assert_eq!(a.tab, Tab::Settings, "Esc does not jump to another tab");
         a.on_key(Key::Esc);
         assert!(a.confirm.is_none() && !a.quit);

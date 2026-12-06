@@ -5,6 +5,7 @@
 //! ferme : Hyprland traite ce socket de façon synchrone, une connexion
 //! laissée ouverte pourrait le figer.
 
+pub mod cds_window;
 #[cfg(unix)]
 mod env;
 mod focus;

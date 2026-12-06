@@ -6,14 +6,24 @@
 //! l'autre est conservée telle quelle), elles ne sont simplement ni montrées ni utilisées.
 
 use config::{
-    Colors as ColorChoice, Config, Cycle, Language as LanguageChoice, Look as LookStyle, UpdateChannel as Channel, UpdateMode, WindowsInput,
+    Colors as ColorChoice, Config, Cycle, Language as LanguageChoice, Look as LookStyle, Target, UpdateChannel as Channel, UpdateMode,
+    WindowsInput,
 };
+
+/// Combinaisons d'urgence proposées (View + Menu par défaut). Une autre paire reste
+/// possible dans le fichier de réglages : elle est alors montrée comme « Autre ».
+pub const EMERGENCY_PAIRS: [(Target, Target); 3] = [
+    (Target::Key(0x13a), Target::Key(0x13b)), // View + Menu
+    (Target::Key(0x13d), Target::Key(0x13e)), // L3 + R3
+    (Target::Key(0x136), Target::Key(0x137)), // LB + RB
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Interface,
     General,
     Controller,
+    Emergency,
     Behavior,
     Linux,
     Windows,
@@ -26,6 +36,7 @@ impl Section {
             Section::Interface => t!("section-interface"),
             Section::General => t!("section-general"),
             Section::Controller => t!("section-controller"),
+            Section::Emergency => t!("section-emergency"),
             Section::Behavior => t!("section-behavior"),
             Section::Linux => t!("section-linux"),
             Section::Windows => t!("section-windows"),
@@ -38,13 +49,17 @@ impl Section {
 pub enum Setting {
     Language,
     Colors,
+    TerminalTheme,
     Look,
     Mouse,
     Autosave,
     Updates,
     UpdateChannel,
     DoubleClick,
+    EmergencyEnabled,
+    EmergencyButtons,
     EmergencyHold,
+    EmergencyNotify,
     Cooldown,
     RateLimit,
     Workspaces,
@@ -101,7 +116,8 @@ const fn choice(label: &'static str, text: &'static str) -> Choice {
 /// Réglages listés, dans l'ordre d'affichage, pour ce système.
 pub fn visible(windows: bool) -> Vec<Setting> {
     use Setting::*;
-    let mut list = vec![Language, Colors, Look, Mouse, Autosave, Updates, UpdateChannel, DoubleClick, EmergencyHold, Cooldown, RateLimit];
+    let mut list = vec![Language, Colors, TerminalTheme, Look, Mouse, Autosave, Updates, UpdateChannel, DoubleClick];
+    list.extend([EmergencyEnabled, EmergencyButtons, EmergencyHold, EmergencyNotify, Cooldown, RateLimit]);
     if windows {
         list.extend([ControllerInput, FocusAssist]);
     } else {
@@ -115,9 +131,10 @@ impl Setting {
     pub fn section(self) -> Section {
         use Setting::*;
         match self {
-            Language | Colors | Look | Mouse => Section::Interface,
+            Language | Colors | TerminalTheme | Look | Mouse => Section::Interface,
             Autosave | Updates | UpdateChannel => Section::General,
-            DoubleClick | EmergencyHold => Section::Controller,
+            DoubleClick => Section::Controller,
+            EmergencyEnabled | EmergencyButtons | EmergencyHold | EmergencyNotify => Section::Emergency,
             Cooldown | RateLimit => Section::Behavior,
             Workspaces | SteamCopies => Section::Linux,
             ControllerInput | FocusAssist => Section::Windows,
@@ -131,12 +148,16 @@ impl Setting {
             Language => t!("setting-language"),
             Colors => t!("setting-colors"),
             Look => t!("setting-look"),
+            TerminalTheme => t!("setting-terminal-theme"),
             Mouse => t!("setting-mouse"),
             Autosave => t!("setting-autosave"),
             Updates => t!("setting-updates"),
             UpdateChannel => t!("setting-update-channel"),
             DoubleClick => t!("setting-double-click"),
+            EmergencyEnabled => t!("setting-emergency-enabled"),
+            EmergencyButtons => t!("setting-emergency-buttons"),
             EmergencyHold => t!("setting-emergency"),
+            EmergencyNotify => t!("setting-emergency-notify"),
             Cooldown => t!("setting-cooldown"),
             RateLimit => t!("setting-rate-limit"),
             Workspaces => t!("setting-workspaces"),
@@ -154,12 +175,16 @@ impl Setting {
             Language => t!("setting-language-summary"),
             Colors => t!("setting-colors-summary"),
             Look => t!("setting-look-summary"),
+            TerminalTheme => t!("setting-terminal-theme-summary"),
             Mouse => t!("setting-mouse-summary"),
             Autosave => t!("setting-autosave-summary"),
             Updates => t!("setting-updates-summary"),
             UpdateChannel => t!("setting-update-channel-summary"),
             DoubleClick => t!("setting-double-click-summary"),
+            EmergencyEnabled => t!("setting-emergency-enabled-summary"),
+            EmergencyButtons => t!("setting-emergency-buttons-summary"),
             EmergencyHold => t!("setting-emergency-summary"),
+            EmergencyNotify => t!("setting-emergency-notify-summary"),
             Cooldown => t!("setting-cooldown-summary"),
             RateLimit => t!("setting-rate-limit-summary"),
             Workspaces => t!("setting-workspaces-summary"),
@@ -177,12 +202,16 @@ impl Setting {
             Language => t!("setting-language-more"),
             Colors => t!("setting-colors-more"),
             Look => t!("setting-look-more"),
+            TerminalTheme => t!("setting-terminal-theme-more"),
             Mouse => t!("setting-mouse-more"),
             Autosave => t!("setting-autosave-more"),
             Updates => t!("setting-updates-more"),
             UpdateChannel => t!("setting-update-channel-more"),
             DoubleClick => t!("setting-double-click-more"),
+            EmergencyEnabled => t!("setting-emergency-enabled-more"),
+            EmergencyButtons => t!("setting-emergency-buttons-more"),
             EmergencyHold => t!("setting-emergency-more"),
+            EmergencyNotify => t!("setting-emergency-notify-more"),
             Cooldown => t!("setting-cooldown-more"),
             RateLimit => t!("setting-rate-limit-more"),
             SteamCopies => t!("setting-steam-copies-more"),
@@ -205,7 +234,6 @@ impl Setting {
                 choice(t!("choice-auto"), t!("choice-colors-auto")),
                 choice(t!("choice-colors-dark"), t!("choice-colors-dark-text")),
                 choice(t!("choice-colors-light"), t!("choice-colors-light-text")),
-                choice(t!("choice-colors-terminal"), t!("choice-colors-terminal-text")),
                 choice(t!("choice-colors-none"), t!("choice-colors-none-text")),
             ]),
             Look => Kind::Choices(vec![
@@ -213,6 +241,10 @@ impl Setting {
                 choice(t!("choice-look-rounded"), t!("choice-look-rounded-text")),
                 choice(t!("choice-look-square"), t!("choice-look-square-text")),
                 choice("ASCII", t!("choice-look-ascii-text")),
+            ]),
+            TerminalTheme => Kind::Choices(vec![
+                choice(t!("choice-off"), t!("choice-terminal-theme-off")),
+                choice(t!("choice-on"), t!("choice-terminal-theme-on")),
             ]),
             Mouse => Kind::Choices(vec![choice(t!("choice-on"), t!("choice-mouse-on")), choice(t!("choice-off"), t!("choice-mouse-off"))]),
             Autosave => {
@@ -232,7 +264,21 @@ impl Setting {
                 choice(t!("choice-channel-dev"), t!("choice-channel-dev-text")),
             ]),
             DoubleClick => Kind::Number { min: 150, max: 600, step: 25, unit: Unit::Ms },
+            EmergencyEnabled => Kind::Choices(vec![
+                choice(t!("choice-on"), t!("choice-emergency-on")),
+                choice(t!("choice-off"), t!("choice-emergency-off")),
+            ]),
+            EmergencyButtons => Kind::Choices(vec![
+                choice("View + Menu", t!("choice-emergency-view-menu")),
+                choice("L3 + R3", t!("choice-emergency-sticks")),
+                choice("LB + RB", t!("choice-emergency-bumpers")),
+                choice(t!("choice-emergency-other"), t!("choice-emergency-other-text")),
+            ]),
             EmergencyHold => Kind::Number { min: 1000, max: 10_000, step: 500, unit: Unit::Seconds },
+            EmergencyNotify => Kind::Choices(vec![
+                choice(t!("choice-on"), t!("choice-emergency-notify-on")),
+                choice(t!("choice-off"), t!("choice-emergency-notify-off")),
+            ]),
             Cooldown => Kind::Number { min: 0, max: 3000, step: 100, unit: Unit::Ms },
             RateLimit => Kind::Number { min: 5, max: 60, step: 5, unit: Unit::PerMinute },
             Workspaces => Kind::Choices(vec![
@@ -260,7 +306,14 @@ impl Setting {
             Language => LanguageChoice::ALL.iter().position(|l| *l == cfg.language).unwrap_or(0),
             Colors => ColorChoice::ALL.iter().position(|c| *c == cfg.colors).unwrap_or(0),
             Look => LookStyle::ALL.iter().position(|l| *l == cfg.look).unwrap_or(0),
+            TerminalTheme => usize::from(cfg.terminal_theme),
             Mouse => usize::from(!cfg.mouse),
+            EmergencyEnabled => usize::from(!cfg.emergency_enabled),
+            EmergencyButtons => {
+                let (a, b) = cfg.emergency;
+                EMERGENCY_PAIRS.iter().position(|&(x, y)| (x, y) == (a, b) || (y, x) == (a, b)).unwrap_or(EMERGENCY_PAIRS.len())
+            }
+            EmergencyNotify => usize::from(!cfg.emergency_notify),
             Autosave => usize::from(cfg.autosave),
             UpdateChannel => usize::from(cfg.update_channel == Channel::Dev),
             Updates => match cfg.updates {
@@ -297,7 +350,16 @@ impl Setting {
             Language => cfg.language = LanguageChoice::ALL[index],
             Colors => cfg.colors = ColorChoice::ALL[index],
             Look => cfg.look = LookStyle::ALL[index],
+            TerminalTheme => cfg.terminal_theme = index == 1,
             Mouse => cfg.mouse = index == 0,
+            EmergencyEnabled => cfg.emergency_enabled = index == 0,
+            // « Autre » : la paire du fichier de réglages est gardée telle quelle.
+            EmergencyButtons => {
+                if let Some(&pair) = EMERGENCY_PAIRS.get(index) {
+                    cfg.emergency = pair;
+                }
+            }
+            EmergencyNotify => cfg.emergency_notify = index == 0,
             Autosave => cfg.autosave = index == 1,
             Updates => cfg.updates = UpdateMode::ALL[index],
             UpdateChannel => cfg.update_channel = Channel::ALL[index],
@@ -424,6 +486,19 @@ mod tests {
         }
         assert_eq!(cfg.engine.cooldown_ms, 0);
         assert_eq!(Setting::EmergencyHold.value_text(&cfg), "3.0 s");
+        // Arrêt d'urgence : activé, View + Menu, notification ; une paire du fichier = « Other ».
+        assert_eq!(Setting::EmergencyButtons.value_text(&cfg), "View + Menu");
+        Setting::EmergencyButtons.choose(&mut cfg, 1);
+        assert_eq!(cfg.emergency, (Target::Key(0x13d), Target::Key(0x13e)));
+        cfg.emergency = (Target::Key(0x130), Target::Key(0x131));
+        assert_eq!(Setting::EmergencyButtons.choice_index(&cfg), 3);
+        Setting::EmergencyButtons.choose(&mut cfg, 3);
+        assert_eq!(cfg.emergency, (Target::Key(0x130), Target::Key(0x131)), "Other keeps the file's pair");
+        cfg.emergency = (Target::Key(0x13b), Target::Key(0x13a));
+        assert_eq!(Setting::EmergencyButtons.choice_index(&cfg), 0, "order does not matter");
+        Setting::EmergencyEnabled.adjust(&mut cfg, 1);
+        Setting::EmergencyNotify.adjust(&mut cfg, 1);
+        assert!(!cfg.emergency_enabled && !cfg.emergency_notify);
         assert_eq!(Setting::RateLimit.value_text(&cfg), format!("{} per minute", cfg.engine.max_actions_per_minute));
         let before = cfg.clone();
         Setting::About.adjust(&mut cfg, 1);

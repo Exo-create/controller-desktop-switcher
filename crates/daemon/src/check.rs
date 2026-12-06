@@ -19,12 +19,17 @@ pub fn report(cfg: &Config, source: &str) -> String {
         cfg.engine.double_click_window_ms, cfg.engine.max_press_ms, cfg.engine.cooldown_ms, cfg.engine.max_actions_per_minute
     ));
     line(format!("Workspaces    : next / previous on {}", cfg.cycle.describe()));
-    line(format!(
-        "Emergency     : hold {} + {} for {} s",
-        cfg.emergency.0.name(),
-        cfg.emergency.1.name(),
-        cfg.engine.emergency_hold_ms as f64 / 1000.0
-    ));
+    if cfg.emergency_enabled {
+        line(format!(
+            "Emergency     : hold {} + {} for {} s{}",
+            cfg.emergency.0.name(),
+            cfg.emergency.1.name(),
+            cfg.engine.emergency_hold_ms as f64 / 1000.0,
+            if cfg.emergency_notify { ", with a notification" } else { "" }
+        ));
+    } else {
+        line("Emergency     : off".into());
+    }
 
     line(String::new());
     line("Shortcuts:".into());
@@ -38,7 +43,7 @@ pub fn report(cfg: &Config, source: &str) -> String {
             line(format!("       {}: {}", t.name(), t.game_exposure()));
         }
     }
-    for issue in gestures::find_issues(&cfg.bindings(), Some(cfg.emergency_ids())) {
+    for issue in gestures::find_issues(&cfg.bindings(), cfg.emergency_combo()) {
         line(format!("  [!] {}", issue.message()));
     }
 

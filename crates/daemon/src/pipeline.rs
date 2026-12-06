@@ -12,19 +12,23 @@ pub fn log_shortcuts(cfg: &Config, log: &LogFn, workspaces: bool) {
     for (i, s) in cfg.shortcuts.iter().enumerate() {
         let note = if !cfg.is_active(s) {
             "  (disabled)"
-        } else if !workspaces && !matches!(s.action, config::Action::FocusApp(_) | config::Action::BackToGame) {
+        } else if !workspaces && s.action.is_workspace() {
             "  (not available on Windows: no virtual desktops)"
         } else {
             ""
         };
         log(&format!("shortcut #{}: {} → {}{note}", i + 1, s.gesture.describe(), cfg.describe_action(&s.action)));
     }
-    log(&format!(
-        "emergency: hold {} + {} for {} s to turn shortcuts off / on",
-        cfg.emergency.0.name(),
-        cfg.emergency.1.name(),
-        cfg.engine.emergency_hold_ms / 1000
-    ));
+    if cfg.emergency_enabled {
+        log(&format!(
+            "emergency: hold {} + {} for {} s to turn shortcuts off / on",
+            cfg.emergency.0.name(),
+            cfg.emergency.1.name(),
+            cfg.engine.emergency_hold_ms as f64 / 1000.0
+        ));
+    } else {
+        log("emergency: off (Settings → Emergency switch)");
+    }
 }
 
 /// Traite une sortie du moteur : action envoyée à la file, refus ou urgence journalisés.
@@ -46,9 +50,17 @@ pub fn render(out: Output, cfg: &Config, device: &str, queue: &ActionQueue, log:
             let s = cfg.shortcuts[binding.0 as usize];
             log(&format!("[IGNORED] {} ({device}): {}", s.gesture.describe(), reason.describe()));
         }
-        Output::EmergencyToggled { enabled, .. } => log(&format!(
-            "[EMERGENCY] shortcuts {} ({device})",
-            if enabled { "back ON" } else { "OFF — hold the combo again to turn them back on" }
-        )),
+        Output::EmergencyToggled { enabled, .. } => {
+            log(&format!(
+                "[EMERGENCY] shortcuts {} ({device})",
+                if enabled { "back ON" } else { "OFF — hold the combo again to turn them back on" }
+            ));
+            if cfg.emergency_notify {
+                let (title, body) = crate::notice::emergency(cfg, enabled, crate::notice::lang(cfg));
+                if let Err(e) = platform::notify::show(&title, &body) {
+                    log(&format!("[EMERGENCY] no notification: {e}"));
+                }
+            }
+        }
     }
 }

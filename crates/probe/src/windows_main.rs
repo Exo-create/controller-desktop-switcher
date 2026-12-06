@@ -197,7 +197,7 @@ fn gestures_test(args: &[String]) -> Result<i32, String> {
     for sc in &cfg.shortcuts {
         let note = if !cfg.is_active(sc) {
             "  (disabled)"
-        } else if !matches!(sc.action, config::Action::FocusApp(_) | config::Action::BackToGame) {
+        } else if sc.action.is_workspace() {
             "  (not available on Windows: no virtual desktops)"
         } else if !sc.gesture.available(&keys, &abs) {
             "  (button not reported on Windows)"

@@ -1,6 +1,7 @@
 //! Langage visuel de `cds`, défini une seule fois : couleurs sémantiques et symboles.
 //!
-//! Principes (inspirés de Gum, adaptés à une application qui reste ouverte) :
+//! Look classique de cds (celui d'avant la 0.12 : titres et cadre actif en bleu, cadres
+//! discrets, curseur ▶). Principes :
 //! - le texte courant garde la couleur du terminal ; le fond n'est jamais peint, sauf
 //!   pour les pastilles, la ligne choisie, les boutons et la notification ;
 //! - les accents viennent d'une palette fixe, en deux variantes (fond sombre, fond
@@ -42,6 +43,8 @@ struct Palette {
     red: Tone,
     muted: Tone,
     faint: Tone,
+    /// Bordures des cadres : discrètes, proches du fond (look classique).
+    border: Tone,
     /// Texte posé sur une couleur d'accent (pastilles, bouton actif).
     ink: Tone,
     selection: Tone,
@@ -49,15 +52,16 @@ struct Palette {
     focus: Tone,
 }
 
-/// Fond sombre (palette validée de la maquette).
+/// Fond sombre : la palette classique de cds (titres bleus, cadres discrets).
 const DARK: Palette = Palette {
     accent: Tone(0x7a, 0xa2, 0xf7, 111),
-    heading: Tone(0xbb, 0x9a, 0xf7, 141),
+    heading: Tone(0x7a, 0xa2, 0xf7, 111),
     green: Tone(0x9e, 0xce, 0x6a, 149),
     amber: Tone(0xe0, 0xaf, 0x68, 179),
     red: Tone(0xf7, 0x76, 0x8e, 211),
     muted: Tone(0x9a, 0xa5, 0xce, 146),
     faint: Tone(0x56, 0x5f, 0x89, 60),
+    border: Tone(0x29, 0x2e, 0x42, 236),
     ink: Tone(0x1a, 0x1b, 0x26, 234),
     selection: Tone(0x28, 0x34, 0x57, 237),
     surface: Tone(0x1f, 0x23, 0x35, 235),
@@ -67,12 +71,13 @@ const DARK: Palette = Palette {
 /// Fond clair : mêmes teintes, assez sombres pour être lues sur du blanc.
 const LIGHT: Palette = Palette {
     accent: Tone(0x2e, 0x5c, 0xd6, 26),
-    heading: Tone(0x78, 0x47, 0xbd, 97),
+    heading: Tone(0x2e, 0x5c, 0xd6, 26),
     green: Tone(0x38, 0x7a, 0x1e, 28),
     amber: Tone(0x9a, 0x62, 0x00, 130),
     red: Tone(0xc4, 0x1a, 0x48, 161),
     muted: Tone(0x5a, 0x63, 0x87, 60),
     faint: Tone(0xa8, 0xae, 0xc8, 249),
+    border: Tone(0xd5, 0xd8, 0xe4, 253),
     ink: Tone(0xff, 0xff, 0xff, 231),
     selection: Tone(0xd5, 0xdc, 0xf4, 189),
     surface: Tone(0xe8, 0xea, 0xf2, 255),
@@ -202,11 +207,12 @@ pub enum Mode {
     Palette(Background, Depth),
 }
 
-/// Choix du réglage + terminal → mode utilisé (pur, testé).
-pub fn mode(choice: Choice, term: &Terminal) -> Mode {
+/// Réglages (couleurs, thème du terminal) + terminal → mode utilisé (pur, testé).
+/// « Aucune » l'emporte ; sinon le thème du terminal, s'il est demandé, remplace la palette.
+pub fn mode(choice: Choice, terminal_theme: bool, term: &Terminal) -> Mode {
     match choice {
         Choice::None => Mode::None,
-        Choice::Terminal => Mode::Terminal,
+        _ if terminal_theme && !term.no_color => Mode::Terminal,
         Choice::Dark => Mode::Palette(Background::Dark, term.depth),
         Choice::Light => Mode::Palette(Background::Light, term.depth),
         Choice::Auto if term.no_color => Mode::None,
@@ -284,7 +290,7 @@ impl Theme {
             // Les 16 couleurs du thème du terminal : elles suivent son fond, clair ou sombre.
             Mode::Terminal => Theme {
                 accent: Style::new().fg(Color::Blue).add_modifier(bold),
-                title: Style::new().fg(Color::Magenta).add_modifier(bold),
+                title: Style::new().fg(Color::Blue).add_modifier(bold),
                 keycap: Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(bold),
                 button: Style::new().fg(Color::Yellow).add_modifier(bold),
                 ok: Style::new().fg(Color::Green),
@@ -316,7 +322,7 @@ impl Theme {
                     muted: Style::new().fg(c(p.muted)),
                     off: Style::new().fg(c(p.faint)),
                     selected: Style::new().bg(c(p.selection)).add_modifier(bold),
-                    border: Style::new().fg(c(p.faint)),
+                    border: Style::new().fg(c(p.border)),
                     focus: Style::new().fg(c(p.focus)),
                     toast: Style::new().bg(c(p.surface)),
                     button_on: Style::new().fg(c(p.ink)).bg(c(p.accent)).add_modifier(bold),
@@ -380,7 +386,7 @@ pub struct Glyphs {
 }
 
 const UNICODE: Glyphs = Glyphs {
-    cursor: "›",
+    cursor: "▶",
     on: "●",
     off: "○",
     checked: "✓",
@@ -525,13 +531,16 @@ mod tests {
     fn mode_follows_the_setting_then_the_terminal() {
         let dark = Terminal { depth: Depth::TrueColor, background: Some(Background::Dark), no_color: false };
         let light = Terminal { background: Some(Background::Light), ..dark };
-        assert_eq!(mode(Choice::Auto, &light), Mode::Palette(Background::Light, Depth::TrueColor));
-        assert_eq!(mode(Choice::Auto, &Terminal { background: None, ..dark }), Mode::Palette(Background::Dark, Depth::TrueColor));
-        assert_eq!(mode(Choice::Auto, &Terminal { depth: Depth::Ansi16, ..dark }), Mode::Terminal, "too few colors");
-        assert_eq!(mode(Choice::Auto, &Terminal { no_color: true, ..dark }), Mode::None);
-        assert_eq!(mode(Choice::Light, &dark), Mode::Palette(Background::Light, Depth::TrueColor), "the setting wins");
-        assert_eq!(mode(Choice::Terminal, &dark), Mode::Terminal);
-        assert_eq!(mode(Choice::None, &dark), Mode::None);
+        assert_eq!(mode(Choice::Auto, false, &light), Mode::Palette(Background::Light, Depth::TrueColor));
+        assert_eq!(mode(Choice::Auto, false, &Terminal { background: None, ..dark }), Mode::Palette(Background::Dark, Depth::TrueColor));
+        assert_eq!(mode(Choice::Auto, false, &Terminal { depth: Depth::Ansi16, ..dark }), Mode::Terminal, "too few colors");
+        assert_eq!(mode(Choice::Auto, false, &Terminal { no_color: true, ..dark }), Mode::None);
+        assert_eq!(mode(Choice::Auto, true, &dark), Mode::Terminal, "terminal theme");
+        assert_eq!(mode(Choice::Light, true, &dark), Mode::Terminal, "the terminal theme replaces the palette");
+        assert_eq!(mode(Choice::None, true, &dark), Mode::None, "None still wins");
+        assert_eq!(mode(Choice::Light, false, &dark), Mode::Palette(Background::Light, Depth::TrueColor), "the setting wins");
+        assert_eq!(mode(Choice::Dark, true, &dark), Mode::Terminal);
+        assert_eq!(mode(Choice::None, false, &dark), Mode::None);
     }
 
     #[test]

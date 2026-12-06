@@ -159,7 +159,7 @@ pub fn plan_back(remembered: Option<&str>, apps: &[AppSpec], clients: &[Client],
             return pick(c, "window shown before the app");
         }
     }
-    let candidates = || clients.iter().filter(|c| usable(c) && !c.is_any_app(apps));
+    let candidates = || clients.iter().filter(|c| usable(c) && !c.is_any_app(apps) && !crate::cds_window::is_cds(c));
     if let Some(c) = candidates().filter(|c| c.class.starts_with("steam_app_")).min_by_key(|c| c.focus_history) {
         return pick(c, "Steam game");
     }
@@ -223,6 +223,7 @@ impl<D: Desktop> Focuser<D> {
                 self.focus_app(app)
             }
             Action::BackToGame => self.back_to_game(),
+            Action::OpenCds => self.open_cds(),
             _ => self.desktop.workspace(action),
         }
     }
@@ -251,6 +252,33 @@ impl<D: Desktop> Focuser<D> {
                 Ok(format!("{} was not open: started \"{cmd}\"", app.name))
             }
             FocusPlan::NotRunning => Ok(format!("{} is not open and has no launch command", app.name)),
+        }
+    }
+
+    /// Fenêtre de cds au premier plan, ou cds lancé dans un terminal. La fenêtre d'avant
+    /// (le jeu) est retenue pour « retour au jeu ».
+    fn open_cds(&self) -> Result<String, WmError> {
+        let clients = self.clients()?;
+        let active = self.active_window()?;
+        let window = crate::cds_window::find(&clients);
+        if let (Some(w), Some(a)) = (window, active.as_ref()) {
+            if w.address == a.address {
+                return Ok("cds already shown".into());
+            }
+        }
+        if let Some(a) = active.filter(|a| !a.is_any_app(&self.apps) && !crate::cds_window::is_cds(a)) {
+            *self.game.borrow_mut() = Some(a.address);
+        }
+        match window {
+            Some(w) => {
+                let how = self.desktop.focus(w)?;
+                Ok(format!("cds shown{how}"))
+            }
+            None => {
+                let cmd = crate::cds_window::launch_command()?;
+                self.desktop.launch(&cmd)?;
+                Ok(format!("cds was not open: started \"{cmd}\""))
+            }
         }
     }
 
@@ -443,5 +471,35 @@ mod tests {
         assert!(hypr.requests().contains(&"dispatch hl.dsp.exec_cmd(\"discord\")".to_string()));
         assert_eq!(f.remembered().as_deref(), Some("0xgame"));
         assert!(f.run(&Action::FocusApp(9)).is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn open_cds_shows_its_window_then_back_to_the_game() {
+        const WITH_CDS: &str = r#"[{"address":"0xgame","class":"steam_app_42","title":"Game","workspace":{"id":1,"name":"1"},"focusHistoryID":0},
+            {"address":"0xc","class":"Alacritty","title":"Controller Desktop Switcher","workspace":{"id":3,"name":"3"},"focusHistoryID":2}]"#;
+        let hypr = fake("opencds", "0xgame", WITH_CDS);
+        let f = Focuser::new(hypr.client(), apps());
+        assert_eq!(f.run(&Action::OpenCds).unwrap(), "cds shown");
+        assert!(hypr.requests().contains(&"dispatch hl.dsp.focus({ window = \"address:0xc\" })".to_string()), "{:?}", hypr.requests());
+        assert_eq!(f.remembered().as_deref(), Some("0xgame"), "the game is remembered");
+        assert_eq!(f.run(&Action::OpenCds).unwrap(), "cds already shown");
+        assert_eq!(f.run(&Action::BackToGame).unwrap(), "back to steam_app_42 (window shown before the app)");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn open_cds_starts_a_terminal_when_closed() {
+        let hypr = fake("opencdslaunch", "0xgame", r#"[{"address":"0xgame","class":"steam_app_42","title":"Game"}]"#);
+        let f = Focuser::new(hypr.client(), apps());
+        match crate::cds_window::launch_command() {
+            Ok(cmd) => {
+                assert_eq!(f.run(&Action::OpenCds).unwrap(), format!("cds was not open: started \"{cmd}\""));
+                assert!(hypr.requests().iter().any(|r| r.starts_with("dispatch hl.dsp.exec_cmd(")), "{:?}", hypr.requests());
+            }
+            // Machine de test sans aucun terminal : l'erreur le dit.
+            Err(e) => assert!(f.run(&Action::OpenCds).unwrap_err().to_string().contains("no terminal found"), "{e}"),
+        }
+        assert_eq!(f.remembered().as_deref(), Some("0xgame"));
     }
 }

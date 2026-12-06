@@ -27,8 +27,10 @@ max_actions_per_minute = 20    # protection against trigger loops
 
 [emergency]
 # Hold both buttons to turn all shortcuts off or back on.
+enabled = true
 buttons = ["BTN_SELECT", "BTN_START"]   # View + Menu
 hold_ms = 3000
+notify = true                  # desktop notification when shortcuts turn off or back on
 
 [workspaces]
 cycle = "monitor"              # "monitor": stay on the current screen; "all": every screen
@@ -39,7 +41,8 @@ only = []                      # restrict to some controllers ("vid:pid", see cd
 
 [interface]
 look = "auto"                  # cds look: "auto", "rounded" (needs a Nerd Font), "square" or "ascii"
-colors = "auto"                # cds colors: "auto" (follows a light or dark background), "dark", "light", "terminal" (its 16 colors) or "none"
+colors = "auto"                # cds colors: "auto" (follows a light or dark background), "dark", "light" or "none"
+terminal_theme = false         # cds: true = use the 16 colors of your terminal theme instead of the cds palette
 language = "auto"              # cds language: "auto" (system language), "en" or "fr"
 mouse = true                   # cds: clicks and wheel (false keeps the terminal's own text selection)
 autosave = false               # cds: save and apply changes by itself, 1 s after the last one
@@ -155,6 +158,8 @@ pub enum Action {
     FocusApp(usize),
     /// Revenir à la fenêtre active avant le dernier `FocusApp` (le jeu).
     BackToGame,
+    /// Afficher la fenêtre de cds, ou ouvrir un terminal qui lance cds.
+    OpenCds,
 }
 
 /// Que faire quand l'application a déjà le focus.
@@ -220,7 +225,13 @@ impl Action {
             Action::Workspace(n) => format!("workspace {n}"),
             Action::FocusApp(i) => format!("show app #{}", i + 1),
             Action::BackToGame => "back to the game".into(),
+            Action::OpenCds => "open Controller Desktop Switcher".into(),
         }
+    }
+
+    /// Action de bureau virtuel (Hyprland seulement ; impossible sous Windows).
+    pub fn is_workspace(&self) -> bool {
+        matches!(self, Action::NextWorkspace | Action::PreviousWorkspace | Action::LastWorkspace | Action::Workspace(_))
     }
 
     /// Nom utilisé dans la configuration et en ligne de commande (sauf `focus_app`, qui a besoin de la liste des applications).
@@ -230,15 +241,16 @@ impl Action {
             ("previous_workspace", None) => Ok(Action::PreviousWorkspace),
             ("last_workspace", None) => Ok(Action::LastWorkspace),
             ("back_to_game", None) => Ok(Action::BackToGame),
+            ("open_cds", None) => Ok(Action::OpenCds),
             ("focus_app", _) => Err("action \"focus_app\" needs an app".into()),
             ("workspace", Some(n)) if (1..=99).contains(&n) => Ok(Action::Workspace(n)),
             ("workspace", Some(n)) => Err(format!("workspace number {n} out of range (1 to 99)")),
             ("workspace", None) => Err("action \"workspace\" needs a number".into()),
-            (a @ ("next_workspace" | "previous_workspace" | "last_workspace" | "back_to_game"), Some(_)) => {
+            (a @ ("next_workspace" | "previous_workspace" | "last_workspace" | "back_to_game" | "open_cds"), Some(_)) => {
                 Err(format!("\"number\" is not used with action \"{a}\""))
             }
             (other, _) => Err(format!(
-                "unknown action \"{other}\" (next_workspace, previous_workspace, last_workspace, workspace, focus_app, back_to_game)"
+                "unknown action \"{other}\" (next_workspace, previous_workspace, last_workspace, workspace, focus_app, back_to_game, open_cds)"
             )),
         }
     }
@@ -252,6 +264,36 @@ pub enum Target {
 }
 
 impl Target {
+    /// Nom habituel d'un bouton de manette type Xbox (« View », « LB »…), s'il en a un.
+    pub fn usual_name(self) -> Option<&'static str> {
+        match self {
+            Target::Key(0x130) => Some("A"),
+            Target::Key(0x131) => Some("B"),
+            Target::Key(0x133) => Some("X"),
+            Target::Key(0x134) => Some("Y"),
+            Target::Key(0x136) => Some("LB"),
+            Target::Key(0x137) => Some("RB"),
+            Target::Key(0x13a) => Some("View"),
+            Target::Key(0x13b) => Some("Menu"),
+            Target::Key(0x13c) => Some("Xbox"),
+            Target::Key(0x13d) => Some("L3"),
+            Target::Key(0x13e) => Some("R3"),
+            Target::Key(167) => Some("Share"),
+            Target::Key(0x220) => Some("D-pad up"),
+            Target::Key(0x221) => Some("D-pad down"),
+            Target::Key(0x222) => Some("D-pad left"),
+            Target::Key(0x223) => Some("D-pad right"),
+            Target::Axis(2) => Some("LT"),
+            Target::Axis(5) => Some("RT"),
+            _ => None,
+        }
+    }
+
+    /// Nom court pour un message : le nom habituel, sinon le nom technique.
+    pub fn short_name(self) -> String {
+        self.usual_name().map_or_else(|| self.name(), str::to_string)
+    }
+
     /// `BTN_THUMBR`, `KEY_RECORD`, `0x13e`, `ABS_Z`…
     pub fn parse(s: &str) -> Option<Target> {
         let t = s.trim();
@@ -351,6 +393,8 @@ pub struct Config {
     pub autosave: bool,
     /// Couleurs de l'interface `cds`.
     pub colors: Colors,
+    /// cds : prendre les 16 couleurs du thème du terminal au lieu de la palette de cds.
+    pub terminal_theme: bool,
     /// cds : clics et molette (désactivable pour garder la sélection de texte du terminal).
     pub mouse: bool,
     /// Langue de l'interface `cds`.
@@ -365,7 +409,11 @@ pub struct Config {
     /// Ce que suivent les mises à jour : les releases (tags) ou chaque commit de main.
     pub update_channel: UpdateChannel,
     pub engine: EngineConfig,
+    /// Arrêt d'urgence : la combinaison coupe ou rétablit tous les raccourcis.
+    pub emergency_enabled: bool,
     pub emergency: (Target, Target),
+    /// Notification du bureau quand l'arrêt d'urgence coupe ou rétablit les raccourcis.
+    pub emergency_notify: bool,
     pub cycle: Cycle,
     pub ignore_virtual: bool,
     /// Manettes autorisées (VID, PID). Vide = toutes.
@@ -457,8 +505,6 @@ choice! {
         Auto = "auto",
         Dark = "dark",
         Light = "light",
-        /// Les 16 couleurs du thème du terminal.
-        Terminal = "terminal",
         None = "none",
     }
 }
@@ -489,6 +535,7 @@ struct RawInterface {
     look: Option<String>,
     autosave: Option<bool>,
     colors: Option<String>,
+    terminal_theme: Option<bool>,
     mouse: Option<bool>,
     language: Option<String>,
 }
@@ -593,8 +640,10 @@ struct RawGestures {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawEmergency {
+    enabled: Option<bool>,
     buttons: Option<Vec<String>>,
     hold_ms: Option<u64>,
+    notify: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -717,7 +766,14 @@ impl Config {
         }
 
         let look = choice_value("[interface]", "look", raw.interface.look.as_deref(), Look::parse, Look::names)?;
-        let colors = choice_value("[interface]", "colors", raw.interface.colors.as_deref(), Colors::parse, Colors::names)?;
+        // Ancienne forme (0.12) : colors = "terminal" = thème du terminal, palette automatique.
+        let legacy_terminal = raw.interface.colors.as_deref() == Some("terminal");
+        let colors = if legacy_terminal {
+            Colors::Auto
+        } else {
+            choice_value("[interface]", "colors", raw.interface.colors.as_deref(), Colors::parse, Colors::names)?
+        };
+        let terminal_theme = raw.interface.terminal_theme.unwrap_or(legacy_terminal);
         let language = choice_value("[interface]", "language", raw.interface.language.as_deref(), Language::parse, Language::names)?;
         let cycle = match raw.workspaces.cycle.as_deref() {
             None | Some("monitor") => Cycle::Monitor,
@@ -819,6 +875,7 @@ impl Config {
             look,
             autosave: raw.interface.autosave.unwrap_or(false),
             colors,
+            terminal_theme,
             mouse: raw.interface.mouse.unwrap_or(true),
             language,
             windows_focus_assist: raw.windows.focus_assist.unwrap_or(false),
@@ -826,7 +883,9 @@ impl Config {
             updates,
             update_channel,
             engine,
+            emergency_enabled: raw.emergency.enabled.unwrap_or(true),
             emergency,
+            emergency_notify: raw.emergency.notify.unwrap_or(true),
             cycle,
             ignore_virtual: raw.controllers.ignore_virtual.unwrap_or(true),
             only,
@@ -897,6 +956,11 @@ impl Config {
         (self.emergency.0.button_id(), self.emergency.1.button_id())
     }
 
+    /// Combinaison d'urgence en service (`None` si l'arrêt d'urgence est désactivé).
+    pub fn emergency_combo(&self) -> Option<(ButtonId, ButtonId)> {
+        self.emergency_enabled.then(|| self.emergency_ids())
+    }
+
     /// Gâchettes analogiques utilisées par un raccourci ou par l'urgence.
     pub fn trigger_axes(&self) -> Vec<u16> {
         let mut axes: Vec<u16> = self
@@ -904,7 +968,7 @@ impl Config {
             .iter()
             .filter(|s| self.is_active(s))
             .flat_map(|s| s.gesture.targets())
-            .chain([self.emergency.0, self.emergency.1])
+            .chain(if self.emergency_enabled { vec![self.emergency.0, self.emergency.1] } else { Vec::new() })
             .filter_map(|t| match t {
                 Target::Axis(c) => Some(c),
                 Target::Key(_) => None,
@@ -933,6 +997,7 @@ impl Action {
             Action::Workspace(n) => ("workspace", Some(*n)),
             Action::FocusApp(_) => ("focus_app", None),
             Action::BackToGame => ("back_to_game", None),
+            Action::OpenCds => ("open_cds", None),
         }
     }
 }
@@ -962,7 +1027,9 @@ impl Config {
             .iter()
             .map(|s| format!("shortcut not available on this controller: {} (button not reported)", s.gesture.describe()))
             .collect();
-        let emergency = if self.emergency_available(keys, abs) {
+        let emergency = if !self.emergency_enabled {
+            None
+        } else if self.emergency_available(keys, abs) {
             Some(self.emergency_ids())
         } else {
             notes.push(format!(
@@ -990,10 +1057,12 @@ impl Config {
             e.double_click_window_ms, e.max_press_ms, e.cooldown_ms, e.debounce_ms, e.max_actions_per_minute
         ));
         s.push_str(&format!(
-            "[emergency]\nbuttons = [\"{}\", \"{}\"]\nhold_ms = {}\n\n",
+            "[emergency]\nenabled = {}\nbuttons = [\"{}\", \"{}\"]\nhold_ms = {}\nnotify = {}\n\n",
+            self.emergency_enabled,
             self.emergency.0.name(),
             self.emergency.1.name(),
-            e.emergency_hold_ms
+            e.emergency_hold_ms,
+            self.emergency_notify
         ));
         let cycle = match self.cycle {
             Cycle::Monitor => "monitor",
@@ -1003,9 +1072,10 @@ impl Config {
         let only: Vec<String> = self.only.iter().map(|(v, p)| format!("\"{v:04x}:{p:04x}\"")).collect();
         s.push_str(&format!("[controllers]\nignore_virtual = {}\nonly = [{}]\n", self.ignore_virtual, only.join(", ")));
         s.push_str(&format!(
-            "\n[interface]\nlook = \"{}\"\ncolors = \"{}\"\nlanguage = \"{}\"\nmouse = {}\nautosave = {}\n",
+            "\n[interface]\nlook = \"{}\"\ncolors = \"{}\"\nterminal_theme = {}\nlanguage = \"{}\"\nmouse = {}\nautosave = {}\n",
             self.look.name(),
             self.colors.name(),
+            self.terminal_theme,
             self.language.name(),
             self.mouse,
             self.autosave
@@ -1140,7 +1210,12 @@ mod tests {
         let back = Config::from_toml(&c.to_toml()).unwrap();
         assert_eq!(back, c, "written then read back identically");
         let e = Config::from_toml("[interface]\ncolors = \"purple\"\n").unwrap_err().to_string();
-        assert!(e.contains("unknown colors \"purple\"") && e.contains("\"terminal\""), "{e}");
+        assert!(e.contains("unknown colors \"purple\"") && e.contains("\"light\""), "{e}");
+        let legacy = Config::from_toml("[interface]\ncolors = \"terminal\"\n").unwrap();
+        assert_eq!((legacy.colors, legacy.terminal_theme), (Colors::Auto, true), "0.12 files keep their choice");
+        assert!(!Config::from_toml("").unwrap().terminal_theme, "the cds palette by default");
+        let t = Config::from_toml("[interface]\nterminal_theme = true\ncolors = \"none\"\n").unwrap();
+        assert!(Config::from_toml(&t.to_toml()).unwrap().terminal_theme, "written and read back");
         let e = Config::from_toml("[interface]\nlanguage = \"de\"\n").unwrap_err().to_string();
         assert!(e.contains("\"en\", \"fr\""), "{e}");
     }
@@ -1211,6 +1286,15 @@ mod tests {
     fn invalid_values_are_rejected_in_english() {
         assert!(error_of("[gestures]\ndouble_click_ms = 2000").contains("out of range"));
         assert!(error_of("[emergency]\nbuttons = [\"BTN_SELECT\"]").contains("exactly two"));
+        let d = Config::defaults();
+        assert!(d.emergency_enabled && d.emergency_notify && d.emergency_combo().is_some(), "on, with a notification, by default");
+        let off = Config::from_toml("[emergency]\nenabled = false\nnotify = false\nbuttons = [\"BTN_THUMBL\", \"BTN_THUMBR\"]\n").unwrap();
+        assert!(!off.emergency_enabled && !off.emergency_notify && off.emergency_combo().is_none());
+        let back = Config::from_toml(&off.to_toml()).unwrap();
+        assert_eq!((back.emergency_enabled, back.emergency_notify, back.emergency), (false, false, off.emergency), "written and read back");
+        let (_, engine, notes) = off.engine_for(&[0x13d], &[], |_| None);
+        assert!(notes.iter().all(|n| !n.contains("emergency")), "no warning about a combo that is off: {notes:?}");
+        drop(engine);
         assert!(error_of("[emergency]\nbuttons = [\"BTN_SELECT\", \"BTN_SELECT\"]").contains("different"));
         assert!(error_of("[controllers]\nonly = [\"xbox\"]").contains("vid:pid"));
         assert!(error_of("[workspaces]\ncycle = \"everywhere\"").contains("unknown cycle"));

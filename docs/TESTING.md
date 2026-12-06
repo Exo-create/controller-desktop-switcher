@@ -29,7 +29,7 @@ cds
 - [ ] 2.5 Apps tab: `Enter` on Discord, press a button, pick a gesture: the app shows its shortcut; Shortcuts lists "show Discord".
 - [ ] 2.5b Shortcuts tab: `a`, press the D-pad (up, then try left): it is captured as "D-pad up (BTN_DPAD_UP)"; a double click D-pad up shortcut works. "Last buttons" shows D-pad presses.
 - [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks only about the unsaved change: `s` save and quit, `q` quit without saving, `Esc` cancel.
-- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `i` then `Esc` closes the details; `Esc` asks "Quit Controller Desktop Switcher?" (still on Settings); `Esc` cancels; `Esc` then `q` quits. The bottom bar never shows "Esc back".
+- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `Esc` asks "Quit Controller Desktop Switcher?" (still on Settings); `Esc` cancels; `Esc` then `q` quits. The bottom bar never shows "Esc back".
 - [ ] 2.7d Give Discord three shortcuts on the same button (B, B double click, combo View + B). Its details show one **Shortcuts** section: `View + B` combo (hold View), `B ×2` double click, `B` single click, aligned. The Apps list shows "View + B   and 2 more". Dashboard and Shortcuts tab use the same notation.
 - [ ] 2.7e Discord selected, `x`: a list of the three. `Enter` at once removes only the highlighted one. Again `x`, `Space` on two, `Enter`: both go. With one left, `x` asks yes / no. `x`, `a`, `Esc`: nothing removed.
 - [ ] 2.7f Shortcuts tab: select `R3 ×2`: Conflicts none. Select `B`: the conflict names "B ×2 → show Discord", not a number.
@@ -48,7 +48,8 @@ cds
 - [ ] L.2 Settings → Interface → Language → English, then Français: the window changes at once, and after `s` and reopening `cds`, the choice is kept. `cds status` and `cds --help` follow it.
 - [ ] L.3 In French, the bottom bar of the Apps tab at 80 columns: no overlap, `…` when commands are hidden, `Échap` / `Entrée` key names.
 - [ ] T.1 Light terminal theme (for example Omarchy light theme, or a light profile): Colors Auto shows "Auto (Light)"; selection and texts are readable. Dark theme: "Auto (Dark)".
-- [ ] T.2 Colors → Terminal: colours follow your theme; selected row is bold with the `›` cursor. Colors → None: no colours, still usable.
+- [ ] T.2 Terminal theme → On: colours follow your theme (titles in its blue); selected row is bold with the `▶` cursor. Off: the classic cds look (blue titles, discreet frames), as in 0.11. Colors → None: no colours, still usable.
+- [ ] T.4 Settings: each setting shows its details in grey under the sentence, no key needed. `R` → `Enter` (Settings only): settings back to the defaults, apps and shortcuts unchanged; `R` → `a`: everything back to the defaults.
 - [ ] T.3 Look → ASCII: only `+ - |` and letters, accents shown without accents. `LANG=C` in the Linux console (TTY): ASCII by itself.
 - [ ] M.1 Mouse: click each tab; click a row in Shortcuts and Apps; double-click a row in Apps (adds a shortcut); click a choice in Settings; click `a add` in the bottom bar.
 - [ ] M.2 Open a question (`d`): clicking next to it does nothing; clicking `No` closes it; `Esc cancel` in the bottom bar closes it.
@@ -65,7 +66,9 @@ Open two workspaces on the same screen, each with a window.
 - [ ] 3.3 Share (Xbox): back to the last workspace.
 - [ ] 3.4 Same double clicks with the Mamba.
 - [ ] 3.5 A single click on R3 changes nothing.
-- [ ] 3.6 Hold View + Menu for 3 s: `[EMERGENCY] shortcuts OFF`; a double click R3 then gives `[IGNORED]`. Hold again: back on.
+- [ ] 3.6 Hold View + Menu for 3 s: `[EMERGENCY] shortcuts OFF` and a notification "Controller shortcuts off"; a double click R3 then gives `[IGNORED]`. Hold again: back on, notification "Controller shortcuts on".
+- [ ] 3.6b Settings → Emergency switch: Buttons → L3 + R3, save: holding L3 + R3 now toggles, View + Menu no longer does. Notification → Off: no notification, the log still says it. Enabled → Off: no combo at all (`cds check` says "Emergency : off").
+- [ ] 3.6c Add a shortcut with "open Controller Desktop Switcher". With cds open on another workspace: the shortcut brings its window to the front. Quit cds, use it again: a terminal opens with cds. Then "back to the game" returns to the window shown before.
 - [ ] 3.7 Unplug the Xbox: `[-] controller lost`. Plug it back: `[+] controller connected`, shortcuts work again.
 
 ## 3b. Apps (no game needed)
@@ -105,6 +108,7 @@ Install from your clone (INSTALL.md): `git clone …`, `cd controller-desktop-sw
 - [ ] W.6b Only if W.6 was refused: Settings → Windows → Focus assist → On, `s`, try again; note whether it now works.
 - [ ] W.7 Same shortcut again: back to the window you were on.
 - [ ] W.8 With a game (borderless windowed): the game keeps reacting to the controller normally; show Discord, then back to the game.
+- [ ] W.9 Emergency combo: a Windows notification "Controller shortcuts off" appears (and "on" the second time). A shortcut "open Controller Desktop Switcher" brings the cds window to the front, or opens cds in a terminal when it is closed.
 - [ ] W.9 With Steam running (Steam Input on), the same press does not fire twice (the log may show `same press already seen on another slot`).
 - [ ] W.10 Sign out and back in: the service starts by itself (`cds` shows `SERVICE ON`). `t` stops it and it no longer starts with Windows.
 - [ ] W.11 CPU: Task Manager shows `cds-daemon.exe` near 0 %.

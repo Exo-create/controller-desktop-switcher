@@ -1,6 +1,6 @@
 # Localization
 
-`cds` (the settings window and the command line) is available in English and French. The service (`cds-daemon`, `cds-service`) and `cds-probe` print technical logs and reports in English on purpose: they are what users paste into bug reports.
+`cds` (the settings window and the command line) is available in English and French. The service (`cds-daemon`, `cds-service`) and `cds-probe` print technical logs and reports in English on purpose: they are what users paste into bug reports. The one thing the service shows the user, the emergency switch notification, follows the cds language (setting, or the system language through `platform::locale`, the same detection as `cds`): its four texts are in `crates/daemon/src/notice.rs`, in English and French, since the service does not load Fluent.
 
 ## How it works
 

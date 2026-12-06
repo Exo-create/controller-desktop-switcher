@@ -12,6 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub mod capture;
+pub mod locale;
+pub mod notify;
 pub mod update;
 
 /// Nom du dossier de l'application (configuration, journal).
