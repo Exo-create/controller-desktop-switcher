@@ -305,7 +305,9 @@ impl Theme {
                 focus: Style::new().fg(Color::Blue),
                 toast: Style::new(),
                 button_on: Style::new().fg(Color::Black).bg(Color::Blue).add_modifier(bold),
-                button_idle: Style::new().add_modifier(Modifier::REVERSED),
+                // Bouton non choisi : texte simple (la vidéo inverse faisait un bloc blanc avec
+                // beaucoup de thèmes) ; seul le bouton choisi est en couleur.
+                button_idle: Style::new(),
                 mode,
             },
             Mode::Palette(bg, depth) => {

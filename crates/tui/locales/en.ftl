@@ -254,7 +254,7 @@ question-remove-one = Remove the shortcut { $gesture } from { $name }? { $name }
 question-remove-all = Remove the { $n } shortcuts of { $name }? { $name } stays in your apps.
 question-reset-autosave = Back to the defaults: only the settings (your apps and shortcuts stay), or everything? Autosave will save it right away.
 question-reset = Back to the defaults: only the settings (your apps and shortcuts stay), or everything? Nothing is written until you save.
-question-quit = Quit Controller Desktop Switcher?
+question-quit = Close the cds window?
 notice-shortcut-deleted = Removed "{ $gesture }".
 notice-app-deleted =
     { $n ->

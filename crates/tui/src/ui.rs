@@ -1254,7 +1254,9 @@ fn confirm(f: &mut Frame, over: Rect, app: &App, c: Confirm) {
             } else if app.dirty() {
                 lines.push(Line::from(muted(t!("quit-saved-first"))));
             }
-            (t!("button-quit"), t.focus)
+            // Titre : l'application ; la question dit « fermer » et le bouton « quitter » (pas
+            // trois fois le même mot).
+            ("Controller Desktop Switcher", t.focus)
         }
         Confirm::Reset => (t!("dialog-reset-title"), t.warn),
         Confirm::Command => (t!("dialog-run-title"), t.warn),
@@ -1636,7 +1638,7 @@ mod tests {
         a.service = ServiceState::Running;
         a.on_key(Key::Esc);
         let s = screen(&a);
-        assert!(s.contains("Quit Controller Desktop Switcher?") && s.contains("keeps running") && s.contains("q quit"), "{s}");
+        assert!(s.contains("Close the cds window?") && s.contains("keeps running") && s.contains("q quit"), "{s}");
         a.on_key(Key::Esc);
         a.service = ServiceState::Stopped;
         a.config.cycle = config::Cycle::All;

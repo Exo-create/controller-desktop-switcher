@@ -29,7 +29,7 @@ cds
 - [ ] 2.5 Apps tab: `Enter` on Discord, press a button, pick a gesture: the app shows its shortcut; Shortcuts lists "show Discord".
 - [ ] 2.5b Shortcuts tab: `a`, press the D-pad (up, then try left): it is captured as "D-pad up (BTN_DPAD_UP)"; a double click D-pad up shortcut works. "Last buttons" shows D-pad presses.
 - [ ] 2.6 Settings tab: `Enter` on the double-click delay, `←`/`→` change it, `Enter`; `q` asks only about the unsaved change: `s` save and quit, `q` quit without saving, `Esc` cancel.
-- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `Esc` asks "Quit Controller Desktop Switcher?" (still on Settings); `Esc` cancels; `Esc` then `q` quits. The bottom bar never shows "Esc back".
+- [ ] 2.7 `Esc` step by step: open `?` in Settings → `Esc` closes it; `Esc` asks "Close the cds window?" (still on Settings); `Esc` cancels; `Esc` then `q` quits. The bottom bar never shows "Esc back".
 - [ ] 2.7d Give Discord three shortcuts on the same button (B, B double click, combo View + B). Its details show one **Shortcuts** section: `View + B` combo (hold View), `B ×2` double click, `B` single click, aligned. The Apps list shows "View + B   and 2 more". Dashboard and Shortcuts tab use the same notation.
 - [ ] 2.7e Discord selected, `x`: a list of the three. `Enter` at once removes only the highlighted one. Again `x`, `Space` on two, `Enter`: both go. With one left, `x` asks yes / no. `x`, `a`, `Esc`: nothing removed.
 - [ ] 2.7f Shortcuts tab: select `R3 ×2`: Conflicts none. Select `B`: the conflict names "B ×2 → show Discord", not a number.

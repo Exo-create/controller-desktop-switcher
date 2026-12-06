@@ -3097,7 +3097,7 @@ mod tests {
         let mut a = app("escquit");
         a.on_key(Key::Esc);
         assert!(!a.quit, "Esc never quits by itself");
-        assert_eq!(a.confirm_question(), "Quit Controller Desktop Switcher?");
+        assert_eq!(a.confirm_question(), "Close the cds window?");
         assert_eq!(a.confirm_buttons(), vec![(Key::Char('q'), "Quit"), (Key::Esc, "Cancel")]);
         assert_eq!(a.global_keys()[2], ("q", "quit", true));
         a.on_key(Key::Esc);

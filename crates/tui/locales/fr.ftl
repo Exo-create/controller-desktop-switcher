@@ -253,7 +253,7 @@ question-remove-one = Retirer le raccourci { $gesture } de { $name } ? { $name }
 question-remove-all = Retirer les { $n } raccourcis de { $name } ? { $name } reste dans vos apps.
 question-reset-autosave = Revenir aux valeurs par défaut : les réglages seuls (vos apps et raccourcis restent), ou tout ? L'enregistrement auto enregistrera tout de suite.
 question-reset = Revenir aux valeurs par défaut : les réglages seuls (vos apps et raccourcis restent), ou tout ? Rien n'est écrit avant d'enregistrer.
-question-quit = Quitter Controller Desktop Switcher ?
+question-quit = Fermer la fenêtre de cds ?
 notice-shortcut-deleted = « { $gesture } » supprimé.
 notice-app-deleted =
     { $n ->

@@ -18,7 +18,7 @@ Open `cds` (Start menu on Windows; type `cds` in a terminal on Omarchy).
 - `←` / `→` (or `Tab`, `1`–`4`) switch tabs. `↑` / `↓` move in a list, `Home` / `End` jump to its first / last line. `s` saves and applies.
 - `Esc` closes what is open (help, a question, a list, a field, a value being changed — the change is cancelled). With nothing open, on any tab, it asks to quit.
 - `q` quits **at once**, from any screen (whatever was open is cancelled). `Ctrl+C` does the same. The only question it asks is about unsaved changes when autosave is off: `s` save and quit, `q` quit without saving, `Esc` stay. While you type a name or a command, `q` is typed into the field.
-- `Esc` never quits by itself: with nothing open it asks **Quit Controller Desktop Switcher?** — `q` quits, `Esc` goes back to the application.
+- `Esc` never quits by itself: with nothing open it asks **Close the cds window?** — `q` quits, `Esc` goes back to the application.
 - Quitting `cds` only closes this window: the **background service keeps running** and your shortcuts keep working. The quit question (from `Esc`) says so, or warns you if the service is stopped. To stop the service, use `t` on the Dashboard.
 - Closing the terminal window itself cannot be intercepted: unsaved changes are then lost. Autosave (Settings) avoids that.
 - If the settings file changes elsewhere (another `cds` window, `cds config …`), `cds` reloads it, or warns you if you have unsaved changes here (saving would replace those other changes).
