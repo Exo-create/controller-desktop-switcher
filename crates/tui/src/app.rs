@@ -214,6 +214,43 @@ pub fn dynamic_for(cfg: &Config) -> crate::complete::Dynamic {
     }
 }
 
+/// Outil de Settings → About : une touche, un libellé, et la ligne de commande qu'il exécute
+/// dans la console (la même que l'on taperait : un seul chemin, et la commande s'apprend).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tool {
+    pub key: char,
+    pub label: &'static str,
+    pub line: String,
+}
+
+/// Outils proposés dans About.
+pub fn about_tools() -> Vec<Tool> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default();
+    let report = home.join("cds-report.txt").display().to_string();
+    let tool = |key, label, line: &str| Tool { key, label, line: line.to_string() };
+    vec![
+        tool('c', t!("tool-check"), "check"),
+        tool('u', t!("tool-update-check"), "update --check"),
+        tool('i', t!("tool-update"), "update"),
+        tool('d', t!("tool-report"), &format!("report -o {}", crate::console::quote(&report))),
+        tool('l', t!("tool-logs"), "logs"),
+        tool('v', t!("tool-config"), "config show"),
+    ]
+}
+
+/// Ligne de commande d'une action (« action focus_app Discord ») : celle que `t` exécute
+/// pour tester un raccourci, et que l'on peut taper soi-même.
+pub fn action_line(cfg: &Config, action: &Action) -> String {
+    let (name, number) = action.config_name();
+    match (action, number) {
+        (Action::FocusApp(i), _) => {
+            format!("action {name} {}", crate::console::quote(&cfg.apps.get(*i).map(|a| a.name.clone()).unwrap_or_default()))
+        }
+        (_, Some(n)) => format!("action {name} {n}"),
+        (_, None) => format!("action {name}"),
+    }
+}
+
 /// Une manette telle qu'affichée sur le tableau de bord.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControllerRow {
@@ -419,6 +456,9 @@ pub struct App {
     pub pending: Option<crate::cli::Cmd>,
     /// Commande de la console à exécuter dans le vrai terminal (`Effect::RunInTerminal`).
     pub pending_terminal: Option<crate::cli::Cmd>,
+    /// La commande de la console en cours a été lancée par un bouton ailleurs (test d'un
+    /// raccourci) : son résultat est aussi annoncé par une notification.
+    pub notify_job: bool,
     /// Contexte des commandes : le vrai (fichier, service) ; un faux dans les tests.
     pub ctx_factory: fn() -> Result<crate::commands::Ctx, String>,
     pub config: Config,
@@ -499,6 +539,7 @@ impl App {
             console: crate::console::Console::new(history, dynamic_for(&config)),
             pending: None,
             pending_terminal: None,
+            notify_job: false,
             ctx_factory: crate::commands::Ctx::real,
             saved: config.clone(),
             config,
@@ -626,6 +667,7 @@ impl App {
                 keys.push(("a", t!("hint-add")));
                 if let Some(sc) = self.config.shortcuts.get(self.shortcut_sel) {
                     keys.push(("e", if sc.enabled { t!("hint-disable") } else { t!("hint-enable") }));
+                    keys.push(("t", t!("hint-test")));
                     keys.push(("d", t!("hint-delete")));
                 }
             }
@@ -1660,6 +1702,10 @@ impl App {
                     self.wizard_preset = None;
                     self.wizard = Some(Wizard::Button);
                 }
+                Key::Char('t') if self.shortcut_sel < self.config.shortcuts.len() => {
+                    let action = self.config.shortcuts[self.shortcut_sel].action;
+                    self.test_action(&action);
+                }
                 Key::Char('e') | Key::Char(' ') if self.shortcut_sel < self.config.shortcuts.len() => {
                     self.toggle_shortcut(self.shortcut_sel);
                 }
@@ -1671,6 +1717,11 @@ impl App {
             Tab::Apps => self.apps_key(key),
             Tab::Console => {}
             Tab::Settings => match key {
+                // Outils de About : leur ligne de commande, exécutée dans la console.
+                Key::Char(c) if self.current_setting() == Setting::About && about_tools().iter().any(|t| t.key == c) => {
+                    let line = about_tools().into_iter().find(|t| t.key == c).map(|t| t.line).unwrap_or_default();
+                    return self.console_run(&line);
+                }
                 Key::Up => {
                     self.setting_sel = self.setting_sel.saturating_sub(1);
                 }
@@ -1890,10 +1941,29 @@ impl App {
     /// changer le fichier de réglages : il est relu tout de suite.
     pub fn poll_console(&mut self) -> bool {
         let (changed, finished) = self.console.poll();
-        if finished.is_some() {
+        if let Some(ok) = finished {
             self.check_settings_file();
+            if std::mem::take(&mut self.notify_job) {
+                let last = self.console.output.last().map(|l| l.text()).unwrap_or_default();
+                self.notify(if ok { Level::Success } else { Level::Warning }, last);
+            }
         }
         changed
+    }
+
+    /// Exécute une action tout de suite (test d'un raccourci), par sa ligne de commande :
+    /// elle reste dans la console, et son résultat s'affiche en notification.
+    pub fn test_action(&mut self, action: &Action) {
+        if self.console.job.is_some() {
+            self.notify(Level::Warning, t!("console-busy"));
+            return;
+        }
+        let line = action_line(&self.config, action);
+        self.console.input = TextInput::new(line.as_str());
+        if self.console_submit() == Effect::None && self.console.job.is_some() {
+            self.notify_job = true;
+            self.notify(Level::Pending, t!("notice-testing", command = line.as_str()));
+        }
     }
 
     pub fn help_lines(&self) -> Vec<(&'static str, &'static str)> {
@@ -1903,6 +1973,7 @@ impl App {
                 ("a", t!("help-shortcuts-a")),
                 ("e / Space", t!("help-shortcuts-e")),
                 ("d", t!("help-shortcuts-d")),
+                ("t", t!("help-shortcuts-t")),
                 ("", t!("help-shortcuts-game")),
             ],
             Tab::Apps => vec![
@@ -1929,6 +2000,7 @@ impl App {
                 ("Enter", t!("help-settings-enter")),
                 ("+/-", t!("help-settings-plus-minus")),
                 ("R", t!("help-settings-r")),
+                ("c u i d l v", t!("help-settings-tools")),
             ],
         };
         lines.extend([
@@ -2093,6 +2165,58 @@ mod tests {
         type_line(&mut a, "completions bash");
         a.on_key(Key::Enter);
         assert!(console_text(&a).contains("terminal"), "terminal-only commands are explained");
+    }
+
+    #[test]
+    fn about_tools_and_typed_commands_give_the_same_result() {
+        let mut a = console_app("paritytool");
+        select(&mut a, Setting::About);
+        a.on_key(Key::Char('v'));
+        assert_eq!(a.tab, Tab::Console, "the tool runs in the console");
+        wait_job(&mut a);
+        let by_button = console_text(&a);
+        type_line(&mut a, "clear");
+        a.on_key(Key::Enter);
+        type_line(&mut a, "config show");
+        a.on_key(Key::Enter);
+        wait_job(&mut a);
+        assert_eq!(console_text(&a), by_button, "button and typed command: same lines");
+        assert!(by_button.starts_with("› config show\n") && by_button.contains("[gestures]"), "{by_button}");
+        let tools = about_tools();
+        assert!(
+            tools.iter().all(|t| matches!(crate::console::parse(&t.line), crate::console::Parsed::Run(_))),
+            "every tool is a real command"
+        );
+        let keys: Vec<char> = tools.iter().map(|t| t.key).collect();
+        assert_eq!(keys, ['c', 'u', 'i', 'd', 'l', 'v']);
+    }
+
+    #[test]
+    fn testing_a_shortcut_runs_its_command_line() {
+        let mut a = console_app("paritytest");
+        a.on_key(Key::Char('2'));
+        assert!(a.footer_keys().contains(&("t", "test")));
+        a.on_key(Key::Char('t'));
+        assert_eq!(a.tab, Tab::Shortcuts, "the shortcut is tested where we are");
+        assert_eq!(a.console.history.entries.last().map(String::as_str), Some("action next_workspace"));
+        assert_eq!(
+            crate::console::parse("action next_workspace"),
+            crate::console::Parsed::Run(crate::cli::Cmd::Action { action: "next_workspace".into(), value: None })
+        );
+        wait_job(&mut a);
+        // Pas de cds-daemon à côté du programme de test : l'erreur est annoncée, rien ne se fige.
+        assert!(a.notice.as_ref().is_some_and(|n| !n.text.is_empty() && n.level == Level::Warning), "{:?}", a.notice);
+        let mut cfg = Config::defaults();
+        cfg.apps.push(config::AppSpec {
+            name: "My App".into(),
+            class: "x".into(),
+            launch: None,
+            if_focused: config::IfFocused::Back,
+            enabled: true,
+        });
+        assert_eq!(action_line(&cfg, &Action::FocusApp(0)), "action focus_app \"My App\"");
+        assert_eq!(action_line(&cfg, &Action::Workspace(3)), "action workspace 3");
+        assert_eq!(action_line(&cfg, &Action::OpenCds), "action open_cds");
     }
 
     const R3: Target = Target::Key(0x13e);

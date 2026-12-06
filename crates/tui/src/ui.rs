@@ -702,6 +702,29 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         }
         Kind::Info => lines.extend(about_lines(app, content_width(detail_area))),
     }
+    // About : outils, chacun avec sa touche et la commande qu'il exécute dans la console.
+    let mut tool_lines: Vec<(usize, char)> = Vec::new();
+    if current == Setting::About {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(format!(" {}", t!("about-tools")), t.title)));
+        for tool in crate::app::about_tools() {
+            tool_lines.push((lines.len(), tool.key));
+            // Une rangée par outil (les clics en dépendent) : la commande est raccourcie si besoin.
+            let room = content_width(detail_area).saturating_sub(tool.label.chars().count() + 7);
+            let command = home_short(&tool.line);
+            let command = if command.chars().count() > room {
+                format!("{}{}", command.chars().take(room.saturating_sub(1)).collect::<String>(), g().ellipsis)
+            } else {
+                command
+            };
+            lines.push(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(format!(" {} ", tool.key), t.keycap),
+                Span::raw(format!(" {}  ", tool.label)),
+                muted(command),
+            ]));
+        }
+    }
     lines.push(Line::from(""));
     let mut hint = Vec::new();
     if app.setting_edit {
@@ -716,6 +739,12 @@ fn settings(f: &mut Frame, app: &App, area: Rect) {
         let y = inner.y + n as u16;
         if y < inner.bottom() {
             hit(row(inner, y), Click::Choice(i));
+        }
+    }
+    for (n, key) in tool_lines {
+        let y = inner.y + n as u16;
+        if y < inner.bottom() {
+            hit(row(inner, y), Click::Key(Key::Char(key)));
         }
     }
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(detail_block), detail_area);
@@ -1550,6 +1579,19 @@ mod tests {
         assert!(screen(&a).contains("lines below"), "scrolled up: says there is more below");
         click(&mut a, "1 Dashboard", false);
         assert_eq!(a.tab, Tab::Dashboard, "a click on a tab leaves the console");
+    }
+
+    #[test]
+    fn about_shows_clickable_tools() {
+        let mut a = app();
+        a.on_key(Key::Char('4'));
+        a.setting_sel = a.settings().len() - 1;
+        let s = screen(&a);
+        assert!(s.contains("Tools") && s.contains("Check the configuration") && s.contains("update --check"), "{s}");
+        click(&mut a, "Show the configuration file", false);
+        assert_eq!(a.tab, Tab::Console);
+        assert_eq!(a.console.history.entries.last().map(String::as_str), Some("config show"));
+        a.console.shutdown();
     }
 
     #[test]
