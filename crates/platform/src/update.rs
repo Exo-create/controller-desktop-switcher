@@ -358,13 +358,22 @@ pub fn check(background: bool, channel: Channel) -> Result<(Check, PathBuf), Upd
     Ok((check, dir))
 }
 
+/// Windows PowerShell 5.1 (présent sur tout Windows), sans le `PSModulePath` hérité : lancé
+/// depuis PowerShell 7, il recevrait les chemins de modules de celui-ci et ne trouverait plus
+/// les siens (Get-FileHash introuvable, vu en CI).
+fn windows_powershell() -> Command {
+    let mut cmd = Command::new("powershell.exe");
+    cmd.env_remove("PSModulePath");
+    cmd
+}
+
 /// Lance le script d'installation de la copie `dir` en mode mise à jour, dans ce terminal.
 pub fn run_install_script(dir: &Path, channel: Channel) -> Result<(), UpdateError> {
     let script = dir.join(INSTALL_SCRIPT);
     let status = if cfg!(windows) {
         // Script de la copie du dépôt de l'utilisateur ; « Bypass » ne vaut que pour ce lancement
         // (la stratégie d'exécution par défaut de Windows refuse tout script local).
-        Command::new("powershell.exe")
+        windows_powershell()
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(&script)
             .arg("-Update")
@@ -396,7 +405,7 @@ pub fn spawn_background_update(dir: &Path, output: &Path, channel: Channel) -> R
         std::fs::create_dir_all(parent).map_err(fail)?;
     }
     let log = std::fs::File::create(output).map_err(fail)?;
-    let mut cmd = Command::new("powershell.exe");
+    let mut cmd = windows_powershell();
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(dir.join(INSTALL_SCRIPT))
         .arg("-Update")

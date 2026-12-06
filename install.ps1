@@ -24,8 +24,13 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 # Empreinte de ce script tel qu'il a été lu : si la version choisie plus bas en a un autre,
-# c'est le nouveau qui fait la suite.
-$SelfHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash
+# c'est le nouveau qui fait la suite. .NET plutôt que Get-FileHash : ce module n'est pas
+# toujours chargeable (mise à jour lancée en arrière-plan par le service).
+function Get-ScriptHash {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($PSCommandPath))) } finally { $sha.Dispose() }
+}
+$SelfHash = Get-ScriptHash
 
 $App = 'Controller Desktop Switcher'
 $Dest = Join-Path $env:LOCALAPPDATA "Programs\$App"
@@ -131,7 +136,7 @@ if ($Here) {
 # La version choisie a un autre install.ps1 : ce script-ci est celui de l'ancienne version et
 # ferait les anciennes étapes. On passe la main au nouveau, sur la version déjà choisie
 # (-Here : pas de nouveau git checkout, donc pas de boucle).
-if (-not $Here -and (Get-FileHash -LiteralPath $PSCommandPath).Hash -ne $SelfHash) {
+if (-not $Here -and (Get-ScriptHash) -ne $SelfHash) {
     Say 'The installation script changed in this version: running the new one'
     $env:CDS_INSTALL_CONTINUE = '1'
     try { & $PSCommandPath -Here -Update:$Update -NoOpen:$NoOpen }
