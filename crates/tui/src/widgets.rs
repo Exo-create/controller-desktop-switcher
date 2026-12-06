@@ -36,12 +36,15 @@ pub enum Click {
     ConsoleInput,
 }
 
-/// Zone que fait défiler la molette (sinon elle fait ↑ / ↓).
+/// Zone de la console que fait défiler la molette (ailleurs elle fait ↑ / ↓).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wheel {
-    ConsoleOutput,
-    ConsoleList,
-    ConsoleDetails,
+    /// Résultats des commandes.
+    Output,
+    /// Liste des commandes.
+    List,
+    /// Panneau Détail.
+    Details,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

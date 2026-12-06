@@ -1939,8 +1939,8 @@ impl App {
         if self.tab == Tab::Console && self.confirm.is_none() && self.wizard.is_none() {
             let c = &mut self.console;
             match zone {
-                Some(Wheel::ConsoleList) => c.select(!up),
-                Some(Wheel::ConsoleDetails) => {
+                Some(Wheel::List) => c.select(!up),
+                Some(Wheel::Details) => {
                     c.detail_scroll = if up { c.detail_scroll.saturating_sub(2) } else { c.detail_scroll + 2 };
                 }
                 _ => c.scroll = if up { (c.scroll + 3).min(c.output.len().saturating_sub(1)) } else { c.scroll.saturating_sub(3) },

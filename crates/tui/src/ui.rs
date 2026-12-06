@@ -900,7 +900,7 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
     let out_block =
         if c.scroll > 0 { out_block.title_bottom(muted(format!(" {} ", t!("console-scrolled", n = c.scroll)))) } else { out_block };
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(out_block), out_area);
-    wheel_zone(out_area, Wheel::ConsoleOutput);
+    wheel_zone(out_area, Wheel::Output);
     // Plus de lignes que de place : une barre montre où l'on est (PgUp/PgDn, molette).
     let shown = visible_output(&c.output, inner.width as usize, inner.height as usize, c.scroll).len();
     if c.output.len() > shown {
@@ -925,7 +925,7 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
             }
             f.render_widget(Paragraph::new(line.clone()), r);
         }
-        wheel_zone(list_rect, Wheel::ConsoleList);
+        wheel_zone(list_rect, Wheel::List);
         if rows.len() > h {
             scrollbar(f, list_rect, rows.len().saturating_sub(h) + 1, offset);
         }
@@ -945,7 +945,7 @@ fn console(f: &mut Frame, app: &App, area: Rect) {
                     Paragraph::new(detail).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(block(t!("console-details"))),
                     detail_rect,
                 );
-                wheel_zone(detail_rect, Wheel::ConsoleDetails);
+                wheel_zone(detail_rect, Wheel::Details);
                 if max_scroll > 0 {
                     scrollbar(f, detail_rect, max_scroll as usize + 1, scroll as usize);
                 }
@@ -1753,7 +1753,7 @@ mod tests {
         a.console.print((0..80).map(|i| crate::output::Line::plain(format!("line {i}"))));
         let s = screen(&a);
         assert!(s.contains('█'), "a scrollbar shows there is more\n{s}");
-        a.on_wheel(true, Some(Wheel::ConsoleOutput));
+        a.on_wheel(true, Some(Wheel::Output));
         assert_eq!(a.console.scroll, 3, "wheel over the results scrolls them");
         a.on_key(Key::PageUp);
         assert_eq!(a.console.scroll, 13, "PgUp too");
@@ -1761,11 +1761,11 @@ mod tests {
         a.on_key(Key::PageDown);
         assert_eq!(a.console.scroll, 0, "back to the end");
         let sel = a.console.sel;
-        a.on_wheel(false, Some(Wheel::ConsoleList));
+        a.on_wheel(false, Some(Wheel::List));
         assert_eq!(a.console.sel, sel + 1, "wheel over the list moves in it");
-        a.on_wheel(false, Some(Wheel::ConsoleDetails));
+        a.on_wheel(false, Some(Wheel::Details));
         assert_eq!(a.console.detail_scroll, 2, "wheel over the details scrolls them");
-        a.on_wheel(false, Some(Wheel::ConsoleList));
+        a.on_wheel(false, Some(Wheel::List));
         assert_eq!(a.console.detail_scroll, 0, "another command: its details from the top");
     }
 
