@@ -94,6 +94,10 @@ jobs:
           & $test
           powershell -NoProfile -Command $test.ToString()
           if ($LASTEXITCODE) { throw 'completion failed in Windows PowerShell 5.1' }
+          # L'interface elle-même, dans un pseudo-terminal Windows : « cds » tapé dans cmd.exe.
+          python -m pip install --quiet --disable-pip-version-check pywinpty
+          python packaging/test-tui-conpty.py $dest
+          if ($LASTEXITCODE) { throw 'the cds interface did not open (or close) in a Windows pseudo-terminal' }
           # Mode « auto » : simuler une version installée plus ancienne, lancer ce que Windows
           # lance à l'ouverture de session, attendre la mise à jour en arrière-plan.
           # Canal stable : répond même sans release publiée.
