@@ -17,7 +17,17 @@ cds-input = { path = "../input" }
 cds-wm = { path = "../wm" }
 cds-platform = { path = "../platform" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-terminal-colorsaurus = "1.0"
+# 1.0.0 : la dernière sans windows-sys 0.61 (voir plus bas).
+terminal-colorsaurus = "=1.0.0"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 clap = { version = "4.5", features = ["derive"] }
+
+# Windows : aucune dépendance en « raw-dylib » (windows-link, windows-sys 0.61 et suivants).
+# Avec la chaîne GNU sans MinGW (install.ps1), ses bibliothèques d'import fabriquées par un dlltool
+# de remplacement donnaient un cds qui plantait au démarrage (violation d'accès). Ces versions
+# utilisent les bibliothèques d'import fournies par windows-targets, comme le reste. La CI refuse
+# tout retour de windows-link (cargo tree -i windows-link).
+[target.'cfg(windows)'.dependencies]
+parking_lot_core = "=0.9.11"
+terminal-trx = "=0.2.4"

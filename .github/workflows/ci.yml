@@ -46,6 +46,14 @@ jobs:
       - run: cargo install cargo-audit --locked
       # Échoue sur toute vulnérabilité connue et sur tout avertissement (crate non maintenue, code non sûr).
       - run: cargo audit --deny warnings
+      # install.ps1 construit avec la chaîne GNU sans MinGW : une dépendance Windows en
+      # « raw-dylib » (windows-link, windows-sys 0.61+) demanderait dlltool, et un dlltool de
+      # remplacement donnait un cds qui plantait au démarrage. Voir crates/tui/Cargo.toml.
+      - name: No raw-dylib dependency on Windows
+        run: |
+          out=$(cargo tree --locked --target x86_64-pc-windows-gnu -e normal,build -i windows-link 2>&1)
+          if echo "$out" | grep -q "windows-link v"; then echo "$out"; exit 1; fi
+          echo "no windows-link in the Windows build"
 
   windows:
     runs-on: windows-latest

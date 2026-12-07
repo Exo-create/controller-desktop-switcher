@@ -161,32 +161,11 @@ Say "Preparing the Rust toolchain ($Toolchain)"
 rustup toolchain install $Toolchain --profile minimal
 Assert-Ok 'rustup toolchain install'
 
-# dlltool : des dépendances (windows-sys 0.61 et suivants) déclarent les fonctions Windows en
-# « raw-dylib » ; avec la chaîne GNU, rustc appelle alors un programme dlltool, absent d'une
-# installation de Rust sans MinGW. Celui de LLVM, fourni par rustup (composant llvm-tools), le
-# remplace : llvm-ar se comporte en dlltool quand son nom contient « dlltool ».
-Say 'Preparing dlltool (from the LLVM tools of rustup)'
-rustup component add llvm-tools --toolchain $Toolchain
-Assert-Ok 'rustup component add llvm-tools'
-$sysroot = (& rustc "+$Toolchain" --print sysroot | Out-String).Trim()
-Assert-Ok 'rustc --print sysroot'
-$llvmBin = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-gnu\bin'
-$llvmDlltool = @('llvm-dlltool.exe', 'llvm-ar.exe') | ForEach-Object { Join-Path $llvmBin $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $llvmDlltool) { throw "llvm-ar.exe was not found in $llvmBin." }
-$tools = Join-Path $PSScriptRoot 'target\cds-tools'
-New-Item -ItemType Directory -Force -Path $tools | Out-Null
-Copy-Item $llvmDlltool (Join-Path $tools 'dlltool.exe') -Force
-# Ses DLL éventuelles, à côté de la copie.
-Get-ChildItem -Path $llvmBin -Filter '*.dll' -ErrorAction SilentlyContinue | Copy-Item -Destination $tools -Force
-
 Say 'Building (several minutes the first time)'
-# Ce dlltool d'abord (rustc le cherche dans le PATH), pour la construction seulement.
-$pathBefore = $env:Path
-$env:Path = "$tools;$env:Path"
-try {
-    cargo "+$Toolchain" build --release --locked
-    Assert-Ok 'cargo build'
-} finally { $env:Path = $pathBefore }
+# Sans MinGW : aucune dépendance Windows en « raw-dylib » (voir crates/tui/Cargo.toml), donc pas
+# besoin de dlltool ; la CI le vérifie.
+cargo "+$Toolchain" build --release --locked
+Assert-Ok 'cargo build'
 $built = Join-Path $PSScriptRoot 'target\release'
 
 $wasRunning = Test-CdsRunning

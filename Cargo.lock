@@ -44,7 +44,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -55,7 +55,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "cds-config"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "cds-gestures",
  "cds-input",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "cds-daemon"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -118,11 +118,11 @@ dependencies = [
 
 [[package]]
 name = "cds-gestures"
-version = "0.16.2"
+version = "0.16.3"
 
 [[package]]
 name = "cds-input"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "cds-platform"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "sys-locale",
  "windows-sys 0.59.0",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "cds-probe"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "cds-tui"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "cds-config",
  "cds-gestures",
@@ -159,14 +159,16 @@ dependencies = [
  "cds-wm",
  "clap",
  "fluent-bundle",
+ "parking_lot_core",
  "ratatui",
  "terminal-colorsaurus",
+ "terminal-trx",
  "unic-langid",
 ]
 
 [[package]]
 name = "cds-wm"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "cds-config",
  "libc",
@@ -668,9 +670,9 @@ dependencies = [
 
 [[package]]
 name = "parking_lot"
-version = "0.12.5"
+version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+checksum = "70d58bf43669b5795d1576d0641cfb6fbb2057bf629506267a92807158584a13"
 dependencies = [
  "lock_api",
  "parking_lot_core",
@@ -678,15 +680,15 @@ dependencies = [
 
 [[package]]
 name = "parking_lot_core"
-version = "0.9.12"
+version = "0.9.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+checksum = "bc838d2a56b5b1a6c25f55575dfc605fabb63bb2365f6c2353ef9159aa69e4a5"
 dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-targets",
 ]
 
 [[package]]
@@ -1007,28 +1009,28 @@ dependencies = [
 
 [[package]]
 name = "terminal-colorsaurus"
-version = "1.0.3"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a46bb5364467da040298c573c8a95dbf9a512efc039630409a03126e3703e90"
+checksum = "3f7226dad4b1817567c1e2f5d453897ef36abe79def7783af3fa241a694e30b3"
 dependencies = [
  "cfg-if",
  "libc",
  "memchr",
  "mio",
  "terminal-trx",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
  "xterm-color",
 ]
 
 [[package]]
 name = "terminal-trx"
-version = "0.2.6"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b3f27d9a8a177e57545481faec87acb45c6e854ed1e5a3658ad186c106f38ed"
+checksum = "975b4233aefa1b02456d5e53b22c61653c743e308c51cf4181191d8ce41753ab"
 dependencies = [
  "cfg-if",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
