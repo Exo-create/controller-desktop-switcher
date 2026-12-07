@@ -67,6 +67,11 @@ jobs:
       - name: install.ps1 end to end
         shell: pwsh
         run: |
+          # Comme une machine sans MinGW (le runner en a un) : retirer du PATH les dossiers qui
+          # contiennent dlltool.exe ou gcc.exe. Le script doit trouver son propre dlltool.
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'dlltool.exe')) -and -not (Test-Path (Join-Path $_ 'gcc.exe')) }) -join ';'
+          if (Get-Command dlltool -ErrorAction SilentlyContinue) { throw 'dlltool is still on PATH' }
+          if (Get-Command gcc -ErrorAction SilentlyContinue) { throw 'gcc is still on PATH' }
           # -Here : construire le commit testé (par défaut, le script prendrait la dernière release).
           .\install.ps1 -NoOpen -Here
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

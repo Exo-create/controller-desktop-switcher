@@ -43,7 +43,7 @@ Run without installing:
 | --- | --- |
 | `linux` | `cargo fmt --check`, tag matches `Cargo.toml` (on tags), tests, clippy `-D warnings`, `install.sh` handover test |
 | `audit` | `cargo audit --deny warnings` |
-| `windows` | tests, clippy, release build, `install.ps1` handover test, **`install.ps1` end to end** (GNU build, install, `cds status`, `cds update --check`, PowerShell 7 and 5.1 completion, uninstall), portable zip, Inno Setup installer; uploads the artifact `controller-desktop-switcher-windows` |
+| `windows` | tests, clippy, release build, `install.ps1` handover test, **`install.ps1` end to end** (GNU build with MinGW removed from `PATH`, like a machine that only has rustup, install, `cds status`, `cds update --check`, PowerShell 7 and 5.1 completion, uninstall), portable zip, Inno Setup installer; uploads the artifact `controller-desktop-switcher-windows` |
 | `release` | when the `Cargo.toml` version has no release yet (or on a `v*` tag pushed by hand): creates the tag and the GitHub release with the installer and the portable zip |
 
 Third-party actions are pinned to commit hashes. Update them deliberately.

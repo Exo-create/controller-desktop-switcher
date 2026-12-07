@@ -26,7 +26,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 `install.ps1`:
 
 1. checks out the latest release (tag `vX.Y.Z`; `-Dev`: the latest commit of `main`; `-Here`: the folder as it is); if that version comes with a different `install.ps1`, the new one does the rest;
-2. installs Rust for your user if it is missing (with winget, the GNU toolchain: no Visual Studio, no administrator rights; about 300 MB);
+2. installs Rust for your user if it is missing (with winget, the GNU toolchain: no Visual Studio, no MinGW, no administrator rights; about 300 MB), plus rustup's LLVM tools (`llvm-tools`), whose `llvm-ar` serves as the `dlltool` that some Windows libraries need to build;
 3. builds the programs (a few minutes the first time);
 4. installs them for your user, adds `cds` to your PATH, a Start menu entry and tab completion in PowerShell;
 5. starts the service (and from now on at every sign-in), then opens `cds`.
