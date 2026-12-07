@@ -10,6 +10,8 @@ import time
 
 from winpty import PtyProcess
 
+# Le journal de la CI n'est pas en UTF-8 par défaut (cp1252) : cds dessine ●, ─, etc.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 folder = sys.argv[1]
 out = []
 
