@@ -387,6 +387,9 @@ pub struct Glyphs {
     pub bar: &'static str,
     /// Trait horizontal (après un titre de groupe).
     pub rule: &'static str,
+    /// Barre de défilement : rail et curseur.
+    pub scroll_track: &'static str,
+    pub scroll_thumb: &'static str,
 }
 
 const UNICODE: Glyphs = Glyphs {
@@ -408,6 +411,8 @@ const UNICODE: Glyphs = Glyphs {
     spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
     bar: "▌",
     rule: "─",
+    scroll_track: "║",
+    scroll_thumb: "█",
 };
 
 const ASCII: Glyphs = Glyphs {
@@ -429,6 +434,8 @@ const ASCII: Glyphs = Glyphs {
     spinner: &["|", "/", "-", "\\"],
     bar: "|",
     rule: "-",
+    scroll_track: "|",
+    scroll_thumb: "#",
 };
 
 impl Glyphs {

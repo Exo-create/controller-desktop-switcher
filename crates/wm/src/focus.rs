@@ -398,7 +398,7 @@ mod tests {
         assert!(matches!(plan, BackPlan::Focus { ref target, why: "Steam game" } if target.address == "0xsteam"));
         let plan = plan_back(None, &a, &[discord.clone(), full], Some(&discord));
         assert!(matches!(plan, BackPlan::Focus { ref target, why: "fullscreen window" } if target.address == "0xfull"));
-        let mut full_discord = discord.clone();
+        let mut full_discord = discord;
         full_discord.fullscreen = 1;
         assert_eq!(
             plan_back(None, &a, &[full_discord.clone()], Some(&full_discord)),

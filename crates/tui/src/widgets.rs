@@ -334,7 +334,7 @@ pub fn focus_block(title: &str) -> Block<'static> {
 }
 
 pub fn header_row(cols: &[&'static str]) -> Row<'static> {
-    Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted))).collect::<Vec<_>>()).bottom_margin(1)
+    Row::new(cols.iter().map(|c| Cell::from(Span::styled(*c, th().muted)))).bottom_margin(1)
 }
 
 /// Curseur devant l'élément choisi d'une liste (« › »), ou l'espace équivalent.
@@ -375,7 +375,7 @@ pub fn choices(options: &[String], sel: usize) -> Vec<Line<'static>> {
 }
 
 pub fn owned(options: &[&str]) -> Vec<String> {
-    options.iter().map(|s| s.to_string()).collect()
+    options.iter().map(std::string::ToString::to_string).collect()
 }
 
 // ---- fenêtres ------------------------------------------------------------------

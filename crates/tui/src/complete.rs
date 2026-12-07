@@ -250,7 +250,7 @@ mod tests {
     fn values(done: &[&str], current: &str) -> Vec<String> {
         let mut cmd = crate::cli::command();
         cmd.build();
-        let done: Vec<String> = done.iter().map(|s| s.to_string()).collect();
+        let done: Vec<String> = done.iter().map(std::string::ToString::to_string).collect();
         candidates(&cmd, &done, current, &dynamic()).into_iter().map(|(v, _)| v).collect()
     }
 

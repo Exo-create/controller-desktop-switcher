@@ -44,10 +44,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Retire les modules `#[cfg(test)]` (jusqu'à la fin du fichier, par convention du projet)
-/// et les commentaires de documentation, qui peuvent citer les motifs interdits.
+/// Retire les modules `#[cfg(test)]` (jusqu'à la fin du fichier, par convention du projet),
+/// les fichiers entiers de tests (`#![cfg(test)]` en tête) et les commentaires de
+/// documentation, qui peuvent citer les motifs interdits.
 fn production_code(src: &str) -> String {
-    let body = match src.find("#[cfg(test)]") {
+    let body = match src.find("#[cfg(test)]").or_else(|| src.find("#![cfg(test)]")) {
         Some(i) => &src[..i],
         None => src,
     };

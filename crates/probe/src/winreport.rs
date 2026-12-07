@@ -114,7 +114,7 @@ pub fn describe_output(cfg: &Config, out: &Output, device: &str) -> String {
 /// Dernières lignes d'un journal.
 pub fn tail(text: &str, n: usize) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(n)..].iter().map(|l| l.to_string()).collect()
+    lines[lines.len().saturating_sub(n)..].iter().map(std::string::ToString::to_string).collect()
 }
 
 #[cfg(test)]

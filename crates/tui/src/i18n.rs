@@ -127,7 +127,7 @@ pub fn text(id: &'static str) -> &'static str {
     static CACHE: OnceLock<Mutex<HashMap<(Lang, &'static str), &'static str>>> = OnceLock::new();
     let lang = current();
     let cache = CACHE.get_or_init(Default::default);
-    let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let &mut text = cache.entry((lang, id)).or_insert_with(|| {
         let text = resolve_text(id, None, None).unwrap_or_else(|| {
             // Impossible si les tests passent (chaque clé utilisée existe en anglais).
@@ -258,8 +258,20 @@ mod tests {
         let en = message_ids(Lang::En.source());
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut missing = Vec::new();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
+        // Tous les .rs, sous-dossiers compris (les tests de app.rs sont dans app/tests.rs).
+        let mut files = Vec::new();
+        let mut dirs = vec![dir];
+        while let Some(d) = dirs.pop() {
+            for entry in std::fs::read_dir(d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
             for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
                 let mut rest = line;

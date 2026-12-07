@@ -207,7 +207,7 @@ mod tests {
         RawEvent { sec: 0, usec: 0, type_: EV_ABS, code, value }
     }
     fn s(v: &[&str]) -> Vec<String> {
-        v.iter().map(|x| x.to_string()).collect()
+        v.iter().map(std::string::ToString::to_string).collect()
     }
 
     #[test]
